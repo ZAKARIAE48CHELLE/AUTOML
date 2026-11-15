@@ -1,11 +1,13 @@
 import hashlib
 import json
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 Mode = Literal["auto", "guided", "expert"]
 OpClass = Literal["L0", "L1", "L2", "L3"]
-Task = Literal["classification", "regression"]
+from .contracts import contracts
+
+Task = Literal[tuple(contracts.TASKS)]  # type: ignore[valid-type]
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 NodeStatus = Literal["pending", "queued", "running", "succeeded", "failed", "cancelled", "skipped"]
 ExecutionStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
@@ -55,8 +57,7 @@ class WorkflowEdge(BaseModel):
     from_: PortRef = Field(alias="from")
     to: PortRef
 
-    class Config:
-        populate_by_name = True
+    model_config = ConfigDict(populate_by_name=True)
 
 class WorkflowMetadata(BaseModel):
     task: Task
@@ -67,7 +68,7 @@ class WorkflowMetadata(BaseModel):
 
 class WorkflowSpec(BaseModel):
     schema_version: str = "1.0.0"
-    catalog_version: str = "1.0.0"
+    catalog_version: str = contracts.CATALOG_VERSION
     nodes: List[WorkflowNode]
     edges: List[WorkflowEdge]
     metadata: WorkflowMetadata
@@ -147,7 +148,7 @@ class ValidationReport(BaseModel):
     content_hash: str
     status: Literal["ok", "warning", "error"]
     layers: List[ValidationLayer]
-    catalog_version: str = "1.0.0"
+    catalog_version: str = contracts.CATALOG_VERSION
     created_at: Optional[str] = None
 
 class BudgetSpec(BaseModel):
@@ -161,7 +162,8 @@ class ApprovalCreateRequest(BaseModel):
     node_ids: Optional[List[str]] = None
     budget: Optional[BudgetSpec] = None
     method: Literal["explicit_click", "chat_confirm"] = "explicit_click"
-    scope: Literal["version", "lineage"] = "version"
+    # None = let the policy decide (auto-mode L2 plan approvals default to lineage scope).
+    scope: Optional[Literal["version", "lineage"]] = None
 
 class Approval(BaseModel):
     id: str
@@ -255,7 +257,7 @@ def compute_canonical_hash(spec: Dict[str, Any]) -> str:
     
     canonical_obj = {
         "schema_version": spec.get("schema_version", "1.0.0"),
-        "catalog_version": spec.get("catalog_version", "1.0.0"),
+        "catalog_version": spec.get("catalog_version", contracts.CATALOG_VERSION),
         "nodes": sorted(cleaned_nodes, key=lambda x: x.get("id", "")),
         "edges": sorted(spec.get("edges", []), key=lambda x: x.get("id", "")),
         "metadata": spec.get("metadata", {})

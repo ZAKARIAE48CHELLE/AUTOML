@@ -1,5 +1,7 @@
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+
+from .contracts import contracts
+from pydantic import BaseModel, ConfigDict, Field
 
 # Common error schema
 class ApiErrorDetail(BaseModel):
@@ -45,7 +47,7 @@ class ProjectResponse(Project):
 # Datasets
 class DatasetColumn(BaseModel):
     name: str
-    dtype: Literal["int", "float", "category", "string", "bool"]
+    dtype: Literal[tuple(contracts.DTYPES)]  # type: ignore[valid-type]
     nullable: bool = False
 
 class DatasetVersion(BaseModel):
@@ -62,8 +64,7 @@ class DatasetVersion(BaseModel):
     status: Literal["importing", "ready", "failed"] = "ready"
     job_id: Optional[str] = None
 
-    class Config:
-        populate_by_name = True
+    model_config = ConfigDict(populate_by_name=True)
 
 class DatasetRow(BaseModel):
     id: str
@@ -132,11 +133,15 @@ class PreprocessTransform(BaseModel):
     label: str
     applies_to: List[str]
     params_schema: Dict[str, Any]
+    category: Optional[str] = None
+    tasks: Optional[List[str]] = None
+    deep_learning: Optional[bool] = None
+    target_safe: Optional[bool] = None
 
 class RecommendationRequest(BaseModel):
     dataset_version_id: str
-    target: str
-    task: Literal["classification", "regression"]
+    target: Optional[str] = None
+    task: Literal[tuple(contracts.TASKS)] = "classification"  # type: ignore[valid-type]
 
 class EvidenceRef(BaseModel):
     source_type: Literal["profile", "run", "execution", "rule", "dataset"]
@@ -176,21 +181,48 @@ class PreprocessSpec(BaseModel):
     steps: List[PreprocessStep]
     content_hash: str
 
+class PreprocessSteps(BaseModel):
+    steps: List[PreprocessStep]
+
+class PreprocessSpecCreate(BaseModel):
+    dataset_version_id: str
+    spec: PreprocessSteps
+
+class PreprocessValidateRequest(BaseModel):
+    dataset_version_id: str
+    spec: PreprocessSteps
+    target: Optional[str] = None
+    split_id: Optional[str] = None
+
+class SpecPreviewRequest(BaseModel):
+    split_id: Optional[str] = None
+
+class ProfileRequest(BaseModel):
+    dataset_version_id: Optional[str] = None
+
 # Splits
 class SplitSpec(BaseModel):
     strategy: Literal["random", "stratified", "group", "time"] = "stratified"
-    test_ratio: float = 0.2
-    cv_folds: int = 5
-    val_ratio: Optional[float] = 0.1
+    test_ratio: float = Field(0.2, gt=0, lt=1)
+    cv_folds: int = Field(5, ge=1)
+    val_ratio: Optional[float] = Field(0.1, ge=0, lt=1)
     seed: int = 42
-    target: str
+    target: Optional[str] = None  # requise selon le type de pipeline (règle V11 côté E4)
     group_column: Optional[str] = None
     time_column: Optional[str] = None
+    text_column: Optional[str] = None
+    image_column: Optional[str] = None
+    user_column: Optional[str] = None
+    item_column: Optional[str] = None
+
+class SplitCreate(BaseModel):
+    dataset_version_id: str
+    split_spec: SplitSpec
 
 class SplitTargetDistribution(BaseModel):
     label: str
-    train: int
-    test: int
+    train: float  # share of the label within the train partition (0..1), as in the contract mock
+    test: float
 
 class SplitCounts(BaseModel):
     train: int
