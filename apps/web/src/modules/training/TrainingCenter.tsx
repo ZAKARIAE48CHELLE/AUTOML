@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { validationToast } from '@/components/Feedback'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Rocket } from 'lucide-react'
+import { AlertTriangle, Rocket } from 'lucide-react'
 import type { Task, ValidationReport, WorkflowVersion } from '@contracts/src'
 import { requirements } from '@contracts/src'
 import { dataApi } from '@/api/data'
@@ -16,6 +16,8 @@ import { createApprovals } from '../studio/approvals'
 import { METRICS } from './metrics'
 import { fmtDate, shortId } from '@/lib/format'
 
+const isIdColumn = (name: string) => /^(id|_id|.*_id|.*_uuid|guid|uuid|index|identifiant)$/i.test(name.trim())
+
 export function TrainingCenter() {
   const { projectId, mode } = useSession(); const nav = useNavigate()
   const ds = useQuery({ queryKey: ['datasets', projectId], queryFn: () => dataApi.datasets(projectId!) })
@@ -24,6 +26,7 @@ export function TrainingCenter() {
   const selected = ds.data?.find((d) => d.id === dsId)
   const dq = useQuery({ queryKey: ['dataset', dsId], queryFn: () => dataApi.dataset(dsId), enabled: !!dsId })
   const schema = dq.data?.versions.at(-1)?.schema ?? []
+  const isTargetId = isIdColumn(target)
   const task: Task = schema.find((c) => c.name === target)?.dtype === 'float' ? 'regression' : 'classification'
   const models = useQuery({ queryKey: ['models', task], queryFn: () => trainingApi.models(task) })
   const model = models.data?.find((m) => m.id === modelId)
@@ -52,7 +55,30 @@ export function TrainingCenter() {
           <ErrorBanner error={prepare.error ?? run.error} />
           <div className="space-y-3">
             <div><label className="label" htmlFor="tc-ds">Dataset</label><select id="tc-ds" className="input" value={dsId} onChange={(e) => { setDsId(e.target.value); setTarget(''); setPrepared(undefined) }}><option value="">— choisir —</option>{ds.data?.filter((d) => d.status === 'ready').map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>
-            <div><label className="label" htmlFor="tc-t">Colonne cible</label><select id="tc-t" className="input" disabled={!schema.length} value={target} onChange={(e) => { setTarget(e.target.value); setMetric(schema.find((c) => c.name === e.target.value)?.dtype === 'float' ? 'rmse' : 'f1'); setPrepared(undefined) }}><option value="">— choisir —</option>{schema.map((c) => <option key={c.name} value={c.name}>{c.name} ({c.dtype})</option>)}</select>{target && <p className="mt-1 text-xs text-slate-500">Tâche détectée : <b>{task === 'classification' ? 'classification' : 'régression'}</b></p>}</div>
+            <div>
+              <label className="label" htmlFor="tc-t">Colonne cible</label>
+              <select id="tc-t" className="input" disabled={!schema.length} value={target} onChange={(e) => { setTarget(e.target.value); setMetric(schema.find((c) => c.name === e.target.value)?.dtype === 'float' ? 'rmse' : 'f1'); setPrepared(undefined) }}>
+                <option value="">— choisir —</option>
+                {schema.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name} ({c.dtype}){isIdColumn(c.name) ? ' [ID/Clé]' : ''}
+                  </option>
+                ))}
+              </select>
+              {target && (
+                <div className="mt-1 space-y-1">
+                  <p className="text-xs text-slate-500">Tâche détectée : <b>{task === 'classification' ? 'classification' : 'régression'}</b></p>
+                  {isTargetId && (
+                    <div className="flex items-start gap-1.5 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      <div>
+                        <span className="font-semibold">Avertissement Identifiant :</span> Cette colonne ressemble à un identifiant unique ou index ({target}). Un ID ne doit généralement pas être utilisé comme cible (risque de mémorisation par cœur ou échec de validation croisée).
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
             <div><label className="label" htmlFor="tc-m">Modèle</label><select id="tc-m" className="input" value={modelId} onChange={(e) => { setModelId(e.target.value); setParams({}); setPrepared(undefined) }}>{models.data?.map((m) => <option key={m.id} value={m.id} disabled={m.disabled}>{m.label}{m.disabled ? ' — fermé (G-DL)' : ''}</option>)}</select></div>
             {model && <SchemaForm schema={model.params_schema} value={params} onChange={(p) => { setParams(p); setPrepared(undefined) }} />}
             <div><label className="label" htmlFor="tc-me">Métrique principale</label><select id="tc-me" className="input" value={metric} onChange={(e) => { setMetric(e.target.value); setPrepared(undefined) }}>{METRICS[task].map((m) => <option key={m}>{m}</option>)}</select></div>

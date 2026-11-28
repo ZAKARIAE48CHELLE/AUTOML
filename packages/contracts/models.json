@@ -114,6 +114,203 @@
       "deep_learning": false
     },
     {
+      "id": "xgboost",
+      "version": "1.0",
+      "family": "Boosting",
+      "label": "XGBoost",
+      "task": [
+        "classification",
+        "regression"
+      ],
+      "modality": "tabular",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "n_estimators": {
+            "type": "integer",
+            "title": "Itérations",
+            "default": 100,
+            "minimum": 10,
+            "maximum": 3000
+          },
+          "learning_rate": {
+            "type": "number",
+            "title": "Taux d'apprentissage",
+            "default": 0.1,
+            "minimum": 0.001,
+            "maximum": 1
+          },
+          "max_depth": {
+            "type": "integer",
+            "title": "Profondeur max",
+            "default": 6,
+            "minimum": 1,
+            "maximum": 16
+          }
+        }
+      },
+      "dependencies": [
+        "xgboost>=2.0.0 (fallback scikit-learn)"
+      ],
+      "determinism": "exact",
+      "deep_learning": false
+    },
+    {
+      "id": "lightgbm",
+      "version": "1.0",
+      "family": "Boosting",
+      "label": "LightGBM",
+      "task": [
+        "classification",
+        "regression"
+      ],
+      "modality": "tabular",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "n_estimators": {
+            "type": "integer",
+            "title": "Itérations",
+            "default": 100,
+            "minimum": 10,
+            "maximum": 3000
+          },
+          "learning_rate": {
+            "type": "number",
+            "title": "Taux d'apprentissage",
+            "default": 0.1,
+            "minimum": 0.001,
+            "maximum": 1
+          },
+          "num_leaves": {
+            "type": "integer",
+            "title": "Feuilles max",
+            "default": 31,
+            "minimum": 2,
+            "maximum": 256
+          }
+        }
+      },
+      "dependencies": [
+        "lightgbm>=4.5.0 (fallback scikit-learn)"
+      ],
+      "determinism": "exact",
+      "deep_learning": false
+    },
+    {
+      "id": "catboost",
+      "version": "1.0",
+      "family": "Boosting",
+      "label": "CatBoost",
+      "task": [
+        "classification",
+        "regression"
+      ],
+      "modality": "tabular",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "iterations": {
+            "type": "integer",
+            "title": "Itérations",
+            "default": 100,
+            "minimum": 10,
+            "maximum": 3000
+          },
+          "learning_rate": {
+            "type": "number",
+            "title": "Taux d'apprentissage",
+            "default": 0.05,
+            "minimum": 0.001,
+            "maximum": 1
+          },
+          "depth": {
+            "type": "integer",
+            "title": "Profondeur",
+            "default": 6,
+            "minimum": 1,
+            "maximum": 16
+          }
+        }
+      },
+      "dependencies": [
+        "catboost>=1.2.0 (fallback scikit-learn)"
+      ],
+      "determinism": "exact",
+      "deep_learning": false
+    },
+    {
+      "id": "tabnet",
+      "version": "1.0",
+      "family": "Deep learning",
+      "label": "TabNet (Attention séquentielle tabulaire)",
+      "task": [
+        "classification",
+        "regression"
+      ],
+      "modality": "tabular",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "n_d": {
+            "type": "integer",
+            "title": "Largeur représentation (n_d)",
+            "default": 8,
+            "minimum": 4,
+            "maximum": 64
+          },
+          "n_a": {
+            "type": "integer",
+            "title": "Largeur attention (n_a)",
+            "default": 8,
+            "minimum": 4,
+            "maximum": 64
+          },
+          "n_steps": {
+            "type": "integer",
+            "title": "Étapes d'attention (n_steps)",
+            "default": 3,
+            "minimum": 1,
+            "maximum": 10
+          }
+        }
+      },
+      "dependencies": [
+        "pytorch-tabnet>=4.1.0",
+        "torch>=2.4.0 (porte G-DL)"
+      ],
+      "determinism": "tolerance",
+      "deep_learning": true
+    },
+    {
+      "id": "autogluon_tabular",
+      "version": "1.0",
+      "family": "Ensemble",
+      "label": "AutoGluon-Tabular (Stacking multi-couches)",
+      "task": [
+        "classification",
+        "regression"
+      ],
+      "modality": "tabular",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "time_limit": {
+            "type": "integer",
+            "title": "Limite de temps (sec)",
+            "default": 60,
+            "minimum": 10,
+            "maximum": 600
+          }
+        }
+      },
+      "dependencies": [
+        "autogluon.tabular>=1.1.0 (optionnel/lourd)"
+      ],
+      "determinism": "tolerance",
+      "deep_learning": false
+    },
+    {
       "id": "knn",
       "version": "1.0",
       "family": "Voisinage",

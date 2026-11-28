@@ -1,7 +1,10 @@
 from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel
 
-from .contracts import contracts
+try:
+    from .contracts import contracts
+except (ImportError, ValueError):
+    from contracts import contracts
 
 # Types de pipeline et modalités : catalogue partagé (packages/contracts).
 Task = Literal[tuple(contracts.TASKS)]  # type: ignore[valid-type]
@@ -36,6 +39,29 @@ class TrainingValidateRequest(BaseModel):
     primary_metric: str
     budget: Optional[Dict[str, int]] = None
     task: Optional[Task] = None
+
+class TrainModelRequest(BaseModel):
+    project_id: str = "p_churn"
+    split_id: str = "split_01"
+    preprocess_spec_id: str = "prep_01"
+    model_id: str = "random_forest"
+    params: Dict[str, Any] = {}
+    primary_metric: str = "accuracy"
+    task: Optional[Task] = "classification"
+    seed: int = 42
+    target: Optional[str] = "churn"
+
+class TuneModelRequest(BaseModel):
+    project_id: str = "p_churn"
+    split_id: str = "split_01"
+    preprocess_spec_id: str = "prep_01"
+    model_id: str = "random_forest"
+    primary_metric: str = "accuracy"
+    task: Optional[Task] = "classification"
+    n_trials: int = 10
+    max_minutes: int = 2
+    seed: int = 42
+    target: Optional[str] = "churn"
 
 class ValidationIssue(BaseModel):
     code: str
@@ -153,6 +179,17 @@ class ModelVersion(BaseModel):
 class ModelDetail(ModelVersion):
     run: ExperimentRun
 
+class ModelRegisterRequest(BaseModel):
+    project_id: str
+    run_id: str
+    name: str
+    alias: Optional[Literal["candidate", "staging", "production"]] = "candidate"
+    workflow_version_id: Optional[str] = None
+    input_schema: Optional[List[DatasetColumn]] = None
+
+class ModelAliasUpdateRequest(BaseModel):
+    alias: Literal["candidate", "staging", "production"]
+
 class PredictRequest(BaseModel):
     model_version_id: str
     records: Optional[List[Dict[str, Any]]] = None
@@ -163,4 +200,18 @@ class PredictResult(BaseModel):
     probabilities: Optional[List[List[float]]] = None
     classes: Optional[List[str]] = None
     schema_warnings: List[str] = []
+
+class NodeExecutionRequest(BaseModel):
+    execution_id: str
+    node_id: str
+    project_id: str
+    workflow_version_id: Optional[str] = None
+    params: Dict[str, Any] = {}
+    inputs: Dict[str, Any] = {}
+
+class NodeExecutionResult(BaseModel):
+    node_id: str
+    status: Literal["succeeded", "failed"] = "succeeded"
+    output: Dict[str, Any] = {}
+    error: Optional[str] = None
 
