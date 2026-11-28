@@ -1,0 +1,24 @@
+# Solo demo [A]: point the E4 executor at mock E1/E2 internal endpoints.
+#   docker compose -f docker-compose.yml -f docker-compose.mocks.yml up --build
+# Same image twice; steer behaviour with POST http://localhost:8091/_mock/config (see services/e-mocks/main.py).
+services:
+  e1-mock:
+    build:
+      context: ./services/e-mocks
+    ports:
+      - "8091:8000"
+    restart: unless-stopped
+  e2-mock:
+    build:
+      context: ./services/e-mocks
+    ports:
+      - "8092:8000"
+    restart: unless-stopped
+  e4-studio-service:
+    environment:
+      - E1_SERVICE_URL=http://e1-mock:8000
+      - E2_SERVICE_URL=http://e2-mock:8000
+      - E4_SERVICE_TOKEN=${E4_SERVICE_TOKEN:-dev-e4-service-token}
+    depends_on:
+      - e1-mock
+      - e2-mock

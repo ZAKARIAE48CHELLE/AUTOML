@@ -1,22 +1,28 @@
 import asyncio
 import datetime
+import hashlib
 import json
 import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, Header, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from . import adapters, export_bundle  # noqa: F401  (adapters: tests swap its HTTP clients)
 from .database import check_db_health, init_db
-from .policy import (BUDGET_CAPS, layer_status, missing_requirements, parse_ts, policy_issues,
-                     structure_issues)
+from .executor import TERMINAL, AlreadyFinished, Executor, node_keys
+from .policy import BUDGET_CAPS, layer_status, missing_requirements, parse_ts, policy_issues
+from .store import (APPROVALS_DB, EXECUTIONS_DB, EXPORTS_DB, IDEMPOTENCY_DB, PROMOTIONS_DB, VERSIONS_DB,
+                    WORKFLOWS_DB)
+from .validation import structure_issues
 from .schemas import (
     NodeType, Template, Workflow, WorkflowRow, WorkflowVersion, WorkflowVersionMeta,
     WorkflowCreateRequest, WorkflowVersionCreateRequest, WorkflowDiff, NodeDiff, NodeDiffChange,
@@ -37,6 +43,8 @@ CURRENT_USER = "u_dev1"  # no authentication yet
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    seed_demo()
+    EXECUTOR.recover()
     yield
 
 
@@ -134,83 +142,63 @@ DEFAULT_SPEC = {
     "nodes": [
         {"id": "node_ds", "type": "data.dataset", "type_version": "1.0", "params": {"dataset_version_id": "dsv_churn_v1"}, "ui": {"x": 100, "y": 150}},
         {"id": "node_split", "type": "data.split", "type_version": "1.0", "params": {"strategy": "stratified", "test_ratio": 0.2, "cv_folds": 5, "seed": 42, "target": "churn"}, "ui": {"x": 350, "y": 150}},
-        {"id": "node_train", "type": "train.model", "type_version": "1.0", "params": {"model_id": "gradient_boosting", "params": {"n_estimators": 100}, "primary_metric": "accuracy", "seed": 42}, "ui": {"x": 600, "y": 150}}
+        {"id": "node_prep", "type": "data.preprocess", "type_version": "1.0", "params": {"steps": []}, "ui": {"x": 600, "y": 250}},
+        {"id": "node_train", "type": "train.model", "type_version": "1.0", "params": {"model_id": "gradient_boosting", "params": {"n_estimators": 100}, "primary_metric": "accuracy", "seed": 42}, "ui": {"x": 850, "y": 150}}
     ],
     "edges": [
         {"id": "e1", "from": {"node": "node_ds", "port": "dataset"}, "to": {"node": "node_split", "port": "dataset"}},
-        {"id": "e2", "from": {"node": "node_split", "port": "split"}, "to": {"node": "node_train", "port": "split"}}
+        {"id": "e2", "from": {"node": "node_split", "port": "split"}, "to": {"node": "node_train", "port": "split"}},
+        {"id": "e3", "from": {"node": "node_split", "port": "split"}, "to": {"node": "node_prep", "port": "split"}},
+        {"id": "e4", "from": {"node": "node_prep", "port": "spec"}, "to": {"node": "node_train", "port": "spec"}}
     ],
     "metadata": {"task": "classification", "target": "churn", "objective": {"primary_metric": "accuracy", "direction": "maximize"}, "origin": "human"}
 }
 DEFAULT_HASH = compute_canonical_hash(DEFAULT_SPEC)
-_BOOT = now_utc()
+SSE_POLL_INTERVAL = 0.5
+EXECUTOR = Executor(EXECUTIONS_DB, lambda: iso(now_utc()))
 
-WORKFLOWS_DB: Dict[str, Dict[str, Any]] = {
-    "wf_churn_01": {
-        "id": "wf_churn_01",
-        "project_id": "p_churn",
-        "name": "Pipeline Prédiction Churn",
-        "created_at": "2026-11-05T10:15:00Z",
-        "latest_version_id": "wfv_01"
-    }
-}
 
-VERSIONS_DB: Dict[str, Dict[str, Any]] = {
-    "wfv_01": {
-        "id": "wfv_01",
-        "workflow_id": "wf_churn_01",
-        "parent_version_id": None,
-        "content_hash": DEFAULT_HASH,
-        "author": {"type": "user", "id": CURRENT_USER},
-        "created_at": "2026-11-05T10:15:00Z",
-        "origin": "human",
-        "readiness": "draft",
-        "label": "Version Initiale",
-        "spec": DEFAULT_SPEC
-    }
-}
+def seed_demo() -> None:
+    """Demo workflow, approval and execution, written once into an empty database."""
+    if len(WORKFLOWS_DB):
+        return
+    boot = now_utc()
+    WORKFLOWS_DB["wf_churn_01"] = {"id": "wf_churn_01", "project_id": "p_churn", "name": "Pipeline Prédiction Churn",
+                                   "created_at": "2026-11-05T10:15:00Z", "latest_version_id": "wfv_01"}
+    VERSIONS_DB["wfv_01"] = {"id": "wfv_01", "workflow_id": "wf_churn_01", "parent_version_id": None, "content_hash": DEFAULT_HASH,
+                             "author": {"type": "user", "id": CURRENT_USER}, "created_at": "2026-11-05T10:15:00Z",
+                             "origin": "human", "readiness": "draft", "label": "Version Initiale", "spec": DEFAULT_SPEC}
+    APPROVALS_DB["appr_01"] = {"id": "appr_01", "project_id": "p_churn", "user_id": CURRENT_USER, "workflow_version_id": "wfv_01",
+                               "content_hash": DEFAULT_HASH, "scope": "version", "operation_classes": ["L2"], "node_ids": ["node_train"],
+                               "budget": {"trials": 50, "max_minutes": 30, "models": 2}, "mode": "guided", "method": "explicit_click",
+                               "expires_at": iso(boot + datetime.timedelta(days=7)), "status": "active", "created_at": iso(boot)}
+    times = ["2026-11-05T10:25:00Z", "2026-11-05T10:25:01Z", "2026-11-05T10:25:03Z", "2026-11-05T10:25:04Z", "2026-11-05T10:25:31Z"]
+    runs = [{"node_id": n["id"], "node_type": n["type"], "attempt": 1, "status": "succeeded", "cached": n["type"] != "train.model",
+             "progress": 1.0, "result_refs": [], "started_at": times[i], "finished_at": times[i + 1]}
+            for i, n in enumerate(DEFAULT_SPEC["nodes"])]
+    events = [{"type": "node_status", "node_id": r["node_id"], "status": st, "cached": r["cached"], "ts": r[k]}
+              for r in runs for st, k in (("running", "started_at"), ("succeeded", "finished_at"))]
+    events.append({"type": "execution_status", "status": "succeeded", "ts": times[-1]})
+    EXECUTIONS_DB["exec_01"] = {"id": "exec_01", "workflow_id": "wf_churn_01", "workflow_version_id": "wfv_01", "content_hash": DEFAULT_HASH,
+                                "approval_ids": ["appr_01"], "status": "succeeded", "reuse_from": None, "node_runs": runs,
+                                "events": [{"id": i + 1, "execution_id": "exec_01", **ev} for i, ev in enumerate(events)],
+                                "created_at": times[0], "finished_at": times[-1], "requested_by": CURRENT_USER}
 
-APPROVALS_DB: Dict[str, Dict[str, Any]] = {
-    "appr_01": {
-        "id": "appr_01",
-        "project_id": "p_churn",
-        "user_id": CURRENT_USER,
-        "workflow_version_id": "wfv_01",
-        "content_hash": DEFAULT_HASH,
-        "scope": "version",
-        "operation_classes": ["L2"],
-        "node_ids": ["node_train"],
-        "budget": {"trials": 50, "max_minutes": 30, "models": 2},
-        "mode": "guided",
-        "method": "explicit_click",
-        # Relative to start-up: a fixed date made the demo approval expire.
-        "expires_at": iso(_BOOT + datetime.timedelta(days=7)),
-        "status": "active",
-        "created_at": iso(_BOOT)
-    }
-}
 
-EXECUTIONS_DB: Dict[str, Dict[str, Any]] = {
-    "exec_01": {
-        "id": "exec_01",
-        "workflow_id": "wf_churn_01",
-        "workflow_version_id": "wfv_01",
-        "approval_ids": ["appr_01"],
-        "status": "succeeded",
-        "reuse_from": None,
-        "node_runs": [
-            {"node_id": "node_ds", "attempt": 1, "status": "succeeded", "cached": True, "progress": 1.0, "started_at": "2026-11-05T10:25:00Z", "finished_at": "2026-11-05T10:25:01Z"},
-            {"node_id": "node_split", "attempt": 1, "status": "succeeded", "cached": True, "progress": 1.0, "started_at": "2026-11-05T10:25:01Z", "finished_at": "2026-11-05T10:25:03Z"},
-            {"node_id": "node_train", "attempt": 1, "status": "succeeded", "cached": False, "progress": 1.0, "job_ref": "job_train_01", "started_at": "2026-11-05T10:25:03Z", "finished_at": "2026-11-05T10:25:31Z"}
-        ],
-        "created_at": "2026-11-05T10:25:00Z",
-        "finished_at": "2026-11-05T10:25:31Z",
-        "requested_by": CURRENT_USER
-    }
-}
-
-EXPORTS_DB: Dict[str, Dict[str, Any]] = {}
-PROMOTIONS_DB: List[Dict[str, Any]] = []
+def idempotent(kind: str, key: Optional[str], body: Dict[str, Any], create: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+    """Idempotency-Key: replaying a request returns the first response and never creates a duplicate."""
+    if not key:
+        return create()
+    rid = hashlib.sha256(f"{kind}:{key}".encode()).hexdigest()[:48]
+    body_hash = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+    prev = IDEMPOTENCY_DB.get(rid)
+    if prev:
+        if prev["request_hash"] != body_hash:
+            raise api_error(409, "IDEMPOTENCY_CONFLICT", "Cette Idempotency-Key a déjà servi pour une requête différente.")
+        return prev["response"]
+    response = create()
+    IDEMPOTENCY_DB[rid] = {"kind": kind, "request_hash": body_hash, "response": response, "created_at": iso(now_utc())}
+    return response
 
 
 # -------------------------------------------------------------
@@ -229,15 +217,16 @@ def project_mode(project_id: str) -> str:
     return "guided"
 
 
-def model_name_of(model_version_id: str) -> str:
+def registry_entry(model_version_id: str) -> Optional[Dict[str, Any]]:
+    """E2 registry entry, or None when E2 is not configured or unreachable."""
     if E2_SERVICE_URL:
         try:
             r = httpx.get(f"{E2_SERVICE_URL}/models/registry/{model_version_id}", timeout=2.0)
             if r.status_code == 200:
-                return r.json().get("name", model_version_id)
+                return r.json()
         except httpx.HTTPError as e:
             logger.warning(f"E2 registry lookup failed for {model_version_id}: {e}")
-    return model_version_id
+    return None
 
 
 # -------------------------------------------------------------
@@ -452,7 +441,7 @@ def create_version(wf: str, req: WorkflowVersionCreateRequest):
         "label": req.label or f"Version {n}",
         "spec": raw_spec
     }
-    wf_obj["latest_version_id"] = v_id
+    WORKFLOWS_DB.patch(wf, latest_version_id=v_id)
     return {"version_id": v_id, "content_hash": chash, "unchanged": False}
 
 
@@ -496,10 +485,7 @@ def build_report(ver: Dict[str, Any], approvals: Optional[List[Dict[str, Any]]] 
     if approvals is None:
         approvals = [a for a in APPROVALS_DB.values() if a["project_id"] == project_id]
     lin = lineage_ids(ver["id"])
-    s_issues = structure_issues(spec, CATALOG) + contracts.pipeline_type_issues(spec)
-    if not contracts.is_compatible_catalog(spec.get("catalog_version", "")):
-        s_issues.append({"code": "V9", "severity": "error",
-                         "message": f"Version de catalogue {spec.get('catalog_version')} incompatible (courante : {contracts.CATALOG_VERSION})."})
+    s_issues = structure_issues(spec, CATALOG, BUDGET_CAPS)  # V1-V11, same rules as the web client
     p_issues = policy_issues(spec, mode, approvals, ver["content_hash"],
                              lambda a: a["workflow_version_id"] in lin, CATALOG)
     meta = spec.get("metadata") or {}
@@ -587,23 +573,35 @@ def revoke_approval(id: str):
         raise not_found("Approbation", id)
     if a["status"] != "active":
         raise api_error(409, "APPROVAL_NOT_ACTIVE", f"Approbation déjà {a['status']}.")
-    a["status"] = "revoked"
-    return Approval(**a)
+    return Approval(**APPROVALS_DB.patch(id, status="revoked"))
 
 
 # -------------------------------------------------------------
 # Executions Engine & Server-Sent Events (SSE)
 # -------------------------------------------------------------
-@app.post("/executions", status_code=status.HTTP_202_ACCEPTED, tags=["Executions"])
-def create_execution(req: ExecutionCreateRequest):
+def reusable_runs(ver: Dict[str, Any], reuse_from: Optional[str]) -> Dict[str, Dict[str, Any]]:
+    """Succeeded node runs by content key: those of reuse_from, plus every eval.final_test of the workflow
+    (the test set is used once: an existing final evaluation is returned, never recomputed)."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for e in EXECUTIONS_DB.values():
+        if e["workflow_id"] != ver["workflow_id"]:
+            continue
+        for r in e["node_runs"]:
+            if r["status"] == "succeeded" and r.get("key") and (e["id"] == reuse_from or r.get("node_type") == "eval.final_test"):
+                out.setdefault(r["key"], r)
+    return out
+
+
+def _create_execution(req: ExecutionCreateRequest) -> Dict[str, Any]:
     ver = get_version_or_404(req.workflow_version_id)
     project_id = project_of_version(ver)
     mode = project_mode(project_id)
 
-    unknown = [i for i in req.approval_ids if i not in APPROVALS_DB]
+    approvals = {i: APPROVALS_DB.get(i) for i in req.approval_ids}
+    unknown = [i for i, a in approvals.items() if a is None]
     if unknown:
         raise not_found("Approbation", unknown[0])
-    chosen = [APPROVALS_DB[i] for i in req.approval_ids if APPROVALS_DB[i]["project_id"] == project_id]
+    chosen = [a for a in approvals.values() if a["project_id"] == project_id]
 
     report = build_report(ver, approvals=chosen, mode=mode)
     if any(layer.layer != "policy" and layer.status == "error" for layer in report.layers):
@@ -617,43 +615,52 @@ def create_execution(req: ExecutionCreateRequest):
         raise api_error(403, "APPROVAL_REQUIRED", "Approbations manquantes ou invalides pour ce content_hash.",
                         {"missing": [{"operation_class": m["operation_class"], "node_ids": m["node_ids"], "kind": m["kind"]}
                                      for m in missing]})
-    if req.reuse_from_execution_id and req.reuse_from_execution_id not in EXECUTIONS_DB:
-        raise not_found("Exécution", req.reuse_from_execution_id)
+    if req.reuse_from_execution_id:
+        src = EXECUTIONS_DB.get(req.reuse_from_execution_id)
+        if src is None:
+            raise not_found("Exécution", req.reuse_from_execution_id)
+        if src["workflow_id"] != ver["workflow_id"]:
+            raise api_error(400, "BAD_REQUEST", "reuse_from_execution_id doit être une exécution du même workflow.")
 
+    spec, keys = ver["spec"], node_keys(ver["spec"])
+    budgets = [a["budget"] for a in chosen if a.get("budget")]
+    limits = {k: min(b[k] for b in budgets) for k in ("trials", "max_minutes")} if budgets else {}
     exec_id = f"exec_{uuid.uuid4().hex[:8]}"
-    now = iso(now_utc())
-    # Simulated executor: every node completes immediately until the real engine is wired to E1/E2.
-    node_runs = [{"node_id": n["id"], "attempt": 1, "status": "succeeded", "cached": False, "progress": 1.0,
-                  "started_at": now, "finished_at": now} for n in ver["spec"].get("nodes", [])]
     EXECUTIONS_DB[exec_id] = {
         "id": exec_id,
         "workflow_id": ver["workflow_id"],
         "workflow_version_id": ver["id"],
+        "content_hash": ver["content_hash"],
         "approval_ids": req.approval_ids,
-        "status": "succeeded",
+        "status": "queued",
         "reuse_from": req.reuse_from_execution_id,
-        "node_runs": node_runs,
-        "created_at": now,
-        "finished_at": now,
-        "requested_by": CURRENT_USER
+        "node_runs": [{"node_id": n["id"], "node_type": n["type"], "key": keys[n["id"]], "attempt": 1, "status": "pending",
+                       "cached": False, "progress": 0.0, "job_ref": None, "error": None, "result_refs": [],
+                       "started_at": None, "finished_at": None} for n in spec["nodes"]],
+        "events": [],
+        "created_at": iso(now_utc()),
+        "finished_at": None,
+        "requested_by": CURRENT_USER,
     }
     # Individual L3 approvals are consumed on use.
     for a in chosen:
         if "L3" in a["operation_classes"]:
-            a["status"] = "expired"
+            APPROVALS_DB.patch(a["id"], status="expired")
+    EXECUTOR.start(exec_id, spec, limits, reusable_runs(ver, req.reuse_from_execution_id))
     return {"execution_id": exec_id}
+
+
+@app.post("/executions", status_code=status.HTTP_202_ACCEPTED, tags=["Executions"])
+def create_execution(req: ExecutionCreateRequest, idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
+    return idempotent("execution", idempotency_key, req.model_dump(), lambda: _create_execution(req))
 
 
 @app.get("/executions", response_model=List[Execution], tags=["Executions"])
 def list_executions(workflow_id: Optional[str] = None, project_id: Optional[str] = None):
-    res = []
-    for e in EXECUTIONS_DB.values():
-        if workflow_id and e["workflow_id"] != workflow_id:
-            continue
-        if project_id and WORKFLOWS_DB.get(e["workflow_id"], {}).get("project_id") != project_id:
-            continue
-        res.append(Execution(**e))
-    return res
+    projects = {w["id"]: w["project_id"] for w in WORKFLOWS_DB.values()}
+    return [Execution(**e) for e in EXECUTIONS_DB.values()
+            if (not workflow_id or e["workflow_id"] == workflow_id)
+            and (not project_id or projects.get(e["workflow_id"]) == project_id)]
 
 
 @app.get("/executions/{id}", response_model=Execution, tags=["Executions"])
@@ -666,48 +673,37 @@ def get_execution(id: str):
 
 @app.post("/executions/{id}/cancel", response_model=Execution, tags=["Executions"])
 def cancel_execution(id: str):
-    e = EXECUTIONS_DB.get(id)
-    if not e:
+    """Idempotent: active jobs are cancelled on E2, running nodes become cancelled and pending ones skipped."""
+    if id not in EXECUTIONS_DB:
         raise not_found("Exécution", id)
-    if e["status"] in ("succeeded", "failed", "cancelled"):
+    try:
+        return Execution(**EXECUTOR.cancel(id))
+    except AlreadyFinished:
         raise api_error(409, "ALREADY_FINISHED", "Exécution déjà terminée.")
-    e["status"] = "cancelled"
-    e["finished_at"] = iso(now_utc())
-    for n in e["node_runs"]:
-        if n["status"] in ("pending", "queued", "running"):
-            n["status"] = "cancelled"
-    return Execution(**e)
-
-
-def execution_events(e: Dict[str, Any]) -> List[Dict[str, Any]]:
-    events, n = [], 0
-    for run in e["node_runs"]:
-        for st, ts in (("running", run.get("started_at")), (run["status"], run.get("finished_at"))):
-            n += 1
-            events.append({"id": n, "type": "node_status", "execution_id": e["id"], "node_id": run["node_id"],
-                           "status": st, "ts": ts or e["created_at"]})
-    n += 1
-    events.append({"id": n, "type": "execution_status", "execution_id": e["id"], "status": e["status"],
-                   "ts": e.get("finished_at") or e["created_at"]})
-    return events
 
 
 @app.get("/executions/{id}/events", tags=["Executions"])
 async def stream_execution_events(id: str, request: Request):
-    """Server-Sent Events replaying the execution's progress (supports Last-Event-ID resume)."""
-    e = EXECUTIONS_DB.get(id)
-    if not e:
+    """Live Server-Sent Events (node_status, execution_status). Resumes after Last-Event-ID with no loss or duplicate."""
+    if await run_in_threadpool(EXECUTIONS_DB.get, id) is None:
         raise not_found("Exécution", id)
     try:
         last_id = int(request.headers.get("last-event-id") or request.query_params.get("last-event-id") or 0)
     except ValueError:
         last_id = 0
-    events = [ev for ev in execution_events(e) if ev["id"] > last_id]
 
     async def event_generator():
-        for ev in events:
-            yield f"id: {ev['id']}\nevent: {ev['type']}\ndata: {json.dumps(ev)}\n\n"
-            await asyncio.sleep(0.2)
+        sent = last_id
+        while True:
+            e = await run_in_threadpool(EXECUTIONS_DB.__getitem__, id)
+            for ev in e.get("events", []):
+                if ev["id"] > sent:
+                    sent = ev["id"]
+                    yield f"id: {ev['id']}\nevent: {ev['type']}\ndata: {json.dumps(ev)}\n\n"
+            # The final execution_status is written together with the terminal status: nothing can follow it.
+            if e["status"] in TERMINAL or await request.is_disconnected():
+                return
+            await asyncio.sleep(SSE_POLL_INTERVAL)
 
     return StreamingResponse(event_generator(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -716,8 +712,45 @@ async def stream_execution_events(id: str, request: Request):
 # -------------------------------------------------------------
 # Exports & Promotions
 # -------------------------------------------------------------
-@app.post("/exports", status_code=status.HTTP_202_ACCEPTED, tags=["Exports"])
-def create_export(req: ExportCreateRequest):
+def _export_base(exp_id: str, ver: Dict[str, Any], e: Dict[str, Any], include_data: bool) -> Dict[str, Any]:
+    nodes = ver["spec"]["nodes"]
+    refs: Dict[str, List[str]] = {}
+    for r in e["node_runs"]:
+        for x in r.get("result_refs") or []:
+            refs.setdefault(x["port"], []).append(x["ref"])
+    artifacts = [{"ref": ref, "checksum": "", "included": False} for port in ("run", "best", "board", "version") for ref in refs.get(port, [])]
+    limitations = ["Gabarits de scripts provisoires : le bundle ne ré-entraîne pas encore le modèle. La preuve de reproductibilité "
+                   "de la métrique principale attend les gabarits E1/E2 et ModelSpec.determinism.",
+                   "Dépendances verrouillées provisoires, en attendant le lockfile d'entraînement d'E2."]
+    if not refs.get("split"):
+        limitations.append("Référence absente : aucun split produit par cette exécution.")
+    if not refs.get("spec"):
+        limitations.append("Référence absente : aucune spécification de prétraitement produite par cette exécution.")
+    if artifacts:
+        limitations.append("Checksums des artefacts non fournis par E2 : artefacts référencés, non inclus.")
+    if include_data:
+        limitations.append("include_data demandé (approbation L3 consommée) : les données ne sont pas encore copiées, "
+                           "E1 ne fournit pas l'export des fichiers. Seules les références sont incluses.")
+    return {
+        "export_id": exp_id,
+        "workflow_version_id": ver["id"],
+        "content_hash": ver["content_hash"],
+        "execution_id": e["id"],
+        "status": "succeeded",
+        "dataset_refs": [n["params"]["dataset_version_id"] for n in nodes
+                         if n["type"] == "data.dataset" and (n.get("params") or {}).get("dataset_version_id")],
+        "split_refs": refs.get("split", []),
+        "preprocess_spec": (refs.get("spec") or [""])[0],
+        "model_configs": [{"node_id": n["id"], "model_id": (n.get("params") or {}).get("model_id"), **((n.get("params") or {}).get("params") or {})}
+                          for n in nodes if n["type"].startswith("train.")],
+        "seeds": sorted({(n.get("params") or {})["seed"] for n in nodes if isinstance((n.get("params") or {}).get("seed"), int)}) or [42],
+        "artifacts": artifacts,
+        "limitations": limitations,
+        "bundle_uri": f"/exports/{exp_id}/bundle",
+    }
+
+
+def _create_export(req: ExportCreateRequest) -> Dict[str, Any]:
     e = EXECUTIONS_DB.get(req.execution_id)
     if not e:
         raise not_found("Exécution", req.execution_id)
@@ -730,28 +763,29 @@ def create_export(req: ExportCreateRequest):
                 or a["workflow_version_id"] != ver["id"] or "export" not in (a.get("node_ids") or [])):
             raise api_error(403, "APPROVAL_REQUIRED",
                             "L'inclusion de données dans un export exige une approbation L3 individuelle (node_ids = [\"export\"]).")
-        a["status"] = "expired"  # consumed
-    nodes = ver["spec"]["nodes"]
+        APPROVALS_DB.patch(a["id"], status="expired")  # consumed
     exp_id = f"exp_{uuid.uuid4().hex[:8]}"
-    manifest = {
-        "export_id": exp_id,
-        "workflow_version_id": ver["id"],
-        "content_hash": ver["content_hash"],
-        "execution_id": e["id"],
-        "status": "succeeded",
-        "dataset_refs": [n["params"]["dataset_version_id"] for n in nodes
-                         if n["type"] == "data.dataset" and (n.get("params") or {}).get("dataset_version_id")],
-        "split_refs": [],
-        "preprocess_spec": "",
-        "model_configs": [{"model_id": (n.get("params") or {}).get("model_id"), **((n.get("params") or {}).get("params") or {})}
-                          for n in nodes if n["type"].startswith("train.")],
-        "integrity": compute_canonical_hash({"version": ver["content_hash"], "execution": e["id"], "include_data": req.include_data}),
-        "bundle_uri": f"s3://exports/{project_of_version(ver)}/{exp_id}.zip",
-    }
-    if req.include_data:
-        manifest["limitations"] = ["Le bundle inclut les données du dataset (approbation L3)."]
+    _, manifest = export_bundle.build(_export_base(exp_id, ver, e, req.include_data), ver, e)
     EXPORTS_DB[exp_id] = manifest
     return {"export_id": exp_id}
+
+
+@app.post("/exports", status_code=status.HTTP_202_ACCEPTED, tags=["Exports"])
+def create_export(req: ExportCreateRequest, idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
+    return idempotent("export", idempotency_key, req.model_dump(), lambda: _create_export(req))
+
+
+@app.get("/exports/{id}/bundle", tags=["Exports"])
+def download_export(id: str):
+    """The zip is rebuilt deterministically from the stored manifest, version and execution, then checked."""
+    m = EXPORTS_DB.get(id)
+    if not m:
+        raise not_found("Export", id)
+    files, rebuilt = export_bundle.build(m, get_version_or_404(m["workflow_version_id"]), EXECUTIONS_DB[m["execution_id"]])
+    if rebuilt["integrity"] != m["integrity"]:
+        raise api_error(500, "EXPORT_INTEGRITY", "Le bundle reconstruit ne correspond plus au manifeste (gabarits modifiés ?).")
+    return Response(export_bundle.zip_bytes(files), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{id}.zip"'})
 
 
 @app.get("/exports/{id}", response_model=ExportManifest, tags=["Exports"])
@@ -762,6 +796,16 @@ def get_export(id: str):
     return ExportManifest(**m)
 
 
+def registered_by(model_version_id: str) -> Optional[str]:
+    """Execution whose model.register node produced this version; V8 puts it after a succeeded eval.final_test."""
+    for e in EXECUTIONS_DB.values():
+        for r in e["node_runs"]:
+            if (r["status"] == "succeeded" and r.get("node_type") == "model.register"
+                    and any(x["ref"] == model_version_id for x in r.get("result_refs") or [])):
+                return e["id"]
+    return None
+
+
 @app.post("/registry/promotions", response_model=PromotionRecord, tags=["Registry"])
 def promote_model(req: PromotionRequest):
     a = APPROVALS_DB.get(req.approval_id)
@@ -770,21 +814,25 @@ def promote_model(req: PromotionRequest):
         raise api_error(403, "APPROVAL_REQUIRED",
                         "La promotion exige une approbation L3 individuelle liée à cette version de modèle "
                         "(node_ids = [\"promote:<model_version_id>\"]).")
+    exec_id, entry = registered_by(req.model_version_id), registry_entry(req.model_version_id)
+    if not exec_id and not (entry or {}).get("test_evaluated"):
+        raise api_error(409, "MODEL_NOT_TESTED", "Seul un modèle évalué sur le jeu de test (eval.final_test) peut être promu.")
     rec = PromotionRecord(
         id=f"prom_{uuid.uuid4().hex[:8]}",
         model_version_id=req.model_version_id,
-        model_name=model_name_of(req.model_version_id),
+        model_name=(entry or {}).get("name", req.model_version_id),
         alias=req.alias,
         approval_id=a["id"],
         actor=CURRENT_USER,
-        checks={"test_evaluated": True, "reproducible": True},
+        checks={"test_evaluated": True,
+                "reproducible": bool(exec_id) and any(x["execution_id"] == exec_id for x in EXPORTS_DB.values())},
         created_at=iso(now_utc()),
     )
-    a["status"] = "expired"  # consumed
-    PROMOTIONS_DB.insert(0, rec.model_dump())
+    APPROVALS_DB.patch(a["id"], status="expired")  # consumed
+    PROMOTIONS_DB[rec.id] = rec.model_dump()
     return rec
 
 
 @app.get("/registry/promotions", response_model=List[PromotionRecord], tags=["Registry"])
 def list_promotions(model_name: Optional[str] = None):
-    return [PromotionRecord(**p) for p in PROMOTIONS_DB if not model_name or p["model_name"] == model_name]
+    return [PromotionRecord(**p) for p in reversed(PROMOTIONS_DB.values()) if not model_name or p["model_name"] == model_name]

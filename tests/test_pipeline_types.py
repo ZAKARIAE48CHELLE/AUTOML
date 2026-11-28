@@ -3,7 +3,9 @@
 The Python contract module mirrors packages/contracts/src/pipelines.ts: these tests pin the behaviour
 the web client relies on (templates are valid, V11 catches inconsistent pipelines).
 """
+import importlib
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -30,10 +32,14 @@ SCHEMAS = {
 
 
 def _structure_issues():
-    spec = importlib.util.spec_from_file_location("e4_policy", ROOT / "services" / "e4-studio-service" / "app" / "policy.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod.structure_issues
+    """E4's V1-V11 validator (app.validation), imported the way load_service imports a service."""
+    for m in [m for m in sys.modules if m == "app" or m.startswith("app.")]:
+        del sys.modules[m]
+    sys.path.insert(0, str(ROOT / "services" / "e4-studio-service"))
+    try:
+        return importlib.import_module("app.validation").structure_issues
+    finally:
+        sys.path.pop(0)
 
 
 def test_catalog_has_the_eight_types_and_consistent_models():
