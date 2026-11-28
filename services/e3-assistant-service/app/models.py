@@ -26,6 +26,23 @@ class MessageModel(Base):
     metadata_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=_utcnow)
 
+class ToolInvocationModel(Base):
+    """One assistant tool call (spec ToolInvocation): typed args, class, authorization, outcome, result."""
+    __tablename__ = "tool_invocations"
+
+    id = Column(String(64), primary_key=True, index=True)
+    project_id = Column(String(64), index=True, nullable=False)
+    turn_id = Column(String(64), index=True, nullable=True)
+    name = Column(String(64), nullable=False)
+    operation_class = Column(String(4), nullable=False)
+    args_json = Column(JSON, nullable=True)
+    authorization_json = Column(JSON, nullable=True)   # {allowed, reason, mode}
+    outcome = Column(String(16), nullable=False)       # ok, refused, invalid_args, error
+    result_json = Column(JSON, nullable=True)          # compact result or error (never raw dataset rows)
+    latency_ms = Column(Integer, default=0)
+    created_at = Column(DateTime, default=_utcnow)
+
+
 class ProposalModel(Base):
     __tablename__ = "proposals"
 

@@ -1,4 +1,5 @@
 import datetime
+import json
 import os
 import re
 import logging
@@ -12,8 +13,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from . import audit
+from .agent import Agent
+from .clients import ServiceClients
 from .database import check_db_health, init_db
-from .models import ConversationModel, MessageModel, ProposalModel
+from .llm import LLMUnavailable, build_llm
+from .tools import ToolContext, build_registry
 from .schemas import (
     ChatMessage, ChatMessageRequest, ChatMessageResponse,
     GoalParseRequest, GoalParseResponse, GoalSpec, ObjectiveSpec,
@@ -122,18 +127,17 @@ PROPOSALS_DB = {
     }
 }
 
-AUDIT_LOG: List[Dict[str, Any]] = [
-    {
-        "id": "aud_01",
-        "project_id": "p_churn",
-        "actor": {"type": "user", "id": "u_dev1"},
-        "ts": "2026-11-05T10:05:00Z",
-        "action": "dataset_imported",
-        "resource_ref": "ds_churn",
-        "outcome": "ok",
-        "request_id": "req_init_01"
-    }
-]
+AUDIT_LOG = audit.AUDIT_LOG  # shared with the tool dispatcher (app/audit.py)
+
+# -------------------------------------------------------------
+# LLM agent (Ollama by default; LLM_PROVIDER=fake|replay|ollama)
+# -------------------------------------------------------------
+LLM = build_llm()
+REGISTRY = build_registry()
+AGENT = Agent(LLM, REGISTRY)
+CLIENTS = ServiceClients()
+# Per-project conversation context (current dataset / workflow) — ConversationState, in memory for now.
+CONVERSATION_STATE: Dict[str, Dict[str, Optional[str]]] = {}
 
 # -------------------------------------------------------------
 # Health Checks
@@ -146,10 +150,24 @@ def health_live():
 def health_ready():
     db_health = check_db_health()
     is_ready = db_health.get("status") == "connected"
+    # The LLM is reported honestly but does not fail readiness: read-only routes keep working without it.
     return JSONResponse(
         status_code=200 if is_ready else 503,
-        content={"status": "ready" if is_ready else "degraded", "service": "e3-assistant-service", "database": db_health, "llm_provider": "ready"}
+        content={"status": "ready" if is_ready else "degraded", "service": "e3-assistant-service", "database": db_health,
+                 "llm_provider": LLM.health()}
     )
+
+
+@app.get("/assistant/llm/status", tags=["Assistant"])
+def llm_status():
+    """Provider, model and availability of the LLM (no model load is triggered)."""
+    return LLM.health()
+
+
+@app.get("/assistant/tools", tags=["Assistant"])
+def list_tools():
+    """Typed tools the assistant may call: name, operation class, owner service, argument JSON Schema."""
+    return [t.spec() for t in REGISTRY.all()]
 
 # -------------------------------------------------------------
 # Assistant Conversation Endpoints
@@ -169,22 +187,38 @@ def send_message(req: ChatMessageRequest):
         ts=now
     )
     
-    reply_text = f"J'ai bien analysé votre demande : « {req.message} ». Je peux vous proposer un plan de travail AutoML adapté."
-    actions = [
-        {"kind": "create_proposal", "label": "Générer un plan de workflow", "ref": f"goal_{uuid.uuid4().hex[:6]}"}
-    ]
-    
+    state = CONVERSATION_STATE.setdefault(req.project_id, {"dataset_version_id": None, "workflow_id": None})
+    refs = req.context_refs or []
+    ctx = ToolContext(project_id=req.project_id, mode=PROJECT_MODES.get(req.project_id, "guided"), clients=CLIENTS,
+                      dataset_version_id=next((r for r in refs if r.startswith("dsv_")), state["dataset_version_id"]),
+                      workflow_id=next((r for r in refs if r.startswith("wf_")), state["workflow_id"]),
+                      # the execution on screen (page context only: never carried over to later turns)
+                      execution_id=next((r for r in refs if r.startswith("exec_")), None))
+    history = [{"role": m["role"], "content": m["text"]} for m in MESSAGES_DB.get(req.project_id, [])[-6:]]
+    try:
+        turn = AGENT.run(req.message, ctx, history)
+    except LLMUnavailable as e:
+        raise HTTPException(status_code=503, detail={"code": e.code, "message": str(e),
+                                                     "details": {"provider": LLM.provider, "model": LLM.model}})
+    state.update(dataset_version_id=ctx.dataset_version_id, workflow_id=ctx.workflow_id)
+    actions = []
+    if turn.refs.get("workflow_id"):
+        actions.append({"kind": "open_workflow", "label": "Ouvrir le workflow dans le Studio", "ref": turn.refs["workflow_id"]})
     a_msg = ChatMessage(
         id=f"msg_{uuid.uuid4().hex[:8]}",
         role="assistant",
-        text=reply_text,
-        ts=now,
+        text=turn.answer,
+        ts=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         proposed_actions=actions,
-        evidence_refs=[
-            {"source_type": "dataset", "source_id": "dsv_churn_v1", "summary": "Dataset client actif : 5 variables détectées"}
-        ]
+        evidence_refs=turn.evidence,
+        simulated=False,
     )
-    
+    audit.record(req.project_id, "assistant_turn", resource_ref=turn.turn_id, request_id=turn.turn_id,
+                 outcome="refused" if turn.refused else ("error" if turn.error else "ok"),
+                 reason=json.dumps({"tools": [i["name"] for i in turn.invocations], **turn.usage,
+                                    "latency_ms": turn.latency_ms, "grounded": turn.grounded,
+                                    "fallback": turn.fallback_used}, ensure_ascii=False))
+
     if req.project_id not in MESSAGES_DB:
         MESSAGES_DB[req.project_id] = []
     MESSAGES_DB[req.project_id].extend([u_msg.model_dump(), a_msg.model_dump()])

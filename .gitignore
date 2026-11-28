@@ -73,3 +73,7 @@ Thumbs.db
 graphify-out/
 .codebase-memory/
 
+
+# E3: recorded LLM exchanges (local, may contain prompts)
+services/e3-assistant-service/eval/cassettes/
+llm_cassettes/

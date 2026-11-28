@@ -115,8 +115,17 @@ services:
       - CONTRACTS_DIR=/contracts
       - E4_SERVICE_URL=http://e4-studio-service:8004
       - E1_SERVICE_URL=http://e1-data-service:8001
+      - E2_SERVICE_URL=http://e2-training-service:8002
       - PORT=8003
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e3
+      # Local LLM (Ollama running on the host). LLM_PROVIDER=fake|replay|ollama
+      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
+      - LLM_MODEL=${LLM_MODEL:-qwen3.5:4b}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - LLM_NUM_CTX=${LLM_NUM_CTX:-8192}
+      - LLM_TIMEOUT_S=${LLM_TIMEOUT_S:-120}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
