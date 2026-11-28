@@ -235,6 +235,11 @@ def test_ai_plan_edited_becomes_a_new_version_with_exact_diff(e4):
         d = c.get(f"/workflows/{wf}/versions/{v2}/diff", params={"against": v1}).json()
         assert d["nodes_changed"] == [{"id": "t0", "changes": [{"path": "params.model_id", "before": "random_forest", "after": "gradient_boosting"}]}]
         assert d["nodes_added"] == d["nodes_removed"] == d["edges_added"] == d["edges_removed"] == []
+        assert c.get(f"/workflows/{wf}/versions/{v2}").json()["origin"] == "human"
+        edited["nodes"][3]["params"]["model_id"] = "random_forest_v3"
+        v3 = c.post(f"/workflows/{wf}/versions", json={"parent_version_id": v2, "spec": edited, "origin": "ai"}).json()["version_id"]
+        got = c.get(f"/workflows/{wf}/versions/{v3}").json()
+        assert got["origin"] == "ai" and got["author"]["type"] == "assistant"
 
 
 def test_moving_a_node_keeps_the_content_hash(e4):

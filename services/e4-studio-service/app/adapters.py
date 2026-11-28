@@ -79,10 +79,12 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
         r = _call("E1", "GET", f"/dataset-versions/{quote(str(p['dataset_version_id']), safe='')}")
         return {"outputs": {"dataset": r.get("id") or p["dataset_version_id"]}}
     if t == "data.split":
-        r = post("E1", "/splits", {**p, "dataset_version_id": one("dataset")})
+        r = post("E1", "/splits", {"dataset_version_id": one("dataset"), "split_spec": p})
         return {"outputs": {"split": r.get("split_id") or r["id"]}}
     if t == "data.preprocess":
-        r = post("E1", "/preprocessing/specs", {"split_id": one("split"), "steps": p.get("steps") or []})
+        # E1 keys specs by dataset version (PreprocessSpecCreate); the node only receives the split, so resolve it.
+        split = _call("E1", "GET", f"/splits/{quote(one('split'), safe='')}")
+        r = post("E1", "/preprocessing/specs", {"dataset_version_id": split["dataset_version_id"], "spec": {"steps": p.get("steps") or []}})
         return {"outputs": {"spec": r.get("spec_id") or r["id"]}}
     train = {"split_id": one("split") if "split" in inputs else None, "preprocess_spec_id": one("spec") if "spec" in inputs else None,
              "model_id": p.get("model_id"), "primary_metric": p.get("primary_metric"), "seed": p.get("seed")}
@@ -94,7 +96,12 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
         return _job("E2", "/tuning/studies", r["study_id"], "run")
     if t == "eval.compare":
         r = post("E2", "/experiments/compare", {"run_ids": inputs.get("runs", []), "min_succeeded": p.get("min_succeeded", 1)})
-        return {"outputs": {"board": r["leaderboard_id"], "best": r["best_run_id"]}}
+        # Real E2 returns a Leaderboard (entries ranked best-first, no id); the mock adds leaderboard_id/best_run_id.
+        entries = r.get("entries") or []
+        best = r.get("best_run_id") or (entries[0]["run_id"] if entries else None)
+        if not best:
+            raise AdapterError("NOT_ENOUGH_RUNS", "Aucun run à comparer.")
+        return {"outputs": {"board": r.get("leaderboard_id") or r.get("protocol_hash"), "best": best}}
     if t == "eval.final_test":
         r = post("E2", f"/experiments/{quote(one('run'), safe='')}/final-evaluation", {})
         return {"outputs": {"run": r.get("run_id") or one("run")}}

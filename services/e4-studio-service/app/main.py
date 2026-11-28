@@ -434,9 +434,9 @@ def create_version(wf: str, req: WorkflowVersionCreateRequest):
         "workflow_id": wf,
         "parent_version_id": req.parent_version_id,
         "content_hash": chash,
-        "author": {"type": "user", "id": CURRENT_USER},
+        "author": {"type": "user", "id": CURRENT_USER} if req.origin == "human" else {"type": "assistant", "id": "e3-assistant"},
         "created_at": iso(now_utc()),
-        "origin": "human",
+        "origin": req.origin,
         "readiness": "draft",
         "label": req.label or f"Version {n}",
         "spec": raw_spec

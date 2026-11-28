@@ -112,6 +112,7 @@ class WorkflowVersionCreateRequest(BaseModel):
     parent_version_id: Optional[str] = None
     spec: WorkflowSpec
     label: Optional[str] = None
+    origin: Literal["human", "ai"] = "human"
 
 class NodeDiffChange(BaseModel):
     path: str
