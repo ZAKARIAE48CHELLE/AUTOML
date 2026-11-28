@@ -1,0 +1,111 @@
+E4 - Visual Workflow Studio & MLOps : task list
+================================================
+Created: 2026-11-15
+Claude Code session id: d6172b81-c196-444f-9760-90d7d76a7b32
+Resume with:  claude --resume d6172b81-c196-444f-9760-90d7d76a7b32
+
+Reference doc: versions_corrigees/Etudiant_4_Visual_Workflow_MLOps_v2.docx (v2 replaces v1)
+[A] = can be demoed with mocks (solo)   [I] = needs teammates' real services
+
+
+CURRENT STATE (what exists already)
+-----------------------------------
+[done]    Canvas, palette, editor, review, executions, export, registry screens
+[done]    All v2 endpoints exist in services/e4-studio-service/app/main.py
+[done]    Approvals (content_hash, budget, expiry, consumed on use) + policy matrix
+[done]    V1-V10 in the FRONTEND validator (packages/contracts/src/validator.ts)
+[partial] Backend validation (policy.py:104): only cycle, ports, required params, catalog.
+          V5-V8, V10 missing; V3 (unconnected input) is only a warning
+[missing] Executor is fake (main.py:625): every node "succeeded" instantly
+[missing] Storage is in-memory dicts (main.py:148-213), lost on restart
+[missing] Export = manifest only, no zip / scripts / checksums
+[partial] SSE only replays a finished execution
+[partial] Data & training validation layers hardcoded to "ok"
+
+
+PART 1 - SOLO TASKS (do in this order: 2 -> 1 -> 3 -> 7 -> 4/5 -> 6)
+--------------------------------------------------------------------
+S tier (blocks the [A] demo)
+[x] 1. Real executor against mocks
+       - topological order, per-node status over time
+       - failure -> descendants "skipped", independent branches continue
+       - idempotent cancel
+       - reuse_from_execution_id: unchanged nodes "cached", eval.final_test never rerun
+       - budget_exceeded stops the node
+       - Idempotency-Key: a retry never creates a duplicate
+[x] 2. Persist to Postgres instead of dicts: workflows, versions, approvals, executions
+       (save & reload must survive a restart)
+[x] 3. Backend validation = frontend: V3 as error, V4 ranges/enums, V5, V6, V7, V8, V10
+
+A tier
+[x] 4. Adapter layer calling E1/E2 with execution_ref + service token,
+       pointed at the e1/e2 mock services via E1_SERVICE_URL / E2_SERVICE_URL
+[x] 5. Live SSE streaming real node states, resume via Last-Event-ID
+[x] 6. Real export bundle (zip): manifest.json, workflow.json, locked requirements,
+       scripts from templates, README, run.sh, sha256 checksums.
+       Params injected as escaped JSON literals, never as code. Placeholder templates for now.
+[x] 7. Backend pytest tests for every scenario in section 8 of the v2 doc
+
+
+PART 2 - TASKS THAT NEED TEAMMATES
+----------------------------------
+From E1 (Data + shared base)
+[ ] data.dataset node  -> GET /datasets/{id}
+[ ] data.split node    -> POST /splits, GET /splits/{id}
+[ ] data.preprocess    -> POST /preprocessing/specs
+[ ] Data validation layer -> POST /preprocessing/validate (shared ValidationReport format)
+[ ] Export templates for data.* (E1 writes them in packages/contracts/export_templates)
+[ ] Service token + JWT login/refresh/projects (replace the fake CURRENT_USER)
+[ ] Web shell / base components / generated API client
+
+From E2 (Training + inference)
+[ ] train.model        -> POST /training/jobs, GET /training/jobs/{id} (execution_ref + Idempotency-Key)
+[ ] Cancel training    -> POST /training/jobs/{id}/cancel
+[ ] train.tune         -> POST /tuning/studies, GET /tuning/studies/{id}
+[ ] eval.compare       -> POST /experiments/compare
+[ ] eval.final_test    -> POST /experiments/{run_id}/final-evaluation (single use)
+[ ] model.register     -> POST /models/registry
+[ ] Training validation layer + budget caps -> POST /training/validate, GET /training/resources
+                       (replace hardcoded BUDGET_CAPS)
+[ ] Promotion          -> PUT /models/registry/{id}/alias
+[ ] Registry screen    -> GET /models/registry
+[ ] Prediction screen  -> POST /inference/predict (show schema_warnings as-is)
+[ ] Reproducibility proof: bundle rerun gives the main metric (needs ModelSpec.determinism)
+[ ] Export templates for train.*, eval.*, model.register (E2 writes them)
+
+From E3 (Agentic AI)
+[ ] Review mode on real proposals -> GET /assistant/proposals/{id}
+[ ] E3 creates versions via POST /workflows (origin: "ai") - agree the format
+[ ] Chat-card approvals via POST /approvals (method: "chat_confirm") - already supported
+[ ] Swap local policy.py for the shared packages/policy once E3 publishes it
+[ ] Project mode -> GET /assistant/mode + useAssistantMode
+
+
+PART 3 - MILESTONES WITH THE TEAM
+---------------------------------
+[ ] J0: freeze contracts; decide who owns packages/policy and export templates;
+        set a date for each route above; raise section 13 decisions
+[ ] J1 (E1+E2): dataset -> split -> preprocess -> baseline training, run by the
+        executor on a hardcoded workflow
+[ ] J2 (E1+E2): workflow built by hand in the canvas, 2 models + compare,
+        data & training validation layers live
+[ ] J3 (all): real E3 proposal -> 4-layer validation -> approval -> execution ->
+        final test -> register -> promote -> predict -> export + reproducibility proof
+
+Acceptance criteria
+[ ] [A] Create/save/reload workflow, immutable versions, exact diffs, hash ignores layout
+[ ] [A] Reject cycles, port mismatches, missing params, V5-V10 violations
+[ ] [A] Executor vs mocks: ordering, failure -> skipped, cancel, resume
+[ ] [A] Show a mocked E3 proposal, edits saved as a new version
+[ ] [I] One real end-to-end execution via E1 and E2, result per node
+[ ] [I] Real E3 proposal passes 4 layers; no approval -> 403, with approval -> runs
+[ ] [I] Export whose bundle reproduces the main metric
+[ ] [I] Promote a tested model (L3 approval) + demo prediction via E2
+
+
+SKIP / NOT MINE
+---------------
+- Deep-learning extension (only if G-DL gate passes), production hosting, plugins
+- Web shell, CI, docker-compose (E1); serving inference (E2); mode context (E3)
+- More mascot / recommendation polish (done, not graded)
+- Do not edit the E1-E3 services

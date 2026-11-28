@@ -1,0 +1,119 @@
+"""HTTP adapters from workflow nodes to the E1/E2 internal endpoints (v2 doc, section « Exécuteur »).
+
+Every call carries the executor's service token; every creation carries execution_ref and
+Idempotency-Key = execution_id:node_id:attempt, so a retried call never creates a second job.
+"""
+import json
+import logging
+import os
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+# shortcut: one static shared token until E1 issues real service tokens (JWT); set E4_SERVICE_TOKEN in prod.
+SERVICE_TOKEN = os.getenv("E4_SERVICE_TOKEN", "dev-e4-service-token")
+URLS = {"E1": os.getenv("E1_SERVICE_URL", ""), "E2": os.getenv("E2_SERVICE_URL", "")}
+# Tests swap these for TestClient instances of services/e-mocks.
+_clients: Dict[str, httpx.Client] = {}
+
+
+class AdapterError(Exception):
+    def __init__(self, code: str, message: str, diagnostic: str = "") -> None:
+        super().__init__(message)
+        self.code, self.message, self.diagnostic = code, message, diagnostic
+
+    def as_dict(self) -> Dict[str, str]:
+        return {"code": self.code, "message": self.message, "diagnostic": self.diagnostic}
+
+
+def _client(owner: str) -> httpx.Client:
+    if owner not in _clients:
+        if not URLS.get(owner):
+            raise AdapterError("UPSTREAM_NOT_CONFIGURED", f"{owner}_SERVICE_URL n'est pas défini : impossible d'exécuter ce nœud.")
+        _clients[owner] = httpx.Client(base_url=URLS[owner], timeout=10.0)
+    return _clients[owner]
+
+
+def _call(owner: str, method: str, path: str, idem: Optional[str] = None, body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    headers = {"Authorization": f"Bearer {SERVICE_TOKEN}"}
+    if idem:
+        headers["Idempotency-Key"] = idem
+    try:
+        r = _client(owner).request(method, path, json=body, headers=headers)
+    except httpx.HTTPError as e:
+        raise AdapterError("UPSTREAM_UNREACHABLE", f"Service {owner} injoignable.", repr(e)) from e
+    if r.status_code >= 400:
+        try:
+            detail = r.json()
+        except ValueError:
+            detail = {}
+        detail = detail if isinstance(detail, dict) else {}
+        raise AdapterError(str(detail.get("code") or f"UPSTREAM_{r.status_code}"),
+                           str(detail.get("message") or f"{owner} a répondu {r.status_code} sur {method} {path}."), r.text[:2000])
+    try:
+        return r.json()
+    except ValueError as e:
+        raise AdapterError("UPSTREAM_BAD_RESPONSE", f"Réponse illisible de {owner} sur {method} {path}.", r.text[:2000]) from e
+
+
+def _job(owner: str, base: str, job_id: str, port: str) -> Dict[str, Any]:
+    p = f"{base}/{quote(str(job_id), safe='')}"
+    return {"job": {"id": job_id, "owner": owner, "poll": p, "cancel": f"{p}/cancel", "port": port}}
+
+
+def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any]) -> Dict[str, Any]:
+    """Starts a node. Returns {"outputs": {port: ref}} when done at once, or {"job": {...}} to poll."""
+    t, p = node["type"], node.get("params") or {}
+    idem = f"{ref['execution_id']}:{ref['node_id']}:{ref['attempt']}"
+
+    def post(owner: str, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return _call(owner, "POST", path, idem, {**body, "execution_ref": ref})
+
+    def one(port: str) -> str:
+        return inputs[port][0]
+
+    if t == "data.dataset":
+        r = _call("E1", "GET", f"/dataset-versions/{quote(str(p['dataset_version_id']), safe='')}")
+        return {"outputs": {"dataset": r.get("id") or p["dataset_version_id"]}}
+    if t == "data.split":
+        r = post("E1", "/splits", {**p, "dataset_version_id": one("dataset")})
+        return {"outputs": {"split": r.get("split_id") or r["id"]}}
+    if t == "data.preprocess":
+        r = post("E1", "/preprocessing/specs", {"split_id": one("split"), "steps": p.get("steps") or []})
+        return {"outputs": {"spec": r.get("spec_id") or r["id"]}}
+    train = {"split_id": one("split") if "split" in inputs else None, "preprocess_spec_id": one("spec") if "spec" in inputs else None,
+             "model_id": p.get("model_id"), "primary_metric": p.get("primary_metric"), "seed": p.get("seed")}
+    if t == "train.model":
+        r = post("E2", "/training/jobs", {**train, "params": p.get("params") or {}})
+        return _job("E2", "/training/jobs", r["job_id"], "run")
+    if t == "train.tune":
+        r = post("E2", "/tuning/studies", {**train, "search_space": p.get("search_space") or {}, "budget": p.get("budget") or {}})
+        return _job("E2", "/tuning/studies", r["study_id"], "run")
+    if t == "eval.compare":
+        r = post("E2", "/experiments/compare", {"run_ids": inputs.get("runs", []), "min_succeeded": p.get("min_succeeded", 1)})
+        return {"outputs": {"board": r["leaderboard_id"], "best": r["best_run_id"]}}
+    if t == "eval.final_test":
+        r = post("E2", f"/experiments/{quote(one('run'), safe='')}/final-evaluation", {})
+        return {"outputs": {"run": r.get("run_id") or one("run")}}
+    if t == "model.register":
+        r = post("E2", "/models/registry", {"run_id": one("run"), "name": p.get("name")})
+        return {"outputs": {"version": r["model_version_id"]}}
+    raise AdapterError("NO_ADAPTER", f"Aucun adaptateur pour le type {t}.")
+
+
+def poll(job: Dict[str, Any]) -> Dict[str, Any]:
+    r = _call(job["owner"], "GET", job["poll"])
+    err = r.get("error") or {}
+    return {"status": r.get("status"), "progress": r.get("progress"), "usage": r.get("usage") or {},
+            "outputs": {job["port"]: r.get("run_id")}, "error": err if isinstance(err, dict) else {"message": str(err)}}
+
+
+def cancel(job: Dict[str, Any]) -> None:
+    """Best effort: a failed cancel is logged, the node is marked cancelled anyway."""
+    try:
+        _call(job["owner"], "POST", job["cancel"], f"cancel:{job['owner']}:{job['id']}", {})
+    except AdapterError as e:
+        logger.warning("Cancel of %s failed: %s %s", json.dumps(job), e.code, e.message)
