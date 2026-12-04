@@ -53,7 +53,7 @@ Sans Docker : `npm install && npm run dev` (Node 22).
 ### Mock (DEV ONLY)
 
 `apps/web/src/mock/` est un faux backend en mémoire (réinitialisé à chaque rechargement de page). Il n'est pas une référence métier.
-`VITE_MOCK_MODULES=data,training,assistant,studio` (voir `.env.example`) : retirer un module de la liste envoie ses appels à `VITE_API_BASE_URL`.
+`VITE_MOCK_MODULES=data,training,assistant,studio,admin` (voir `.env.example`) : retirer un module de la liste envoie ses appels à `VITE_API_BASE_URL`.
 Avec Docker : `VITE_MOCK_MODULES=data,assistant docker compose up --build` (les variables sont figées au build).
 
 ### Commandes

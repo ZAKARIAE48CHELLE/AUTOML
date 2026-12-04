@@ -11,11 +11,16 @@ from urllib.parse import quote
 
 import httpx
 
+from . import admin_catalog
+
 logger = logging.getLogger(__name__)
 
 # shortcut: one static shared token until E1 issues real service tokens (JWT); set E4_SERVICE_TOKEN in prod.
 SERVICE_TOKEN = os.getenv("E4_SERVICE_TOKEN", "dev-e4-service-token")
 URLS = {"E1": os.getenv("E1_SERVICE_URL", ""), "E2": os.getenv("E2_SERVICE_URL", "")}
+SANDBOX_URL = os.getenv("SANDBOX_URL", "")
+SANDBOX_TOKEN = os.getenv("SANDBOX_TOKEN", "")
+SANDBOX_TIMEOUT_S = float(os.getenv("SANDBOX_TIMEOUT_S", "30"))
 # Tests swap these for TestClient instances of services/e-mocks.
 _clients: Dict[str, httpx.Client] = {}
 
@@ -59,6 +64,17 @@ def _call(owner: str, method: str, path: str, idem: Optional[str] = None, body: 
         raise AdapterError("UPSTREAM_BAD_RESPONSE", f"Réponse illisible de {owner} sur {method} {path}.", r.text[:2000]) from e
 
 
+def validation_report(owner: str, path: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """POST to an upstream validation route (E1 /preprocessing/validate, E2 /training/validate): returns its ValidationReport."""
+    return _call(owner, "POST", path, body=body)
+
+
+def budget_caps() -> Dict[str, int]:
+    """E2 GET /training/resources → budget_caps."""
+    caps = _call("E2", "GET", "/training/resources").get("budget_caps")
+    return caps if isinstance(caps, dict) else {}
+
+
 def _job(owner: str, base: str, job_id: str, port: str) -> Dict[str, Any]:
     p = f"{base}/{quote(str(job_id), safe='')}"
     return {"job": {"id": job_id, "owner": owner, "poll": p, "cancel": f"{p}/cancel", "port": port}}
@@ -75,6 +91,8 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
     def one(port: str) -> str:
         return inputs[port][0]
 
+    if t.startswith("custom."):
+        return run_custom(node, inputs)
     if t == "data.dataset":
         r = _call("E1", "GET", f"/dataset-versions/{quote(str(p['dataset_version_id']), safe='')}")
         return {"outputs": {"dataset": r.get("id") or p["dataset_version_id"]}}
@@ -109,6 +127,33 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
         r = post("E2", "/models/registry", {"run_id": one("run"), "name": p.get("name")})
         return {"outputs": {"version": r["model_version_id"]}}
     raise AdapterError("NO_ADAPTER", f"Aucun adaptateur pour le type {t}.")
+
+
+def run_custom(node: Dict[str, Any], inputs: Dict[str, List[str]]) -> Dict[str, Any]:
+    """Admin-declared component: its code runs in the sandbox-runner container, never in this process."""
+    comp = admin_catalog.component(node["type"])
+    if not comp:
+        raise AdapterError("COMPONENT_NOT_FOUND", f"Composant {node['type']} absent du service admin (supprimé ?).")
+    if "SANDBOX" not in _clients:
+        if not SANDBOX_URL:
+            raise AdapterError("SANDBOX_NOT_CONFIGURED", "SANDBOX_URL n'est pas défini : impossible d'exécuter un composant personnalisé.")
+        _clients["SANDBOX"] = httpx.Client(base_url=SANDBOX_URL, timeout=SANDBOX_TIMEOUT_S + 10)
+    try:
+        r = _clients["SANDBOX"].post("/run", headers={"Authorization": f"Bearer {SANDBOX_TOKEN}"},
+                        json={"code": comp["code"], "inputs": inputs, "params": node.get("params") or {}, "timeout_s": SANDBOX_TIMEOUT_S})
+    except httpx.HTTPError as e:
+        raise AdapterError("SANDBOX_UNREACHABLE", "Bac à sable injoignable.", repr(e)) from e
+    if r.status_code >= 400:
+        raise AdapterError("SANDBOX_ERROR", f"Le bac à sable a répondu {r.status_code}.", r.text[:2000])
+    res = r.json()
+    if res.get("status") != "succeeded":
+        raise AdapterError("CUSTOM_FAILED", f"Le composant a échoué : {res.get('error')}", (res.get("stderr") or "")[-2000:])
+    outs = res.get("outputs") or {}
+    missing = [p["name"] for p in comp["output_ports"] if p["name"] not in outs]
+    if missing:
+        raise AdapterError("CUSTOM_BAD_OUTPUT", f"run() n'a pas renvoyé les ports de sortie : {', '.join(missing)}.")
+    # Port values travel as references (strings), like E1/E2 ids.
+    return {"outputs": {p["name"]: v if isinstance(v := outs[p["name"]], str) else json.dumps(v, default=str) for p in comp["output_ports"]}}
 
 
 def poll(job: Dict[str, Any]) -> Dict[str, Any]:

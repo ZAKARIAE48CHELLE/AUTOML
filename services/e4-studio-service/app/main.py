@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import adapters, export_bundle  # noqa: F401  (adapters: tests swap its HTTP clients)
+from . import adapters, admin_catalog, export_bundle  # noqa: F401  (adapters: tests swap its HTTP clients)
 from .database import check_db_health, init_db
 from .executor import TERMINAL, AlreadyFinished, Executor, node_keys
 from .policy import BUDGET_CAPS, layer_status, missing_requirements, parse_ts, policy_issues
@@ -217,6 +217,66 @@ def project_mode(project_id: str) -> str:
     return "guided"
 
 
+def budget_caps() -> Dict[str, int]:
+    """Budget caps from E2 GET /training/resources; local BUDGET_CAPS when E2 is not configured or unreachable."""
+    try:
+        return {**BUDGET_CAPS, **adapters.budget_caps()}
+    except adapters.AdapterError as e:
+        if e.code != "UPSTREAM_NOT_CONFIGURED":
+            logger.warning(f"E2 budget caps lookup failed, using local caps: {e.code} {e.message}")
+        return dict(BUDGET_CAPS)
+
+
+def upstream_issues(layer: str, owner: str, path: str, requests: List[tuple]) -> List[Dict[str, Any]]:
+    """Runs (node_id, body) requests against an upstream validation route and keeps that layer's issues.
+    Not configured → no issues (solo mode); unreachable or refused → one warning, the node itself will fail at run time."""
+    issues: List[Dict[str, Any]] = []
+    for node_id, body in requests:
+        try:
+            rep = adapters.validation_report(owner, path, body)
+        except adapters.AdapterError as e:
+            if e.code == "UPSTREAM_NOT_CONFIGURED":
+                return []
+            issues.append({"code": f"{layer.upper()}_LAYER_UNAVAILABLE", "severity": "warning", "node_id": node_id,
+                           "message": f"Validation {layer} indisponible ({owner}) : {e.message}"})
+            continue
+        for lay in rep.get("layers") or []:
+            if lay.get("layer") == layer:
+                issues += [{**i, "node_id": i.get("node_id") or node_id} for i in lay.get("issues") or []]
+    return issues
+
+
+def data_issues(spec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Data layer = E1 POST /preprocessing/validate for each data.preprocess node (or the dataset alone)."""
+    nodes = spec.get("nodes") or []
+    ds = next((n for n in nodes if n["type"] == "data.dataset"), None)
+    dsv = ((ds or {}).get("params") or {}).get("dataset_version_id")
+    if not dsv:
+        return []  # structure layer already reports the missing dataset
+    target = (spec.get("metadata") or {}).get("target")
+    pre = [n for n in nodes if n["type"] == "data.preprocess"] or [{"id": ds["id"], "params": {"steps": []}}]
+    reqs = [(n["id"], {"dataset_version_id": dsv, "spec": {"steps": (n.get("params") or {}).get("steps") or []}, "target": target})
+            for n in pre]
+    return upstream_issues("data", "E1", "/preprocessing/validate", reqs)
+
+
+def training_issues(spec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Training layer = E2 POST /training/validate for each train.model / train.tune node."""
+    task = (spec.get("metadata") or {}).get("task")
+    src = {(e["to"]["node"], e["to"]["port"]): e["from"]["node"] for e in spec.get("edges") or []}
+    reqs = []
+    for n in spec.get("nodes") or []:
+        p = n.get("params") or {}
+        if n["type"] not in ("train.model", "train.tune") or not p.get("model_id") or not p.get("primary_metric"):
+            continue  # missing params are structure errors
+        # Split and spec ids only exist after execution; E2 requires the fields, so send the upstream node as a pending ref.
+        body = {"split_id": f"pending:{src.get((n['id'], 'split'), '')}", "preprocess_spec_id": f"pending:{src.get((n['id'], 'spec'), '')}",
+                "model_id": p["model_id"], "params": p.get("params") or {}, "primary_metric": p["primary_metric"],
+                "budget": p.get("budget"), "task": task}
+        reqs.append((n["id"], body))
+    return upstream_issues("training", "E2", "/training/validate", reqs)
+
+
 def registry_entry(model_version_id: str) -> Optional[Dict[str, Any]]:
     """E2 registry entry, or None when E2 is not configured or unreachable."""
     if E2_SERVICE_URL:
@@ -285,7 +345,8 @@ def health_ready():
 # -------------------------------------------------------------
 @app.get("/catalog/node-types", tags=["Catalog"])
 def get_node_types():
-    return {"catalog_version": contracts.CATALOG_VERSION, "node_types": [NodeType(**n) for n in CANONICAL_NODE_TYPES]}
+    admin_catalog.sync(CATALOG)  # + custom.* components declared in the admin service
+    return {"catalog_version": contracts.CATALOG_VERSION, "node_types": [NodeType(**n) for n in CATALOG.values()]}
 
 
 @app.get("/catalog/pipeline-types", tags=["Catalog"])
@@ -480,21 +541,24 @@ def diff_version(wf: str, v: str, against: str):
 def build_report(ver: Dict[str, Any], approvals: Optional[List[Dict[str, Any]]] = None,
                  mode: Optional[str] = None) -> ValidationReport:
     spec = ver["spec"]
+    admin_catalog.sync(CATALOG)  # custom components and metrics declared in the admin service
     project_id = project_of_version(ver)
     mode = mode or project_mode(project_id)
     if approvals is None:
         approvals = [a for a in APPROVALS_DB.values() if a["project_id"] == project_id]
     lin = lineage_ids(ver["id"])
-    s_issues = structure_issues(spec, CATALOG, BUDGET_CAPS)  # V1-V11, same rules as the web client
+    s_issues = structure_issues(spec, CATALOG, budget_caps())  # V1-V11, same rules as the web client
     p_issues = policy_issues(spec, mode, approvals, ver["content_hash"],
                              lambda a: a["workflow_version_id"] in lin, CATALOG)
     meta = spec.get("metadata") or {}
     needs_target = any(r["role"] == "target" and r["required"] for r in contracts.pipeline_type(meta.get("task"))["roles"])
     t_issues = [] if meta.get("target") or not needs_target else [{"code": "T_NO_TARGET", "severity": "warning",
                                                                    "message": "Aucune colonne cible définie dans metadata.target."}]
+    t_issues += training_issues(spec)
+    d_issues = data_issues(spec)
     layers = [
         ValidationLayer(layer="structure", status=layer_status(s_issues), issues=[ValidationIssue(**i) for i in s_issues]),
-        ValidationLayer(layer="data", status="ok", issues=[]),  # dataset/split checks are owned by E1
+        ValidationLayer(layer="data", status=layer_status(d_issues), issues=[ValidationIssue(**i) for i in d_issues]),
         ValidationLayer(layer="training", status=layer_status(t_issues), issues=[ValidationIssue(**i) for i in t_issues]),
         ValidationLayer(layer="policy", status=layer_status(p_issues), issues=[ValidationIssue(**i) for i in p_issues]),
     ]
@@ -541,8 +605,9 @@ def create_approval(req: ApprovalCreateRequest):
     if mode == "auto" and "L2" in classes and "L3" not in classes:
         if not budget:
             raise api_error(400, "BUDGET_REQUIRED", "Mode Auto : un budget (essais, durée, nombre de modèles) est requis.")
-        if any(budget[k] > BUDGET_CAPS[k] for k in BUDGET_CAPS):
-            raise api_error(400, "BUDGET_EXCEEDED", "Le budget dépasse les plafonds de GET /training/resources.", BUDGET_CAPS)
+        caps = budget_caps()
+        if any(budget.get(k, 0) > caps[k] for k in caps if k in budget):
+            raise api_error(400, "BUDGET_EXCEEDED", "Le budget dépasse les plafonds de GET /training/resources.", caps)
         scope = "version" if req.scope == "version" else "lineage"
 
     now = now_utc()

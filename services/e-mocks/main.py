@@ -6,6 +6,8 @@ Jobs advance one step per GET (deterministic). Steer behaviour with POST /_mock/
   fail_models    model_ids whose training job fails
   hold           jobs stay "running" until cancelled
   usage_factor   >1 makes jobs report more trials/minutes than requested (budget overrun)
+  data_issues / training_issues   ValidationIssue dicts returned by /preprocessing/validate and /training/validate
+  budget_caps    returned by GET /training/resources
 Run as two containers (e1-mock, e2-mock) in docker-compose.mocks.yml.
 """
 import hashlib
@@ -19,7 +21,8 @@ from fastapi.responses import JSONResponse
 TOKEN = os.getenv("E4_SERVICE_TOKEN", "dev-e4-service-token")
 app = FastAPI(title="AI Studio - E1/E2 mocks for the E4 executor")
 
-CONFIG: Dict[str, Any] = {"ticks": 2, "fail_models": [], "hold": False, "usage_factor": 1.0}
+CONFIG: Dict[str, Any] = {"ticks": 2, "fail_models": [], "hold": False, "usage_factor": 1.0, "data_issues": [],
+                          "training_issues": [], "budget_caps": {"trials": 100, "max_minutes": 60, "models": 10}}
 JOBS: Dict[str, Dict[str, Any]] = {}
 RUNS: Dict[str, Dict[str, Any]] = {}
 REGISTRY: Dict[str, Dict[str, Any]] = {}
@@ -152,6 +155,30 @@ def _cancel(jid: str) -> Dict[str, Any]:
     if job["status"] in ("queued", "running"):
         job["status"] = "cancelled"
     return job
+
+
+# ------------------------------------------------------------------ validation layers (shared ValidationReport format)
+def _report(layer: str, issues: list, authorization: Optional[str]) -> Dict[str, Any]:
+    if authorization != f"Bearer {TOKEN}":
+        raise HTTPException(401, {"code": "UNAUTHORIZED", "message": "Jeton de service E4 requis."})
+    st = "error" if any(i.get("severity") == "error" for i in issues) else ("warning" if issues else "ok")
+    return {"subject": {"kind": layer}, "content_hash": "sha256:mock", "status": st,
+            "layers": [{"layer": layer, "status": st, "issues": issues}]}
+
+
+@app.post("/preprocessing/validate")
+def validate_preprocessing(body: Dict[str, Any], authorization: Optional[str] = Header(None)):
+    return _report("data", CONFIG["data_issues"], authorization)
+
+
+@app.post("/training/validate")
+def validate_training(body: Dict[str, Any], authorization: Optional[str] = Header(None)):
+    return _report("training", CONFIG["training_issues"], authorization)
+
+
+@app.get("/training/resources")
+def training_resources():
+    return {"cpu": 8, "gpu": 1, "max_minutes": 120, "concurrency": 4, "budget_caps": CONFIG["budget_caps"]}
 
 
 @app.post("/training/jobs", status_code=202)

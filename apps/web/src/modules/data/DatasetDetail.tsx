@@ -3,7 +3,8 @@ import { validationToast } from '@/components/Feedback'
 import { useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { PreprocessStep, SplitSpec, ValidationReport, Task } from '@contracts/src'
-import { NODE_TYPE_BY_ID } from '@contracts/src'
+import { ADMIN, NODE_TYPE_BY_ID } from '@contracts/src'
+import { Formula } from '@/components/Formula'
 import { dataApi, isProfile } from '@/api/data'
 import { Button, Card, EmptyState, ErrorBanner, JobProgress, Metric, Note, PageHeader, Spinner, StatusBadge, Table, Tabs } from '@/components/ui'
 import { SchemaForm } from '@/components/SchemaForm'
@@ -13,7 +14,7 @@ import { Histogram } from '@/components/charts'
 import { EvidenceList } from '@/components/Evidence'
 import { fmtDate, fmtNum, pct, shortId } from '@/lib/format'
 
-type Tab = 'preview' | 'profile' | 'splits' | 'prep'
+type Tab = 'preview' | 'profile' | 'splits' | 'prep' | 'tests'
 export function DatasetDetail() {
   const { datasetId } = useParams(); const [tab, setTab] = useState<Tab>('preview')
   const dq = useQuery({ queryKey: ['dataset', datasetId], queryFn: () => dataApi.dataset(datasetId!), refetchInterval: (s) => (s.state.data?.versions.some((v) => v.status === 'importing') ? 800 : false) })
@@ -25,13 +26,26 @@ export function DatasetDetail() {
       <PageHeader title={d.name} subtitle={<>Version {v.version} · {fmtNum(v.rows)} lignes · {v.schema.length} colonnes · checksum {v.checksum}</>} actions={<StatusBadge status={v.status ?? 'ready'} />} />
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4"><Metric label="Lignes" value={fmtNum(v.rows)} /><Metric label="Colonnes" value={v.schema.length} /><Metric label="Version" value={shortId(v.id)} /><Metric label="Créé le" value={fmtDate(v.created_at)} /></div>
       {v.status === 'importing' ? <Note>Import en cours : l'aperçu et le profilage seront disponibles à la fin.</Note> : <>
-        <Tabs value={tab} onChange={setTab} tabs={[{ id: 'preview', label: 'Aperçu' }, { id: 'profile', label: 'Profil' }, { id: 'splits', label: 'Splits' }, { id: 'prep', label: 'Prétraitement' }]} />
+        <Tabs value={tab} onChange={setTab} tabs={[{ id: 'preview', label: 'Aperçu' }, { id: 'profile', label: 'Profil' }, { id: 'splits', label: 'Splits' }, { id: 'prep', label: 'Prétraitement' }, { id: 'tests', label: 'Tests statistiques' }]} />
         {tab === 'preview' && <PreviewTab datasetId={d.id} versionId={v.id} />}
         {tab === 'profile' && <ProfileTab datasetId={d.id} versionId={v.id} />}
         {tab === 'splits' && <SplitsTab versionId={v.id} schema={v.schema} />}
         {tab === 'prep' && <PrepTab versionId={v.id} schema={v.schema} />}
+        {tab === 'tests' && <TestsTab />}
       </>}
     </>)
+}
+
+/** Tests statistiques déclarés par E1 dans le service admin (référence, formules rendues en LaTeX). */
+function TestsTab() {
+  if (!ADMIN.tests.length) return <EmptyState title="Aucun test déclaré" hint="Les tests statistiques se déclarent dans Admin › E1 · Tests." action={<Link to="/admin" className="text-sm font-medium text-brand-700 hover:underline">Ouvrir l'admin</Link>} />
+  return (
+    <div className="grid gap-3 md:grid-cols-2">{ADMIN.tests.map((t) => (
+      <Card key={t.id} title={<span>{t.name}{t.category && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">{t.category}</span>}</span>}>
+        <Formula tex={t.formula} block />
+        {t.description && <p className="mt-2 text-sm text-slate-600">{t.description}</p>}
+      </Card>))}
+    </div>)
 }
 
 function PreviewTab({ datasetId, versionId }: { datasetId: string; versionId: string }) {

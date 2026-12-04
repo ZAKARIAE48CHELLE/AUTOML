@@ -20,6 +20,7 @@ import { ExecutionDetail } from './modules/studio/ExecutionDetail'
 import { ExportPage } from './modules/studio/ExportPage'
 import { RegistryPage } from './modules/studio/RegistryPage'
 import { Personalization } from './shell/Personalization'
+import { AdminPage } from './modules/admin/AdminPage'
 
 export function App() {
   return (
@@ -46,6 +47,7 @@ export function App() {
         <Route path="/studio/exports/:exportId" element={<ExportPage />} />
         <Route path="/studio/registry" element={<RegistryPage />} />
         <Route path="/settings" element={<Personalization />} />
+        <Route path="/admin" element={<AdminPage />} />
         <Route path="*" element={<Navigate to="/data" replace />} />
       </Route>
     </Routes>)
