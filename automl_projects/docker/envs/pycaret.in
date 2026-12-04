@@ -1,0 +1,2 @@
+# PyCaret 3.3.2 only supports Python 3.9 to 3.11.
+pycaret==3.3.2

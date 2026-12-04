@@ -12,8 +12,6 @@ import time
 from integration_hub import (
     PROJECTS_META,
     get_dataset,
-    execute_pipeline,
-    predict_interactive,
     get_manual_content
 )
 
@@ -67,7 +65,7 @@ project = PROJECTS_META[current_proj_id]
 
 st.sidebar.markdown("---")
 st.sidebar.markdown(f"**Paradigm:** {project['paradigm']}")
-st.sidebar.markdown(f"**Target Metric / Latency:** `{project['latency']}`")
+st.sidebar.markdown(f"**Reference latency (not measured):** `{project['latency']}`")
 st.sidebar.markdown(f"**Export:** `{project['serialization']}`")
 
 # Header
@@ -87,18 +85,13 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
 # Tab 1: Overview
 with tab1:
     col1, col2, col3 = st.columns(3)
-    col1.metric("Serving Latency", project["latency"])
+    col1.metric("Reference latency (not measured)", project["latency"])
     col2.metric("Task Type", project["task_type"])
     col3.metric("Export Target", project["serialization"].split("/")[0])
 
-    st.subheader("Pipeline Flow")
-    st.code(f"""
-# Standard {project['name']} Workflow:
-1. cd automl_projects/{project['folder']}
-2. python dataset.py      # Generate {project['dataset_name']}
-3. python train.py        # Fit model under {project['paradigm'].split()[0]} paradigm
-4. python predict.py      # Batch inference & evaluation
-    """, language="bash")
+    st.subheader("How to train")
+    st.markdown("Start the lab from `automl_projects` with `docker compose up -d --build`, "
+                "then open http://localhost:8600.")
 
 # Tab 2: Dataset Studio
 with tab2:
@@ -111,38 +104,18 @@ with tab2:
     df = pd.DataFrame(data["preview"])
     st.dataframe(df, use_container_width=True)
 
-# Tab 3: Run Pipeline
+LAB_URL = "http://localhost:8600"
+
+# Tabs 3 and 4: training and predictions only run in the AutoML lab
 with tab3:
-    st.subheader("AutoML Training / Agent Loop")
-    if st.button("▶ Execute AutoML Pipeline", type="primary"):
-        with st.spinner(f"Executing {project['name']} pipeline..."):
-            res = execute_pipeline(current_proj_id)
-            st.success(f"Pipeline executed in {res['duration_seconds']}s")
-            
-            c1, c2 = st.columns(2)
-            c1.json(res["metrics"])
-            if "leaderboard" in res:
-                c2.dataframe(pd.DataFrame(res["leaderboard"]))
-            
-            st.code("\n".join(res["logs"]), language="log")
+    st.subheader("Training")
+    st.info("Real training now runs in the AutoML lab.")
+    st.link_button("Open the AutoML lab", LAB_URL)
 
-# Tab 4: Live Inference
 with tab4:
-    st.subheader("Real-Time Prediction Form")
-    sample = project["sample_input"]
-    inputs = {}
-    cols = st.columns(2)
-    for idx, (k, v) in enumerate(sample.items()):
-        col = cols[idx % 2]
-        if isinstance(v, (int, float)):
-            inputs[k] = col.number_input(f"{k.capitalize()}:", value=float(v))
-        else:
-            inputs[k] = col.text_input(f"{k.capitalize()}:", value=str(v))
-
-    if st.button("Run Inference"):
-        res = predict_interactive(current_proj_id, inputs)
-        st.success(f"Outcome: {res.get('predicted_class') or res.get('predicted_value')}")
-        st.json(res)
+    st.subheader("Predictions")
+    st.info("Predictions now use models trained in the AutoML lab.")
+    st.link_button("Open the AutoML lab", LAB_URL)
 
 # Tab 5: Full Manual
 with tab5:

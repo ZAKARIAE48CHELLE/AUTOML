@@ -1,5 +1,40 @@
 # H2O AutoML Project Manual: Distributed In-Memory Engine (H2O.ai)
 
+<!-- lab-guide -->
+> **How to use this manual:** the **Understand it** section explains the real lab. The numbered sections
+> after it are reference text from the original study. Their commands, speeds and scores **weren't
+> measured in this lab**, and some describe older scripts. Use the dashboard (http://localhost:8600)
+> or `python train.py --settings` instead.
+>
+> **Testing status:** **tested** with `tests/full_test.py`. This means the lab works with this library. It doesn't mean its models are good.
+
+## Understand it
+
+### How it works
+1. H2O runs in a local **Java** process.
+2. It trains default models first, then uses random search to try other settings.
+3. Cross-validation gives each model predictions on rows it wasn't trained on.
+4. **Stacked ensembles** train another model to combine these predictions. The leaderboard picks the leader.
+
+### What you can see
+The leaderboard, event log, main settings, and simple stacking coefficients when they are available.
+
+### What you can't see
+The reason behind each choice. Some stacking models don't have simple weights.
+
+### 3 experiments
+Use the **same split** for all the runs in an experiment, and change **one setting at a time**. The questions
+below don't have a guaranteed answer. Repeat each experiment with other seeds where possible, because small
+differences can be due to chance.
+
+| # | Change | Look at | Question |
+|---|---|---|---|
+| 1 | Remove, then include `StackedEnsemble` | Leader and test score | Does combining models help? |
+| 2 | `max_models` 3, then 10 | Event log and leaderboard | Do more models improve the leader? Check that the time limit didn't stop either run early. |
+| 3 | Only `GLM`, then only `GBM` | Test score and permutation importance | Does this data need a non-linear model? |
+
+---
+
 ## 1. Overview & Paradigm
 **H2O AutoML** is an enterprise-grade automated machine learning engine written in Java and executed inside a distributed JVM (Java Virtual Machine).
 

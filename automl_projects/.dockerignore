@@ -1,0 +1,4 @@
+# The image only needs the pinned environment files.
+*
+!docker
+!docker/**

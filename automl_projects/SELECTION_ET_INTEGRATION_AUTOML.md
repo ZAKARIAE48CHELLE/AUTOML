@@ -5,6 +5,14 @@ Ce document détaille les fondements théoriques, les algorithmes de sélection 
 
 ---
 
+> **Statut de ce document.** C'est une **étude de marché**. Les sections 1 à 3 présentent la théorie et des
+> valeurs de référence : les latences et les classements **n'ont pas été mesurés** dans notre laboratoire.
+> Les sections 4 et 5 sont des **propositions** : les adaptateurs AutoML n'existent pas encore dans `services/`.
+> Le laboratoire (`http://localhost:8600`) lance de vrais entraînements sur CPU, mais il est **séparé** du
+> projet principal. Les 8 bibliothèques sont marquées **« tested »** (testées), car elles ont réussi
+> `tests/full_test.py`. Le laboratoire fonctionne donc avec elles, mais cela ne prouve pas que leurs modèles
+> sont bons.
+
 ## 1. Fondements Théoriques : Le Problème CASH
 
 Dans un projet de Machine Learning classique, le scientifique de données doit résoudre manuellement deux problèmes combinatoires intriqués :
@@ -81,17 +89,20 @@ Face à l'explosion combinatoire de cet espace continu-discret non-convexe, la r
   3. Le modèle prédit directement la distribution a posteriori des classes sans mettre à jour aucun poids.
 - **Forces** : Vitesse absolue (temps d'entraînement = 0.00 s), idéal pour les petits datasets ($N \le 10\,000$, $P \le 500$) et le cold-start en production.
 
-### 2.8 Agentic AutoML : Multi-Agent Autonomous LLM Loop
-- **Stratégie de sélection** : Collaboration heuristique entre 3 agents spécialisés (Architecte $\rightarrow$ Coder $\rightarrow$ Reviewer).
-- **Mécanisme interne** :
-  1. **Architect Agent** : Analyse la sémantique métier des colonnes, formule des hypothèses de feature engineering et choisit la famille d'algorithmes appropriée.
-  2. **Coder Agent** : Génère le script Python complet (nettoyage, pipeline scikit-learn/LightGBM, métriques d'évaluation).
-  3. **Reviewer Agent** : Exécute le code dans un bac à sable isolé, capture les stack traces, analyse les performances et renvoie un feedback correctif au Coder en cas d'erreur (boucle auto-réparatrice).
-- **Forces** : Capacité à intégrer des connaissances métier qualitatives non structurées et à expliquer chaque décision en langage naturel.
+### 2.8 Agentic AutoML : le LLM planifie, du code fixe entraîne
+- **Stratégie de sélection** : un LLM local propose un plan en JSON, puis du code fixe le vérifie et l'exécute.
+- **Mécanisme dans notre laboratoire** :
+  1. **Planification** : le LLM reçoit des statistiques sur les colonnes, mais aucune ligne de données.
+  2. **Vérification** : seuls les modèles et les réglages autorisés sont acceptés. Le LLM peut corriger un plan invalide deux fois au maximum.
+  3. **Entraînement** : du code scikit-learn fixe évalue chaque candidat par validation croisée.
+  4. **Retour** : le LLM reçoit les scores de validation, jamais les scores de test, puis peut proposer un nouveau tour.
+  5. **Choix** : c'est le code fixe, et non le LLM, qui garde le meilleur score de validation.
+- **Règle E3** : le LLM n'écrit et n'exécute jamais de code.
+- **Limite** : les raisons données par le LLM peuvent sembler justes sans être la vraie cause de ses choix.
 
 ---
 
-## 3. Matrice de Décision Industrielle : Quel Framework Choisir ?
+## 3. Matrice de décision (règles de référence, pas des résultats de tests)
 
 | Critère de Choix | Solution Recommandée | Alternative | Justification Technique |
 | :--- | :--- | :--- | :--- |
@@ -102,13 +113,13 @@ Face à l'explosion combinatoire de cet espace continu-discret non-convexe, la r
 | **Audit Réglementaire Strict (Banque / Santé)** | **TPOT** | PyCaret | Exporte un script Python scikit-learn standard transparent et inspectable. |
 | **Expérimentation Rapide & Suivi MLOps** | **PyCaret** | AutoGluon | Wrapper élégant avec intégration MLflow et tracés SHAP en une seule commande. |
 | **Recherche Académique & Meta-Learning** | **Auto-sklearn** | TPOT | Exploite les priors OpenML pour éviter le démarrage à froid de l'espace de recherche. |
-| **Problématique Métier Floue / Données Hybrides**| **Agentic AutoML** | PyCaret | L'agent LLM raisonne sur la signification des colonnes et corrige son propre code. |
+| **Problématique Métier Floue / Données Hybrides**| **Agentic AutoML** | PyCaret | Le LLM propose un plan JSON lisible, vérifié et entraîné par du code fixe. |
 
 ---
 
-## 4. Architecture d'Intégration dans le Projet EMSI (`AUTOML`)
+## 4. Proposition d'intégration dans le projet EMSI (`AUTOML`)
 
-Dans le monorepo EMSI, 4 services coopèrent pour fournir la plateforme complète :
+Cette section décrit une **architecture proposée**. Elle ne décrit pas l'état actuel des services :
 
 ```
                   +-----------------------------------+
@@ -135,15 +146,15 @@ Dans le monorepo EMSI, 4 services coopèrent pour fournir la plateforme complèt
 3. **`e3-assistant-service` (Étudiant 3 - Zakariae)** :
    - Assistant intelligent équipé du module Agentic.
    - Analyse le profil de données émis par `e1` et les contraintes exprimées par l'utilisateur pour **recommander la meilleure bibliothèque**.
-   - Génère des explications d'inférence en langage naturel grâce à SHAP.
+   - Génère des explications d'inférence en langage naturel à partir des vrais résultats de E2 (proposition ; SHAP n'est pas utilisé dans le laboratoire).
 4. **`e4-studio-service` (Étudiant 4)** :
    - Interface utilisateur pour configurer les pipelines, suivre les courbes d'apprentissage et simuler des inférences en temps réel.
 
 ---
 
-## 5. Le Patron de Conception `AutoMLAdapter`
+## 5. Proposition : le patron de conception `AutoMLAdapter`
 
-Pour brancher les 8 bibliothèques de façon modulaire dans `services/e2-training-service`, nous appliquons le design pattern **Adapter**.
+Pour brancher les 8 bibliothèques de façon modulaire dans `services/e2-training-service`, nous proposons d'utiliser le patron **Adapter**. Les fichiers ci-dessous **n'existent pas encore** dans `services/`.
 
 ### 5.1 Interface Abstraite Commune (`base_adapter.py`)
 ```python

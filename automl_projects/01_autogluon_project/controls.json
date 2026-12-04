@@ -1,0 +1,27 @@
+{
+  "title": "AutoGluon",
+  "tasks": ["binary", "multiclass", "regression"],
+  "notes": [
+    "Only tree-based and nearest-neighbour models are installed. Neural networks would need several GB more.",
+    "The lab doesn't set one seed for all of AutoGluon, so results can vary, especially with a time limit."
+  ],
+  "controls": [
+    {"name": "time_limit_s", "label": "Time limit (seconds)", "type": "int", "default": 60, "min": 10, "max": 1800,
+     "help": "AutoGluon's time budget for training all of its models. The actual time can be different."},
+    {"name": "preset", "label": "Quality preset", "type": "choice", "default": "medium_quality",
+     "options": ["medium_quality", "high_quality", "best_quality"],
+     "help": "Sets AutoGluon's other default options. The models, bagging and stacking settings below are set separately."},
+    {"name": "models", "label": "Models to train", "type": "multi", "default": ["GBM", "CAT", "XGB", "RF", "XT"],
+     "options": ["GBM", "CAT", "XGB", "RF", "XT", "KNN"],
+     "option_labels": {"GBM": "LightGBM", "CAT": "CatBoost", "XGB": "XGBoost", "RF": "Random forest", "XT": "Extra trees", "KNN": "Nearest neighbours"},
+     "help": "AutoGluon trains these models, then can combine them."},
+    {"name": "bag_folds", "label": "Bagging folds (0 = off)", "type": "choice", "default": 0, "options": [0, 2, 3, 5, 8],
+     "help": "Trains each model once per fold. The predictions on unseen folds are used for scoring and stacking. More folds take longer."},
+    {"name": "stack_levels", "label": "Stacking levels", "type": "int", "default": 0, "min": 0, "max": 2,
+     "help": "Trains more models using the predictions of earlier models. Needs bagging, and makes the final model harder to explain."},
+    {"name": "threads", "label": "CPU threads", "type": "int", "default": 2, "min": 1, "max": 3,
+     "help": "How many CPUs AutoGluon can use."},
+    {"name": "hard_timeout_s", "label": "Hard limit (seconds)", "type": "int", "default": 900, "min": 60, "max": 3600,
+     "help": "The whole run is stopped after this time, including testing and explanations."}
+  ]
+}

@@ -1,0 +1,7 @@
+# H2O itself (h2o==3.46.0.9) is installed in the Dockerfile with --no-deps. Resolving it
+# here would download its 266 MB package just to read this short dependency list.
+requests
+tabulate
+pandas>=2.2,<3
+numpy>=2,<2.3
+scikit-learn>=1.6,<1.8

@@ -1,0 +1,8 @@
+flaml[automl,blendsearch]==2.8.0
+# Official CPU-only build of XGBoost (4.5 MB instead of 213 MB). FLAML needs XGBoost < 3.
+xgboost-cpu==2.1.4
+# Keep scikit-learn and NumPy at versions from the same period as XGBoost 2.1.
+scikit-learn>=1.6,<1.7
+numpy>=2,<2.3
+pandas>=2.2,<3
+joblib

@@ -1,5 +1,40 @@
 # AutoGluon Project Manual: Multi-layer Stacking & Tabular AutoML
 
+<!-- lab-guide -->
+> **How to use this manual:** the **Understand it** section explains the real lab. The numbered sections
+> after it are reference text from the original study. Their commands, speeds and scores **weren't
+> measured in this lab**, and some describe older scripts. Use the dashboard (http://localhost:8600)
+> or `python train.py --settings` instead.
+>
+> **Testing status:** **tested** with `tests/full_test.py`. This means the lab works with this library. It doesn't mean its models are good.
+
+## Understand it
+
+### How it works
+1. AutoGluon prepares the data, then trains a set list of models, mostly with preset settings.
+2. With **bagging**, each model is trained several times, leaving out a different part of the data each time.
+3. With **stacking**, new models also learn from the earlier models' predictions.
+4. A **weighted ensemble** can combine the models. Weights are chosen using validation predictions.
+
+### What you can see
+The leaderboard (validation score, training time and stack level), model info, ensemble weights when AutoGluon provides them, and the console log.
+
+### What you can't see
+A written reason for each choice. A large ensemble is also hard to explain as a whole.
+
+### 3 experiments
+Use the **same split** for all the runs in an experiment, and change **one setting at a time**. The questions
+below don't have a guaranteed answer. Repeat each experiment with other seeds where possible, because small
+differences can be due to chance.
+
+| # | Change | Look at | Question |
+|---|---|---|---|
+| 1 | Train only `GBM`, then all the default models | Leaderboard and weights | Do several model types help on this data? |
+| 2 | `bag_folds` 0, then 5 | Training time and test score | Is bagging worth the extra time? |
+| 3 | With `bag_folds=5`: `stack_levels` 0, then 1 | Number of models and ensemble weights | Does stacking improve the score enough to justify a more complex model? |
+
+---
+
 ## 1. Overview & Paradigm
 **AutoGluon** (developed by Amazon Web Services) is recognized as the leading AutoML library on the independent **TabArena** benchmark.
 Its core paradigm revolves around:

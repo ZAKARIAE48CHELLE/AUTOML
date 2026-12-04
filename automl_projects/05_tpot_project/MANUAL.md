@@ -1,5 +1,40 @@
 # TPOT Project Manual: Genetic Programming Pipeline Optimization
 
+<!-- lab-guide -->
+> **How to use this manual:** the **Understand it** section explains the real lab. The numbered sections
+> after it are reference text from the original study. Their commands, speeds and scores **weren't
+> measured in this lab**, and some describe older scripts. Use the dashboard (http://localhost:8600)
+> or `python train.py --settings` instead.
+>
+> **Testing status:** **tested** with `tests/full_test.py`. This means the lab works with this library. It doesn't mean its models are good.
+
+## Understand it
+
+### How it works
+1. TPOT creates a **population** of pipelines, each combining data preparation and a model.
+2. Each pipeline gets a cross-validation score.
+3. Good pipelines become parents. **Mutation** changes one pipeline, and **crossover** combines two.
+4. This repeats over several **generations**. One pipeline is kept at the end and trained on all the training rows.
+
+### What you can see
+Evaluated pipelines, their scores and generations, parent information when TPOT provides it, and the readable final pipeline.
+
+### What you can't see
+Why a particular change worked. The search is random, so a score doesn't explain the cause.
+
+### 3 experiments
+Use the **same split** for all the runs in an experiment, and change **one setting at a time**. The questions
+below don't have a guaranteed answer. Repeat each experiment with other seeds where possible, because small
+differences can be due to chance.
+
+| # | Change | Look at | Question |
+|---|---|---|---|
+| 1 | `generations` 1, then 5 | Best score in each generation | Do later generations still improve? |
+| 2 | `population_size` 5, then 20, with the same number of generations | Variety of pipelines and training time | Does a larger population find better pipelines? |
+| 3 | Seeds 1, 2 and 3, with the same settings | Final pipelines and test scores | How much does the result depend on chance? |
+
+---
+
 ## 1. Overview & Paradigm
 **TPOT** (Tree-based Pipeline Optimization Tool) uses **Genetic Programming** (powered by the DEAP library) to explore and construct end-to-end scikit-learn machine learning pipelines.
 

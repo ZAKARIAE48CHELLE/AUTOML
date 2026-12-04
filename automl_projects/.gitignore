@@ -1,0 +1,6 @@
+# Lab output: uploaded data, splits, logs and trained models
+runs/*
+!runs/.gitkeep
+
+# Local secrets (the lab doesn't need any)
+.env

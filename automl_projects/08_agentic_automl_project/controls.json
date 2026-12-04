@@ -1,0 +1,32 @@
+{
+  "title": "Agentic AutoML",
+  "tasks": ["binary", "multiclass", "regression"],
+  "notes": [
+    "The LLM proposes plans as JSON. Fixed code checks them, trains the models and chooses the best one. The LLM never writes or runs code.",
+    "Ollama must be running on Windows. Ollama can run the LLM on the GPU. The models are still trained on the CPU.",
+    "The LLM's answers can change from one run to another, even with the same seed."
+  ],
+  "controls": [
+    {"name": "rounds", "label": "Planning rounds", "type": "int", "default": 2, "min": 1, "max": 5,
+     "help": "After each round, the LLM sees the validation scores and can propose something new."},
+    {"name": "candidates_per_round", "label": "Candidates per round", "type": "int", "default": 2, "min": 1, "max": 4,
+     "help": "The most models the LLM can propose in each round."},
+    {"name": "models", "label": "Models the LLM can use", "type": "multi", "default": ["random_forest", "extra_trees", "hist_gradient_boosting"],
+     "options": ["logistic_regression", "ridge", "random_forest", "extra_trees", "hist_gradient_boosting"],
+     "option_labels": {"logistic_regression": "Logistic regression", "ridge": "Ridge", "random_forest": "Random forest", "extra_trees": "Extra trees", "hist_gradient_boosting": "Gradient boosting"},
+     "option_tasks": {"logistic_regression": ["binary", "multiclass"], "ridge": ["regression"]},
+     "help": "Any plan that uses another model is rejected."},
+    {"name": "llm", "label": "Local LLM", "type": "choice", "default": "qwen3.5:4b", "options": ["qwen3.5:4b", "deepseek-r1:14b"],
+     "help": "The model must be installed in Ollama. The 14b model needs about 9 GB of memory. If it doesn't fit on the GPU, it's much slower."},
+    {"name": "time_limit_s", "label": "Time limit for new work (seconds)", "type": "int", "default": 600, "min": 30, "max": 3000,
+     "help": "No new round or model starts after this time. Work that has already started can finish."},
+    {"name": "n_splits", "label": "Cross-validation folds", "type": "int", "default": 5, "min": 2, "max": 10,
+     "help": "How each candidate is scored, using only the training data."},
+    {"name": "seed", "label": "Random seed", "type": "int", "default": 42, "min": 0, "max": 999999,
+     "help": "Used for the folds and models, and sent to the LLM."},
+    {"name": "threads", "label": "CPU threads", "type": "int", "default": 2, "min": 1, "max": 3,
+     "help": "How many CPU threads model training can use. The LLM also uses this setting for any work it does on the CPU."},
+    {"name": "hard_timeout_s", "label": "Hard limit (seconds)", "type": "int", "default": 1500, "min": 60, "max": 3600,
+     "help": "The whole run is stopped after this time."}
+  ]
+}

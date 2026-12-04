@@ -1,0 +1,29 @@
+{
+  "title": "Auto-sklearn",
+  "tasks": ["binary", "multiclass", "regression"],
+  "notes": [
+    "Auto-sklearn 0.15 is from 2022. It runs on Python 3.9 with old packages, so it's better for learning than for new projects.",
+    "With a time limit, results can change even with the same seed."
+  ],
+  "controls": [
+    {"name": "time_limit_s", "label": "Search time (seconds)", "type": "int", "default": 120, "min": 30, "max": 1800,
+     "help": "Auto-sklearn's time budget for searching and building the ensemble."},
+    {"name": "pipeline_limit_s", "label": "Time limit per pipeline (seconds)", "type": "int", "default": 30, "min": 5, "max": 600,
+     "help": "Stops pipelines that take too long. The lab limits this to half of the search time."},
+    {"name": "metalearning_starts", "label": "Starting points from meta-learning", "type": "int", "default": 10, "min": 0, "max": 25,
+     "help": "How many starting points to take from settings that worked on similar datasets. 0 turns meta-learning off."},
+    {"name": "ensemble_size", "label": "Ensemble size", "type": "int", "default": 10, "min": 1, "max": 50,
+     "help": "How many times Auto-sklearn can add a pipeline to the ensemble. The same pipeline can be added again, which gives it more weight."},
+    {"name": "eval_method", "label": "Validation method", "type": "choice", "default": "holdout", "options": ["holdout", "cv"],
+     "option_labels": {"holdout": "One holdout set", "cv": "Cross-validation"},
+     "help": "How each pipeline is scored, using only the training data. Cross-validation takes longer, and the chosen pipelines are then retrained on all the training rows."},
+    {"name": "n_splits", "label": "Cross-validation folds", "type": "int", "default": 5, "min": 2, "max": 10,
+     "help": "Only used with cross-validation."},
+    {"name": "seed", "label": "Random seed", "type": "int", "default": 42, "min": 0, "max": 999999,
+     "help": "Sets the starting point for random choices."},
+    {"name": "threads", "label": "Parallel jobs", "type": "int", "default": 1, "min": 1, "max": 2,
+     "help": "How many pipelines can run at once. Each one can use up to 2 GB of memory."},
+    {"name": "hard_timeout_s", "label": "Hard limit (seconds)", "type": "int", "default": 900, "min": 60, "max": 3600,
+     "help": "The whole run is stopped after this time. Set it well above the search time."}
+  ]
+}
