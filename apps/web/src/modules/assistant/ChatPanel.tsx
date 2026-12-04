@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Send } from 'lucide-react'
 import { motion } from 'framer-motion'
+import { useLocation } from 'react-router-dom'
 import type { ChatMessage, PlanProposal, ProposedAction } from '@contracts/src'
 import { autoBus } from '@/modules/auto/autoBus'
 import { locateRequest } from '@/modules/auto/resolver'
@@ -14,13 +15,21 @@ import { PlanProposalCard } from './PlanProposalCard'
 
 const SUGGESTIONS = ['Quelle est la qualité de mes données ?', 'Je veux prédire churn avec un budget de 10 min', 'Lance le test final maintenant']
 
+/** Ce que l'utilisateur regarde (workflow, exécution) : envoyé à l'assistant pour que « ce pipeline » soit sans ambiguïté. */
+export function pageRefs(pathname: string): string[] {
+  const wf = pathname.match(/^\/studio\/workflows\/(wf_[\w-]+)/)?.[1]
+  const exec = pathname.match(/^\/studio\/executions\/(exec_[\w-]+)/)?.[1]
+  return [wf, exec].filter((x): x is string => !!x)
+}
+
 export function ChatPanel({ compact }: { compact?: boolean }) {
   const { projectId } = useSession(); const qc = useQueryClient(); const end = useRef<HTMLDivElement>(null)
   const [text, setText] = useState(''); const [proposals, setProposals] = useState<Record<string, PlanProposal>>({})
   const msgs = useQuery({ queryKey: ['chat', projectId], queryFn: () => assistantApi.messages(projectId!) })
   const ds = useQuery({ queryKey: ['datasets', projectId], queryFn: () => dataApi.datasets(projectId!) })
   const dsv = ds.data?.find((d) => d.status === 'ready')?.latest_version_id
-  const send = useMutation({ mutationFn: (m: string) => assistantApi.send(projectId!, m, dsv ? [dsv] : []), onSuccess: () => { setText(''); qc.invalidateQueries({ queryKey: ['chat', projectId] }); qc.invalidateQueries({ queryKey: ['audit'] }) } })
+  const { pathname } = useLocation()
+  const send = useMutation({ mutationFn: (m: string) => assistantApi.send(projectId!, m, [...(dsv ? [dsv] : []), ...pageRefs(pathname)]), onSuccess: () => { setText(''); qc.invalidateQueries({ queryKey: ['chat', projectId] }); qc.invalidateQueries({ queryKey: ['audit'] }) } })
   const propose = useMutation({ meta: { toast: 'Plan proposé par l’IA' }, mutationFn: ({ a }: { a: ProposedAction; id: string }) => assistantApi.propose(a.ref, dsv!), onSuccess: (p, v) => { setProposals((s) => ({ ...s, [v.id]: p })); qc.invalidateQueries({ queryKey: ['audit'] }); qc.invalidateQueries({ queryKey: ['workflows'] }) } })
   // Demandes « où est… ? » : Auto montre l'élément et répond lui-même (lignes locales, non envoyées au serveur).
   const [local, setLocal] = useState<ChatMessage[]>([])

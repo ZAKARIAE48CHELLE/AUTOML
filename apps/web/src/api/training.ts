@@ -8,10 +8,11 @@ export interface ModelDetail extends C.ModelVersion { run: C.ExperimentRun }
 export interface Study { id: string; job_id: string; status: C.JobStatus; run_id?: string; trials: { n: number; value: number }[]; best_trial?: { n: number; value: number }; job: C.TrainingJob }
 
 export const trainingApi = {
-  /** Catalogue E2 + modèles déclarés dans le service admin (sans doublon). */
-  models: async (task?: C.Task): Promise<CatalogModel[]> => {
-    const base = await get<CatalogModel[]>('/models/catalog', { task, modality: 'tabular' })
-    const extra = ADMIN.models.filter((m) => (!task || m.task.includes(task)) && !base.some((b) => b.id === m.id))
+  /** Catalogue E2 + modèles déclarés dans le service admin (sans doublon), filtrés par tâche et modalité. */
+  models: async (task?: C.Task, modality?: string): Promise<CatalogModel[]> => {
+    const mod = modality === 'all' ? undefined : (modality ?? 'tabular')
+    const base = await get<CatalogModel[]>('/models/catalog', { task, ...(mod ? { modality: mod } : {}) })
+    const extra = ADMIN.models.filter((m) => (!task || m.task.includes(task)) && (!mod || m.modality === mod) && !base.some((b) => b.id === m.id))
     return [...base, ...extra]
   },
   resources: () => get<C.TrainingResources>('/training/resources'),

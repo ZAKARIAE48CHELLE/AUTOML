@@ -1,6 +1,13 @@
+# Phase briefs & learning logs
+docs/phases/
+phase_reports/
+*phase_*_recap.md
+*phase_*_rapport*.md
+
 # Project internal documents
 base document/
 devision de travaille/
+docs/Etudiant_2_Model_Training_v2.docx
 *.docx
 *.pdf
 
@@ -73,3 +80,7 @@ Thumbs.db
 graphify-out/
 .codebase-memory/
 
+
+# E3: recorded LLM exchanges (local, may contain prompts)
+services/e3-assistant-service/eval/cassettes/
+llm_cassettes/

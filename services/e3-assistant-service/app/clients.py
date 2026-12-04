@@ -1,0 +1,107 @@
+"""Typed HTTP access to E1, E2 and E4 — public endpoints only (spec §6: never internal routes).
+
+E3 never touches another service's database: everything goes through these documented APIs.
+Each owner has its own httpx.Client so tests can inject an in-process app or a MockTransport.
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from .config import ServiceUrls
+
+
+class ServiceError(Exception):
+    """A teammate service is unreachable or refused the request. Never hidden behind fake data."""
+
+    def __init__(self, owner: str, status: int, code: str, message: str, details: Any = None):
+        super().__init__(f"{owner} {status} {code}: {message}")
+        self.owner, self.status, self.code, self.message, self.details = owner, status, code, message, details
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {"owner": self.owner, "status": self.status, "code": self.code, "message": self.message,
+                "details": self.details}
+
+
+class ServiceClients:
+    def __init__(self, urls: Optional[ServiceUrls] = None, **clients: httpx.Client):
+        self.urls = urls or ServiceUrls()
+        self._clients: Dict[str, httpx.Client] = dict(clients)
+
+    def client(self, owner: str) -> httpx.Client:
+        if owner not in self._clients:
+            base = getattr(self.urls, owner.lower())
+            if not base:
+                raise ServiceError(owner, 503, "SERVICE_NOT_CONFIGURED", f"{owner}_SERVICE_URL n'est pas configuré.")
+            self._clients[owner] = httpx.Client(base_url=base, timeout=self.urls.timeout_s)
+        return self._clients[owner]
+
+    def call(self, owner: str, method: str, path: str, *, params: Optional[Dict[str, Any]] = None,
+             json: Any = None) -> Any:
+        try:
+            r = self.client(owner).request(method, path, params=params, json=json)
+        except httpx.HTTPError as e:
+            raise ServiceError(owner, 503, "SERVICE_UNREACHABLE", f"{owner} injoignable : {e.__class__.__name__}") from e
+        if r.status_code >= 400:
+            try:
+                body = r.json()
+            except ValueError:
+                body = {}
+            body = body if isinstance(body, dict) else {}
+            raise ServiceError(owner, r.status_code, str(body.get("code") or f"HTTP_{r.status_code}"),
+                               str(body.get("message") or r.text[:300]), body.get("details"))
+        return r.json() if r.content else None
+
+    # ---------------------------------------------------------------- E1 Data (read-only for E3)
+    def list_datasets(self, project_id: str) -> List[Dict[str, Any]]:
+        return self.call("E1", "GET", "/datasets", params={"project_id": project_id})
+
+    def dataset_version(self, dataset_version_id: str) -> Dict[str, Any]:
+        return self.call("E1", "GET", f"/dataset-versions/{dataset_version_id}")
+
+    def dataset_profile(self, dataset_id: str, dataset_version_id: str) -> Dict[str, Any]:
+        return self.call("E1", "GET", f"/datasets/{dataset_id}/profile", params={"dataset_version_id": dataset_version_id})
+
+    def preprocessing_recommendations(self, dataset_version_id: str, task: str, target: Optional[str]) -> Dict[str, Any]:
+        return self.call("E1", "POST", "/preprocessing/recommendations",
+                         json={"dataset_version_id": dataset_version_id, "task": task, "target": target})
+
+    # ---------------------------------------------------------------- E2 Training (read-only for E3)
+    def model_catalog(self, task: Optional[str] = None) -> List[Dict[str, Any]]:
+        return self.call("E2", "GET", "/models/catalog", params={"task": task} if task else None)
+
+    def experiments(self, project_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        return self.call("E2", "GET", "/experiments", params={"project_id": project_id} if project_id else None)
+
+    def experiment(self, run_id: str) -> Dict[str, Any]:
+        return self.call("E2", "GET", f"/experiments/{run_id}")
+
+    # ---------------------------------------------------------------- E4 Studio (drafts + validation only)
+    def node_types(self) -> Dict[str, Any]:
+        return self.call("E4", "GET", "/catalog/node-types")
+
+    def list_workflows(self, project_id: str) -> List[Dict[str, Any]]:
+        return self.call("E4", "GET", "/workflows", params={"project_id": project_id})
+
+    def workflow(self, workflow_id: str) -> Dict[str, Any]:
+        return self.call("E4", "GET", f"/workflows/{workflow_id}")
+
+    def workflow_version(self, workflow_id: str, version_id: str) -> Dict[str, Any]:
+        return self.call("E4", "GET", f"/workflows/{workflow_id}/versions/{version_id}")
+
+    def create_workflow(self, project_id: str, name: str, spec: Dict[str, Any]) -> Dict[str, Any]:
+        return self.call("E4", "POST", "/workflows", json={"project_id": project_id, "name": name, "spec": spec, "origin": "ai"})
+
+    def create_version(self, workflow_id: str, parent_version_id: str, spec: Dict[str, Any], label: str) -> Dict[str, Any]:
+        return self.call("E4", "POST", f"/workflows/{workflow_id}/versions",
+                         json={"parent_version_id": parent_version_id, "spec": spec, "label": label})
+
+    def list_executions(self, workflow_id: str) -> List[Dict[str, Any]]:
+        return self.call("E4", "GET", "/executions", params={"workflow_id": workflow_id})
+
+    def execution(self, execution_id: str) -> Dict[str, Any]:
+        return self.call("E4", "GET", f"/executions/{execution_id}")
+
+    def validate(self, workflow_id: str, version_id: str) -> Dict[str, Any]:
+        return self.call("E4", "POST", f"/workflows/{workflow_id}/versions/{version_id}/validate")

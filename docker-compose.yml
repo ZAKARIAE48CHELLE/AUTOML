@@ -12,7 +12,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-postgres}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
@@ -119,10 +119,19 @@ services:
       - CONTRACTS_DIR=/contracts
       - E4_SERVICE_URL=http://e4-studio-service:8004
       - E1_SERVICE_URL=http://e1-data-service:8001
+      - E2_SERVICE_URL=http://e2-training-service:8002
       - PORT=8003
       - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations + LLM providers
       - ADMIN_SERVICE_TOKEN=${ADMIN_SERVICE_TOKEN:-}  # reads a provider's API key (GET /admin/llm-providers/{id}/secret)
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e3
+      # Local LLM (Ollama running on the host). LLM_PROVIDER=fake|replay|ollama
+      - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
+      - LLM_MODEL=${LLM_MODEL:-qwen3.5:4b}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - LLM_NUM_CTX=${LLM_NUM_CTX:-8192}
+      - LLM_TIMEOUT_S=${LLM_TIMEOUT_S:-120}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgres:
         condition: service_healthy
