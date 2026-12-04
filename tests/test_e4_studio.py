@@ -570,3 +570,43 @@ def test_basics_catalog_seed_and_hash(e4):
         assert "from" in m.VERSIONS_DB["wfv_01"]["spec"]["edges"][0]
         exp_at = datetime.datetime.fromisoformat(m.APPROVALS_DB["appr_01"]["expires_at"].replace("Z", "+00:00"))
         assert exp_at > datetime.datetime.now(datetime.timezone.utc)
+
+
+def test_data_and_training_layers_and_budget_caps_come_from_e1_e2(e4):
+    m = e4()
+    mock = with_mocks(m)
+    with TestClient(m.app) as c:
+        # No upstream issues → both layers ok, and E1/E2 were really asked.
+        wf, vid = create(c, full_spec())
+        rep, _ = codes(c, wf, vid)
+        layers = {layer["layer"]: layer for layer in rep["layers"]}
+        assert layers["data"]["status"] == "ok" and layers["training"]["status"] == "ok"
+        paths = [x["path"] for x in mock.CALLS]
+        assert "/preprocessing/validate" in paths and paths.count("/training/validate") == 2
+
+        # E1/E2 issues land in their layer, tagged with the node, and block execution.
+        mock.CONFIG.update(data_issues=[{"code": "D_TARGET", "severity": "error", "message": "cible absente"}],
+                           training_issues=[{"code": "T_METRIC", "severity": "error", "message": "métrique"}])
+        rep, errs = codes(c, wf, vid)
+        layers = {layer["layer"]: layer for layer in rep["layers"]}
+        assert {"D_TARGET", "T_METRIC"} <= errs
+        assert layers["data"]["issues"][0]["node_id"] == "pp"
+        assert {i["node_id"] for i in layers["training"]["issues"]} == {"t0", "t1"}
+        r = c.post("/executions", json={"workflow_version_id": vid, "approval_ids": approve_all(c, m, vid)})
+        assert r.status_code == 422 and r.json()["code"] == "VALIDATION_FAILED"
+
+        # Budget caps follow E2 GET /training/resources.
+        mock.CONFIG.update(data_issues=[], training_issues=[], budget_caps={"trials": 5, "max_minutes": 60, "models": 10})
+        spec = spec_with([node("ds", "data.dataset"), node("sp", "data.split"), node("tu", "train.tune")],
+                         [edge("e1", "ds", "dataset", "sp", "dataset"), edge("e2", "sp", "split", "tu", "split")])
+        wf2, vid2 = create(c, spec)
+        assert "V10" in codes(c, wf2, vid2)[1]
+
+        # E1 down → a warning, not a crash.
+        class Down:
+            def request(self, *a, **k):
+                import httpx
+                raise httpx.ConnectError("down")
+        m.adapters._clients["E1"] = Down()
+        layers = {layer["layer"]: layer for layer in codes(c, wf, vid)[0]["layers"]}
+        assert layers["data"]["status"] == "warning" and layers["data"]["issues"][0]["code"] == "DATA_LAYER_UNAVAILABLE"

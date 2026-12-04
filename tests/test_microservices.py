@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 root_dir = Path(__file__).resolve().parent.parent
-SERVICES = ["e1-data-service", "e2-training-service", "e3-assistant-service", "e4-studio-service"]
+SERVICES = ["e1-data-service", "e2-training-service", "e3-assistant-service", "e4-studio-service", "admin-service"]
 
 
 def load_service(service_name: str, db_path: Path, monkeypatch):

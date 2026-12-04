@@ -41,6 +41,8 @@ services:
         condition: service_healthy
       e4-studio-service:
         condition: service_healthy
+      admin-service:
+        condition: service_healthy
       web:
         condition: service_healthy
     healthcheck:
@@ -64,6 +66,7 @@ services:
     environment:
       - CONTRACTS_DIR=/contracts
       - PORT=8001
+      - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations (GET /admin/catalog)
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e1
     depends_on:
       postgres:
@@ -89,6 +92,7 @@ services:
     environment:
       - CONTRACTS_DIR=/contracts
       - PORT=8002
+      - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations (GET /admin/catalog)
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e2
     depends_on:
       postgres:
@@ -117,6 +121,8 @@ services:
       - E1_SERVICE_URL=http://e1-data-service:8001
       - E2_SERVICE_URL=http://e2-training-service:8002
       - PORT=8003
+      - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations + LLM providers
+      - ADMIN_SERVICE_TOKEN=${ADMIN_SERVICE_TOKEN:-}  # reads a provider's API key (GET /admin/llm-providers/{id}/secret)
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e3
       # Local LLM (Ollama running on the host). LLM_PROVIDER=fake|replay|ollama
       - LLM_PROVIDER=${LLM_PROVIDER:-ollama}
@@ -155,6 +161,11 @@ services:
       # Governance mode (E3) and model registry (E2) lookups
       - E2_SERVICE_URL=http://e2-training-service:8002
       - E3_SERVICE_URL=http://e3-assistant-service:8003
+      # Admin declarations (custom components, metrics) and the sandbox that runs component code
+      - ADMIN_SERVICE_URL=http://admin-service:8005
+      - SANDBOX_URL=http://sandbox-runner:8006
+      - SANDBOX_TOKEN=${SANDBOX_TOKEN:-dev-sandbox-token}
+    networks: [default, sandbox]
     depends_on:
       postgres:
         condition: service_healthy
@@ -165,6 +176,63 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+
+  # -------------------------------------------------------------
+  # Admin service: declarations shared by E1–E4 (port 8005)
+  # -------------------------------------------------------------
+  admin-service:
+    build:
+      context: ./services/admin-service
+    ports:
+      - "8005:8005"
+    volumes:
+      - ./packages/contracts:/contracts:ro
+    environment:
+      - CONTRACTS_DIR=/contracts
+      - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_admin
+      # Fernet key encrypting LLM API keys. Generate once (see .env.example); without it API keys cannot be saved.
+      - ADMIN_SECRET_KEY=${ADMIN_SECRET_KEY:-}
+      - ADMIN_SERVICE_TOKEN=${ADMIN_SERVICE_TOKEN:-}
+      - SANDBOX_URL=http://sandbox-runner:8006
+      - SANDBOX_TOKEN=${SANDBOX_TOKEN:-dev-sandbox-token}
+    networks: [default, sandbox]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8005/health/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # -------------------------------------------------------------
+  # Sandbox runner: executes custom component code (E4). No internet, no published port.
+  # -------------------------------------------------------------
+  sandbox-runner:
+    build:
+      context: ./services/sandbox-runner
+    environment:
+      - SANDBOX_TOKEN=${SANDBOX_TOKEN:-dev-sandbox-token}
+      - SANDBOX_MEMORY_MB=512
+      - SANDBOX_MAX_TIMEOUT_S=60
+    networks: [sandbox]  # internal network only: reachable by admin-service and E4, no egress
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.0
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8006/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
 
   # -------------------------------------------------------------
   # Frontend Web Client (Production Nginx on port 8081)
@@ -237,6 +305,11 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+
+networks:
+  default:
+  sandbox:
+    internal: true  # no route to the internet
 
 volumes:
   postgres_data:

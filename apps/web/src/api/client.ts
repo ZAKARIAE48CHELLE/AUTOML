@@ -1,7 +1,7 @@
 import { registerAll, dispatch, speed } from '../mock'
 import { ApiErr, jitter } from '../mock/util'
 
-export type Module = 'data' | 'training' | 'assistant' | 'studio'
+export type Module = 'data' | 'training' | 'assistant' | 'studio' | 'admin'
 const env = (import.meta as any).env ?? {}
 const MOCKED = new Set<string>(String(env.VITE_MOCK_MODULES ?? '').split(',').map((s: string) => s.trim()).filter(Boolean))
 const BASE: string = env.VITE_API_BASE_URL ?? (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname}:8080` : 'http://localhost:8080')
@@ -11,6 +11,7 @@ export function moduleOf(path: string): Module {
   if (/^\/(auth|projects|datasets|preprocessing|splits)(\/|$)/.test(path)) return 'data'
   if (/^\/(models|training|tuning|experiments|inference)(\/|$)/.test(path)) return 'training'
   if (/^\/(assistant|policy)(\/|$)/.test(path)) return 'assistant'
+  if (/^\/admin(\/|$)/.test(path)) return 'admin'
   return 'studio'
 }
 export const isMocked = (m: Module) => MOCKED.has(m)
@@ -54,3 +55,4 @@ export async function api<T>(method: string, path: string, o: Opts = {}): Promis
 export const get = <T,>(path: string, query?: Opts['query']) => api<T>('GET', path, { query })
 export const post = <T,>(path: string, body?: unknown, query?: Opts['query']) => api<T>('POST', path, { body, query })
 export const put = <T,>(path: string, body?: unknown) => api<T>('PUT', path, { body })
+export const del = <T,>(path: string) => api<T>('DELETE', path)

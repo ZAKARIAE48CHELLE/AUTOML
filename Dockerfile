@@ -8,7 +8,7 @@ RUN npm ci
 COPY packages packages
 COPY apps/web apps/web
 # Les variables VITE_* sont figées au build.
-ARG VITE_MOCK_MODULES=data,training,assistant,studio
+ARG VITE_MOCK_MODULES=data,training,assistant,studio,admin
 ARG VITE_API_BASE_URL=http://localhost:8000
 ENV VITE_MOCK_MODULES=$VITE_MOCK_MODULES VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build -w apps/web

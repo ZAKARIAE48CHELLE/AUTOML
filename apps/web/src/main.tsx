@@ -5,6 +5,7 @@ import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react
 import { MotionConfig } from 'framer-motion'
 import { SessionProvider } from './lib/session'
 import { App } from './App'
+import { loadAdminCatalog } from './lib/adminCatalog'
 import { Celebrations, Toaster, celebrate, toast, type ToastTone } from './components/Feedback'
 import '@xyflow/react/dist/style.css'
 import './styles.css'
@@ -29,5 +30,6 @@ const mutationCache = new MutationCache({
 })
 
 const qc = new QueryClient({ mutationCache, defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 5_000 } } })
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode><QueryClientProvider client={qc}><BrowserRouter><MotionConfig reducedMotion="user"><SessionProvider><App /><Toaster /><Celebrations /></SessionProvider></MotionConfig></BrowserRouter></QueryClientProvider></React.StrictMode>)
+// Les déclarations admin (composants, modèles, métriques…) sont fusionnées avant le premier rendu.
+void loadAdminCatalog().finally(() => ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode><QueryClientProvider client={qc}><BrowserRouter><MotionConfig reducedMotion="user"><SessionProvider><App /><Toaster /><Celebrations /></SessionProvider></MotionConfig></BrowserRouter></QueryClientProvider></React.StrictMode>))

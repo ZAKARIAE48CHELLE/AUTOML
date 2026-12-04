@@ -1,0 +1,3 @@
+# Libraries available to custom component code (import them in run()). Add more here, then rebuild sandbox-runner.
+numpy>=1.26
+pandas>=2.2

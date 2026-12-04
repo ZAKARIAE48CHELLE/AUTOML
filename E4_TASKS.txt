@@ -14,13 +14,9 @@ CURRENT STATE (what exists already)
 [done]    All v2 endpoints exist in services/e4-studio-service/app/main.py
 [done]    Approvals (content_hash, budget, expiry, consumed on use) + policy matrix
 [done]    V1-V10 in the FRONTEND validator (packages/contracts/src/validator.ts)
-[partial] Backend validation (policy.py:104): only cycle, ports, required params, catalog.
-          V5-V8, V10 missing; V3 (unconnected input) is only a warning
-[missing] Executor is fake (main.py:625): every node "succeeded" instantly
-[missing] Storage is in-memory dicts (main.py:148-213), lost on restart
-[missing] Export = manifest only, no zip / scripts / checksums
-[partial] SSE only replays a finished execution
-[partial] Data & training validation layers hardcoded to "ok"
+[done]    Backend validation = frontend (V1-V11), executor, Postgres storage, zip export, live SSE
+[done]    Data layer -> E1 POST /preprocessing/validate; training layer -> E2 POST /training/validate;
+          budget caps -> E2 GET /training/resources (local caps only if E2 is not configured)  (2026-12-04)
 
 
 PART 1 - SOLO TASKS (do in this order: 2 -> 1 -> 3 -> 7 -> 4/5 -> 6)
@@ -53,7 +49,7 @@ From E1 (Data + shared base)
 [ ] data.dataset node  -> GET /datasets/{id}
 [ ] data.split node    -> POST /splits, GET /splits/{id}
 [ ] data.preprocess    -> POST /preprocessing/specs
-[ ] Data validation layer -> POST /preprocessing/validate (shared ValidationReport format)
+[x] Data validation layer -> POST /preprocessing/validate (shared ValidationReport format)
 [ ] Export templates for data.* (E1 writes them in packages/contracts/export_templates)
 [ ] Service token + JWT login/refresh/projects (replace the fake CURRENT_USER)
 [ ] Web shell / base components / generated API client
@@ -65,7 +61,7 @@ From E2 (Training + inference)
 [ ] eval.compare       -> POST /experiments/compare
 [ ] eval.final_test    -> POST /experiments/{run_id}/final-evaluation (single use)
 [ ] model.register     -> POST /models/registry
-[ ] Training validation layer + budget caps -> POST /training/validate, GET /training/resources
+[x] Training validation layer + budget caps -> POST /training/validate, GET /training/resources
                        (replace hardcoded BUDGET_CAPS)
 [ ] Promotion          -> PUT /models/registry/{id}/alias
 [ ] Registry screen    -> GET /models/registry
@@ -79,6 +75,53 @@ From E3 (Agentic AI)
 [ ] Chat-card approvals via POST /approvals (method: "chat_confirm") - already supported
 [ ] Swap local policy.py for the shared packages/policy once E3 publishes it
 [ ] Project mode -> GET /assistant/mode + useAssistantMode
+
+
+TODO - WHAT IS LEFT (status checked 2026-12-04, in suggested order)
+------------------------------------------------------------------
+E4 (me, no teammate needed)
+[ ] T1. Auth: replace CURRENT_USER="u_dev1" with JWT from E1 /auth/login, /auth/refresh
+        (E1 routes exist) and replace the static E4_SERVICE_TOKEN once E1 issues service tokens
+[ ] T2. Promotion: also call E2 PUT /models/registry/{id}/alias (today only recorded in E4)
+        -> blocked until E2 adds the route
+[ ] T3. Check by hand the [A] acceptance criteria in the web app, then tick them
+[ ] T4. Review mode on real E3 proposals: check the web screen works against GET /assistant/proposals/{id}
+[ ] T5. Project mode: check useAssistantMode in the web reads E3 GET /assistant/mode
+
+Ask E2 (routes missing in services/e2-training-service; the mocks have them)
+[ ] T6. POST /training/jobs                         (train.model)
+[ ] T7. POST /training/jobs/{id}/cancel             (cancel)
+[ ] T8. POST /tuning/studies (+ /{id}/cancel)       (train.tune)
+[ ] T9. POST /experiments/{run_id}/final-evaluation (eval.final_test, single use)
+[ ] T10. POST /models/registry                      (model.register)
+[ ] T11. PUT /models/registry/{id}/alias            (promotion)
+[ ] T12. ModelSpec.determinism + export templates for train.*, eval.*, model.register
+[ ] T13. Note: E2 /training/validate requires split_id + preprocess_spec_id, which only exist after
+         execution. E4 sends "pending:<node_id>". Agree on making them optional.
+
+Ask E1
+[ ] T14. Export templates for data.* in packages/contracts/export_templates (only a placeholder today)
+[ ] T15. Service tokens for E4 -> E1/E2 calls
+
+Ask E3
+[ ] T16. Publish shared packages/policy, then swap E4's local policy.py for it
+
+Team
+[ ] T17. J0: freeze contracts, owners of packages/policy + export templates, a date per route
+[ ] T18. J1 once T6 lands: dataset -> split -> preprocess -> baseline training on real E1+E2
+[ ] T19. J2, then J3 (full chain + export reproducibility proof)
+
+Admin section (built 2026-12-04: services/admin-service, services/sandbox-runner, /admin page)
+[x] Declarations: E1 tests (LaTeX), E2 models + metrics, E3 LLM providers (encrypted key),
+    E4 studio components (Python, run in the sandbox). Shown in palette, model catalog,
+    metric pickers, dataset page "Tests statistiques"
+[ ] T20. E2 (teammate): read GET /admin/catalog so admin models can really train
+         (today they validate in E4 and show in the UI, but E2 training does not know them)
+[ ] T21. E3 (teammate): use llm_providers; key via GET /admin/llm-providers/{id}/secret
+         with ADMIN_SERVICE_TOKEN (route blocked at the gateway)
+[ ] T22. E4: snapshot component code into the workflow version (today fetched at run time,
+         so editing a component changes old versions' behaviour)
+[ ] T23. Admin access control (open to everyone for now, by decision)
 
 
 PART 3 - MILESTONES WITH THE TEAM

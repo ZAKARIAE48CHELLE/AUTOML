@@ -30,3 +30,47 @@ export type EndpointDef = { index: number; owner: 'E1' | 'E2' | 'E3' | 'E4'; met
 export const ENDPOINTS = endpointsJson as EndpointDef[]
 // Limites MVP (V10)
 export const MAX_NODES = 40
+
+/* ---------- Déclarations du service admin (GET /admin/catalog), fusionnées au démarrage ---------- */
+export interface AdminTest { id: string; name: string; formula: string; description?: string; category?: string }
+export interface AdminMetric { id: string; label: string; task: Task[]; direction: 'maximize' | 'minimize'; formula?: string }
+export type AdminComponent = NodeType & { custom: true; description?: string; code: string }
+export interface AdminLlmProvider { id: string; name: string; kind: string; base_url?: string; model: string; has_api_key: boolean; api_key_hint?: string | null }
+export interface AdminCatalog { tests: AdminTest[]; models: (ModelSpec & { custom?: true })[]; metrics: AdminMetric[]; components: AdminComponent[]; llm_providers: AdminLlmProvider[] }
+
+export const ADMIN: AdminCatalog = { tests: [], models: [], metrics: [], components: [], llm_providers: [] }
+const added = { nodes: [] as string[], models: [] as string[], metrics: [] as string[] }
+const removeFrom = <T,>(arr: T[], drop: (x: T) => boolean) => { for (let i = arr.length - 1; i >= 0; i--) if (drop(arr[i])) arr.splice(i, 1) }
+const metricEnums = (): unknown[][] => NODE_TYPES.map((n) => n.params_schema?.properties?.primary_metric?.enum).filter(Array.isArray) as unknown[][]
+
+/**
+ * Fusionne les déclarations admin dans les catalogues partagés. Ces registres sont importés partout
+ * (palette, canevas, validateur, sélecteurs de métriques) : on les met à jour sur place plutôt que de
+ * changer chaque consommateur. Idempotent : les ajouts précédents sont retirés avant d'appliquer les nouveaux.
+ * Les entrées de base ne sont jamais remplacées.
+ */
+export function applyAdminCatalog(c: AdminCatalog): void {
+  // retire l'état précédent
+  for (const t of added.nodes) delete NODE_TYPE_BY_ID[t]
+  removeFrom(NODE_TYPES, (n) => added.nodes.includes(n.type))
+  removeFrom(MODEL_CATALOG, (m) => added.models.includes(m.id))
+  for (const id of added.metrics) { delete METRIC_BY_ID[id]; MINIMIZE_METRICS.delete(id) }
+  removeFrom(METRIC_DEFS, (m) => added.metrics.includes(m.id))
+  for (const p of PIPELINE_TYPES) removeFrom(p.metrics, (id) => added.metrics.includes(id))
+  for (const e of metricEnums()) removeFrom(e, (id) => added.metrics.includes(id as string))
+  // applique le nouveau
+  const nodes = c.components.filter((n) => n.type.startsWith('custom.') && !NODE_TYPE_BY_ID[n.type])
+  const models = c.models.filter((m) => !MODEL_CATALOG.some((b) => b.id === m.id))
+  const metrics = c.metrics.filter((m) => !METRIC_BY_ID[m.id])
+  for (const n of nodes) { NODE_TYPES.push(n); NODE_TYPE_BY_ID[n.type] = n }
+  MODEL_CATALOG.push(...models)
+  for (const m of metrics) {
+    const def: MetricDef = { id: m.id, label: m.label, direction: m.direction }
+    METRIC_DEFS.push(def); METRIC_BY_ID[m.id] = def
+    if (m.direction === 'minimize') MINIMIZE_METRICS.add(m.id)
+    for (const t of m.task) PIPELINE_TYPE_BY_ID[t]?.metrics.push(m.id)
+    for (const e of metricEnums()) e.push(m.id)
+  }
+  added.nodes = nodes.map((n) => n.type); added.models = models.map((m) => m.id); added.metrics = metrics.map((m) => m.id)
+  Object.assign(ADMIN, c)
+}

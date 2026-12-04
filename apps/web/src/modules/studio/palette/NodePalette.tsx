@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { Check, Lock, Search, Wand2 } from 'lucide-react'
 import type { DatasetColumn, ModelSpec, Task, WorkflowSpec } from '@contracts/src'
-import { NODE_TYPE_BY_ID, PIPELINE_TYPES, PREPROCESS_STEPS, pipelineType } from '@contracts/src'
+import { NODE_TYPES, NODE_TYPE_BY_ID, PIPELINE_TYPES, PREPROCESS_STEPS, pipelineType } from '@contracts/src'
 import { SchemaForm } from '@/components/SchemaForm'
 import { clsx } from '@/lib/format'
 import { BLOCK_MIME, checklist, type Block } from './blocks'
@@ -13,6 +13,7 @@ export const NODE_COLOR: Record<string, string> = {
   'data.dataset': '#0e7490', 'data.split': '#7c3aed', 'data.preprocess': '#c2410c', 'train.model': '#2563eb',
   'train.tune': '#2563eb', 'eval.compare': '#65a30d', 'eval.final_test': '#2563eb', 'model.register': '#be185d',
 }
+export const CUSTOM_COLOR = '#0f766e'
 export const STEP_CATEGORY: Record<string, { label: string; color: string }> = {
   cleaning: { label: 'Nettoyage', color: '#c2410c' }, encoding: { label: 'Encodage', color: '#b45309' }, scaling: { label: 'Mise à l\'échelle', color: '#a16207' },
   features: { label: 'Variables', color: '#9a3412' }, time: { label: 'Temps', color: '#059669' }, text: { label: 'Texte', color: '#d97706' },
@@ -68,6 +69,8 @@ export function NodePalette({ spec, mode, columns, models, onAdd, onTask, onOpti
       { title: 'Optimisation', tiles: [node('train.tune')] },
       { title: 'Évaluation', tiles: [node('eval.compare'), node('eval.final_test')] },
       { title: 'Sortie', tiles: [node('model.register')] },
+      // Composants déclarés dans le service admin (code exécuté dans le bac à sable)
+      { title: 'Composants personnalisés', tiles: NODE_TYPES.filter((n) => n.type.startsWith('custom.')).map<TileDef>((n) => ({ ...node(n.type), shape: 'frame', color: CUSTOM_COLOR })) },
     ]
   }, [task, models]) // eslint-disable-line react-hooks/exhaustive-deps
 

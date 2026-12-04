@@ -1,5 +1,6 @@
 // Contrat E2 — Model Training. Les routes « internal » (jobs, études, final-evaluation, registre POST, alias PUT) ne sont jamais appelées par le frontend : seul E4 les appelle avec un jeton de service.
 import type * as C from '@contracts/src'
+import { ADMIN } from '@contracts/src'
 import { get, post } from './client'
 
 export type CatalogModel = C.ModelSpec & { disabled?: boolean }
@@ -7,7 +8,13 @@ export interface ModelDetail extends C.ModelVersion { run: C.ExperimentRun }
 export interface Study { id: string; job_id: string; status: C.JobStatus; run_id?: string; trials: { n: number; value: number }[]; best_trial?: { n: number; value: number }; job: C.TrainingJob }
 
 export const trainingApi = {
-  models: (task?: C.Task, modality?: string) => get<CatalogModel[]>('/models/catalog', { task, ...(modality === 'all' ? {} : { modality: modality ?? 'tabular' }) }),
+  /** Catalogue E2 + modèles déclarés dans le service admin (sans doublon), filtrés par tâche et modalité. */
+  models: async (task?: C.Task, modality?: string): Promise<CatalogModel[]> => {
+    const mod = modality === 'all' ? undefined : (modality ?? 'tabular')
+    const base = await get<CatalogModel[]>('/models/catalog', { task, ...(mod ? { modality: mod } : {}) })
+    const extra = ADMIN.models.filter((m) => (!task || m.task.includes(task)) && (!mod || m.modality === mod) && !base.some((b) => b.id === m.id))
+    return [...base, ...extra]
+  },
   resources: () => get<C.TrainingResources>('/training/resources'),
   validate: (cfg: { split_id: string; preprocess_spec_id: string; model_id: string; params: Record<string, unknown>; primary_metric: string; budget?: { trials: number; max_minutes: number } }) => post<C.ValidationReport>('/training/validate', cfg),
   job: (id: string) => get<C.TrainingJob>(`/training/jobs/${id}`),
