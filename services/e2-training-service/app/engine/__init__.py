@@ -1,0 +1,40 @@
+try:
+    from .hashes import calculate_config_hash, calculate_protocol_hash
+    from .metrics import compute_classification_metrics, compute_regression_metrics
+    from .trainer import train_model, get_estimator, ARTIFACTS_DIR
+    from .hpo import run_optuna_study
+    from .dl_models import (
+        PyTorchMLPClassifier,
+        PyTorchMLPRegressor,
+        TabPFNTabularEstimator,
+        export_model_to_onnx,
+        export_mojo_manifest,
+    )
+except (ImportError, ValueError):
+    from engine.hashes import calculate_config_hash, calculate_protocol_hash
+    from engine.metrics import compute_classification_metrics, compute_regression_metrics
+    from engine.trainer import train_model, get_estimator, ARTIFACTS_DIR
+    from engine.hpo import run_optuna_study
+    from engine.dl_models import (
+        PyTorchMLPClassifier,
+        PyTorchMLPRegressor,
+        TabPFNTabularEstimator,
+        export_model_to_onnx,
+        export_mojo_manifest,
+    )
+
+__all__ = [
+    "calculate_config_hash",
+    "calculate_protocol_hash",
+    "compute_classification_metrics",
+    "compute_regression_metrics",
+    "train_model",
+    "get_estimator",
+    "ARTIFACTS_DIR",
+    "run_optuna_study",
+    "PyTorchMLPClassifier",
+    "PyTorchMLPRegressor",
+    "TabPFNTabularEstimator",
+    "export_model_to_onnx",
+    "export_mojo_manifest",
+]

@@ -7,7 +7,7 @@ export interface ModelDetail extends C.ModelVersion { run: C.ExperimentRun }
 export interface Study { id: string; job_id: string; status: C.JobStatus; run_id?: string; trials: { n: number; value: number }[]; best_trial?: { n: number; value: number }; job: C.TrainingJob }
 
 export const trainingApi = {
-  models: (task?: C.Task) => get<CatalogModel[]>('/models/catalog', { task, modality: 'tabular' }),
+  models: (task?: C.Task, modality?: string) => get<CatalogModel[]>('/models/catalog', { task, ...(modality === 'all' ? {} : { modality: modality ?? 'tabular' }) }),
   resources: () => get<C.TrainingResources>('/training/resources'),
   validate: (cfg: { split_id: string; preprocess_spec_id: string; model_id: string; params: Record<string, unknown>; primary_metric: string; budget?: { trials: number; max_minutes: number } }) => post<C.ValidationReport>('/training/validate', cfg),
   job: (id: string) => get<C.TrainingJob>(`/training/jobs/${id}`),
