@@ -1,6 +1,6 @@
 """LLM layer: provider-independent client, structured outputs, record/replay."""
 from ..config import LLMSettings
-from .base import (LLMBudgetExceeded, LLMClient, LLMError, LLMOutputInvalid, LLMRequest, LLMResult,
+from .base import (LLMBudgetExceeded, LLMCancelled, LLMClient, LLMError, LLMOutputInvalid, LLMRequest, LLMResult,
                    LLMUnavailable)
 from .fake import FakeLLM
 from .ollama import OllamaClient
@@ -23,5 +23,5 @@ def build_llm(settings: LLMSettings | None = None) -> LLMClient:
 
 
 __all__ = ["LLMClient", "LLMError", "LLMOutputInvalid", "LLMRequest", "LLMResult", "LLMUnavailable",
-           "LLMBudgetExceeded", "FakeLLM", "OllamaClient", "ReplayLLM", "Usage", "call_structured",
+           "LLMBudgetExceeded", "LLMCancelled", "FakeLLM", "OllamaClient", "ReplayLLM", "Usage", "call_structured",
            "parse_json", "build_llm"]

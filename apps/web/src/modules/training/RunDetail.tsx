@@ -3,22 +3,24 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Sparkles } from 'lucide-react'
 import { trainingApi } from '@/api/training'
 import { assistantApi } from '@/api/assistant'
+import { useSession } from '@/lib/session'
+import { Markdown } from '@/modules/assistant/AssistantMarkdown'
 import { Button, Card, ErrorBanner, Metric, Note, PageHeader, SimBadge, Spinner, Table } from '@/components/ui'
 import { CurveChart } from '@/components/charts'
 import { EvidenceList } from '@/components/Evidence'
 import { fmtDate, fmtNum } from '@/lib/format'
 
 export function RunDetail() {
-  const { runId } = useParams()
+  const { runId } = useParams(); const { projectId } = useSession()
   const q = useQuery({ queryKey: ['run', runId], queryFn: () => trainingApi.run(runId!) })
-  const ex = useMutation({ mutationFn: () => assistantApi.explain(`run:${runId}`) })
+  const ex = useMutation({ mutationFn: () => assistantApi.explain(`run:${runId}`, projectId!) })
   if (q.isLoading) return <Spinner shape="detail" />
   if (q.error) return <ErrorBanner error={q.error} />
   const r = q.data!
   return (
     <>
       <PageHeader title={r.name} subtitle={`${r.model_id} · ${fmtDate(r.created_at)} · ${r.duration_s} s · graine ${r.seed}`} actions={<Button variant="secondary" loading={ex.isPending} onClick={() => ex.mutate()}><Sparkles className="h-4 w-4" />Expliquer ce résultat</Button>} />
-      {ex.data && <Card className="mb-4" title={<span className="flex items-center gap-2">Explication de l'assistant <SimBadge /></span>}><p className="text-sm">{ex.data.text}</p><EvidenceList items={ex.data.evidence_refs} /></Card>}
+      {ex.data && <Card className="mb-4" title={<span className="flex items-center gap-2">Explication de l'assistant {ex.data.simulated && <SimBadge />}</span>}><Markdown text={ex.data.text} className="text-sm" /><EvidenceList items={ex.data.evidence_refs} /></Card>}
       <ErrorBanner error={ex.error} />
       <h2 className="mb-2 text-sm font-semibold text-slate-700">Validation croisée</h2>
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">{Object.entries(r.metrics).map(([k, v]) => <Metric key={k} label={k + (k === r.primary_metric ? ' ★' : '')} value={fmtNum(v)} sub={r.metrics_std ? `± ${fmtNum(r.metrics_std[k])}` : undefined} />)}</div>

@@ -57,7 +57,7 @@ def parse_json(text: str) -> Any:
 def call_structured(llm: LLMClient, messages: List[Dict[str, str]], model: Type[T], *,
                     usage: Optional[Usage] = None, purpose: str = "structured", max_repairs: int = 2,
                     schema: Optional[Dict[str, Any]] = None, temperature: Optional[float] = None,
-                    max_tokens: Optional[int] = None) -> T:
+                    max_tokens: Optional[int] = None, should_stop=None) -> T:
     """Ask for JSON matching `schema` (default: the Pydantic model's schema) and validate it.
 
     On invalid JSON or a validation error, the errors are sent back to the model; after `max_repairs`
@@ -70,7 +70,7 @@ def call_structured(llm: LLMClient, messages: List[Dict[str, str]], model: Type[
     for attempt in range(max_repairs + 1):
         usage.check()
         p = purpose if attempt == 0 else f"{purpose}:repair"
-        res = llm.complete(LLMRequest(messages=msgs, json_schema=schema, purpose=p,
+        res = llm.complete(LLMRequest(messages=msgs, json_schema=schema, purpose=p, should_stop=should_stop,
                                       temperature=temperature, max_tokens=max_tokens))
         attempts.append(res.text)
         try:

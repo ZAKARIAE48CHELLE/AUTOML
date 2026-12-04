@@ -29,7 +29,8 @@ export interface Store {
   promotions: C.PromotionRecord[]
   goals: C.GoalSpec[]
   proposals: C.PlanProposal[]
-  chats: Record<string, C.ChatMessage[]>
+  chats: Record<string, C.ChatMessage[]>   // keyed by conversation id (the project id is the legacy default one)
+  chatConvs: { id: string; project_id: string; title: string; created_at: string }[]
   audit: C.AuditEvent[]
   catalogGateDL: boolean
 }
@@ -38,7 +39,7 @@ export const USER = { id: 'u_mohamed', name: 'Mohamed' }
 export const SERVICE_TOKEN = 'mock-service-token'
 
 function seed(): Store {
-  const s: Store = { projects: [], modes: {}, datasets: [], versions: [], rows: {}, profiles: {}, jobs: {}, splits: [], specs: [], trainingJobs: [], studies: [], runs: [], registry: [], workflows: [], versionsMeta: [], reports: {}, approvals: [], executions: [], exports: [], promotions: [], goals: [], proposals: [], chats: {}, audit: [], catalogGateDL: false }
+  const s: Store = { projects: [], modes: {}, datasets: [], versions: [], rows: {}, profiles: {}, jobs: {}, splits: [], specs: [], trainingJobs: [], studies: [], runs: [], registry: [], workflows: [], versionsMeta: [], reports: {}, approvals: [], executions: [], exports: [], promotions: [], goals: [], proposals: [], chats: {}, chatConvs: [], audit: [], catalogGateDL: false }
   s.projects = [
     { id: 'p1', name: 'Churn télécom', role: 'owner', created_at: ago(60 * 24 * 12) },
     { id: 'p2', name: 'Prix immobilier', role: 'editor', created_at: ago(60 * 24 * 5) },

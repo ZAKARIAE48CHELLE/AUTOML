@@ -24,7 +24,7 @@ export class HttpError extends Error {
 let token: string | null = null
 export const setToken = (t: string | null) => { token = t }
 
-export interface Opts { query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; form?: FormData }
+export interface Opts { query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; form?: FormData; signal?: AbortSignal }
 
 export async function api<T>(method: string, path: string, o: Opts = {}): Promise<T> {
   const query = Object.fromEntries(Object.entries(o.query ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]))
@@ -46,8 +46,8 @@ export async function api<T>(method: string, path: string, o: Opts = {}): Promis
   if (o.form) body = o.form
   else if (o.body !== undefined) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(o.body) }
   let res: Response
-  try { res = await fetch(BASE + path + qs, { method, headers, body }) }
-  catch { throw new HttpError(0, 'NETWORK', `Backend injoignable (${BASE}). Le module « ${moduleOf(path)} » est configuré en mode réel.`) }
+  try { res = await fetch(BASE + path + qs, { method, headers, body, signal: o.signal }) }
+  catch (e) { if ((e as Error)?.name === 'AbortError') throw e; throw new HttpError(0, 'NETWORK', `Backend injoignable (${BASE}). Le module « ${moduleOf(path)} » est configuré en mode réel.`) }
   const text = await res.text(); const data = text ? JSON.parse(text) : undefined
   if (!res.ok) throw new HttpError(res.status, data?.code ?? 'ERROR', data?.message ?? res.statusText, data?.details, data?.request_id)
   return data as T

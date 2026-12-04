@@ -3,24 +3,28 @@ import json
 import os
 import re
 import logging
+import unicodedata
 import uuid
 
 import httpx
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import func
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import audit
 from .agent import Agent
 from .clients import ServiceClients
-from .database import check_db_health, init_db
-from .llm import LLMUnavailable, build_llm
+from .database import check_db_health, get_db, init_db
+from .llm import LLMCancelled, LLMUnavailable, build_llm
+from .models import ConversationModel, MessageModel, ProposalModel
 from .tools import ToolContext, build_registry
 from .schemas import (
-    ChatMessage, ChatMessageRequest, ChatMessageResponse,
+    ChatMessage, ChatMessageRequest, ChatMessageResponse, ConversationDetail, ConversationRename, ConversationSummary,
     GoalParseRequest, GoalParseResponse, GoalSpec, ObjectiveSpec,
     PlanProposal, PlanProposalRequest, RequiredApproval,
     ExplanationRequest, Explanation, ModeResponse, ModeUpdateRequest,
@@ -87,21 +91,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 PROJECT_MODES = {
     "p_churn": "guided"
-}
-
-MESSAGES_DB = {
-    "p_churn": [
-        {
-            "id": "msg_01",
-            "role": "assistant",
-            "text": "Bonjour ! Je suis votre assistant AI Studio. Comment puis-je vous aider sur ce projet de prédiction du churn ?",
-            "ts": "2026-11-05T10:00:00Z",
-            "evidence_refs": [],
-            "proposed_actions": [
-                {"kind": "open_dataset", "label": "Explorer telco_churn.csv", "ref": "/data/ds_churn"}
-            ]
-        }
-    ]
 }
 
 PROPOSALS_DB = {
@@ -172,13 +161,141 @@ def list_tools():
 # -------------------------------------------------------------
 # Assistant Conversation Endpoints
 # -------------------------------------------------------------
+DEFAULT_TITLE = "Nouvelle conversation"
+
+
+def _fold(text: str) -> str:
+    """Case- and accent-insensitive form used by conversation search ("QUALITE" finds "qualité")."""
+    return "".join(ch for ch in unicodedata.normalize("NFKD", text.casefold()) if not unicodedata.combining(ch)).strip()
+
+
+def _utc_iso(dt: datetime.datetime) -> str:
+    """Stored timestamps are naive UTC: say so, or browsers read them as local time."""
+    return dt.replace(tzinfo=datetime.timezone.utc).isoformat()
+
+
+def _owned_conversation(db: Session, conversation_id: str, user_email: Optional[str],
+                        project_id: Optional[str] = None) -> ConversationModel:
+    """A conversation is only reachable by its owner (and, when given, inside its project)."""
+    q = db.query(ConversationModel).filter(ConversationModel.id == conversation_id,
+                                           ConversationModel.user_email == user_email)
+    if project_id:
+        q = q.filter(ConversationModel.project_id == project_id)
+    conv = q.first()
+    if conv is None:
+        raise HTTPException(status_code=404, detail="Conversation introuvable pour cet utilisateur.")
+    return conv
+
+
+def _latest_conversation(db: Session, project_id: str, user_email: Optional[str]) -> Optional[ConversationModel]:
+    """The user's most recently active conversation in the project."""
+    return db.query(ConversationModel) \
+        .outerjoin(MessageModel, MessageModel.conversation_id == ConversationModel.id) \
+        .filter(ConversationModel.project_id == project_id, ConversationModel.user_email == user_email) \
+        .group_by(ConversationModel.id) \
+        .order_by(func.coalesce(func.max(MessageModel.created_at), ConversationModel.created_at).desc()) \
+        .first()
+
+
+def _new_conversation(db: Session, project_id: str, user_email: Optional[str]) -> ConversationModel:
+    conv = ConversationModel(id=f"conv_{uuid.uuid4().hex[:8]}", project_id=project_id,
+                              user_email=user_email, title=DEFAULT_TITLE)
+    db.add(conv)
+    db.flush()
+    return conv
+
+
+def _message_to_chat(m: MessageModel) -> ChatMessage:
+    meta = m.metadata_json or {}
+    return ChatMessage(id=m.id, role=m.role, text=m.content, ts=_utc_iso(m.created_at),
+                        evidence_refs=meta.get("evidence_refs"), proposed_actions=meta.get("proposed_actions"),
+                        simulated=meta.get("simulated", False))
+
+
 @app.get("/assistant/messages", response_model=List[ChatMessage], tags=["Assistant"])
-def get_messages(project_id: str):
-    msgs = MESSAGES_DB.get(project_id, [])
-    return [ChatMessage(**m) for m in msgs]
+def get_messages(project_id: str, user_email: Optional[str] = None, conversation_id: Optional[str] = None,
+                 db: Session = Depends(get_db)):
+    """Messages of one conversation; without conversation_id, the user's latest conversation in the project."""
+    conv = _owned_conversation(db, conversation_id, user_email, project_id) if conversation_id \
+        else _latest_conversation(db, project_id, user_email)
+    if conv is None:
+        return []
+    return [_message_to_chat(m) for m in _conversation_messages(db, conv.id)]
+
+def _conversation_messages(db: Session, conv_id: str) -> List[MessageModel]:
+    return db.query(MessageModel).filter(MessageModel.conversation_id == conv_id).order_by(MessageModel.created_at).all()
+
+
+def _summary(conv: ConversationModel, msgs: List[MessageModel]) -> Dict[str, Any]:
+    return {"id": conv.id, "project_id": conv.project_id, "user_email": conv.user_email, "title": conv.title,
+            "created_at": _utc_iso(conv.created_at), "message_count": len(msgs),
+            "last_message": _message_to_chat(msgs[-1]) if msgs else None}
+
+
+@app.get("/assistant/conversations", response_model=List[ConversationSummary], tags=["Assistant"])
+def list_conversations(user_email: str, project_id: Optional[str] = None, q: Optional[str] = None,
+                       db: Session = Depends(get_db)):
+    """Every saved conversation of one user (optionally one project), most recent activity first.
+    `q` keeps those whose title or any message contains it (ignoring case and accents)."""
+    query = db.query(ConversationModel).filter(ConversationModel.user_email == user_email)
+    if project_id:
+        query = query.filter(ConversationModel.project_id == project_id)
+    needle = _fold(q or "")
+    out = []
+    for c in query.all():
+        msgs = _conversation_messages(db, c.id)
+        if needle and needle not in _fold(c.title) and not any(needle in _fold(m.content) for m in msgs):
+            continue
+        out.append(_summary(c, msgs))
+    out.sort(key=lambda s: s["last_message"].ts if s["last_message"] else s["created_at"], reverse=True)
+    return out
+
+
+@app.get("/assistant/conversations/{conversation_id}", response_model=ConversationDetail, tags=["Assistant"])
+def get_conversation(conversation_id: str, user_email: str, db: Session = Depends(get_db)):
+    conv = _owned_conversation(db, conversation_id, user_email)
+    msgs = _conversation_messages(db, conv.id)
+    return {**_summary(conv, msgs), "messages": [_message_to_chat(m) for m in msgs]}
+
+
+# PUT on the title sub-resource: the API gateway's CORS policy does not allow PATCH.
+@app.put("/assistant/conversations/{conversation_id}/title", response_model=ConversationSummary, tags=["Assistant"])
+def rename_conversation(conversation_id: str, user_email: str, req: ConversationRename, db: Session = Depends(get_db)):
+    conv = _owned_conversation(db, conversation_id, user_email)
+    conv.title = req.title
+    db.commit()
+    return _summary(conv, _conversation_messages(db, conv.id))
+
+
+@app.delete("/assistant/conversations/{conversation_id}", status_code=204, tags=["Assistant"])
+def delete_conversation(conversation_id: str, user_email: str, db: Session = Depends(get_db)):
+    conv = _owned_conversation(db, conversation_id, user_email)
+    db.query(MessageModel).filter(MessageModel.conversation_id == conv.id).delete()
+    db.query(ProposalModel).filter(ProposalModel.conversation_id == conv.id).delete()
+    db.delete(conv)
+    db.commit()
+
+
+# client_turn_id of the turns the user asked to stop (one worker process: a set is enough)
+CANCELLED_TURNS: set = set()
+
+
+@app.post("/assistant/turns/{client_turn_id}/cancel", status_code=202, tags=["Assistant"])
+def cancel_turn(client_turn_id: str):
+    """Stop a running assistant turn: generation is interrupted and its messages are not saved."""
+    CANCELLED_TURNS.add(client_turn_id)
+    return {"client_turn_id": client_turn_id, "status": "cancelling"}
+
 
 @app.post("/assistant/messages", response_model=ChatMessageResponse, tags=["Assistant"])
-def send_message(req: ChatMessageRequest):
+def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
+    if req.conversation_id:
+        conv = _owned_conversation(db, req.conversation_id, req.user_email, req.project_id)
+    else:
+        conv = (None if req.new_conversation else _latest_conversation(db, req.project_id, req.user_email)) \
+            or _new_conversation(db, req.project_id, req.user_email)
+    if conv.title == DEFAULT_TITLE:
+        conv.title = req.message.strip()[:60] or DEFAULT_TITLE
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     u_msg = ChatMessage(
         id=f"msg_{uuid.uuid4().hex[:8]}",
@@ -186,7 +303,7 @@ def send_message(req: ChatMessageRequest):
         text=req.message,
         ts=now
     )
-    
+
     state = CONVERSATION_STATE.setdefault(req.project_id, {"dataset_version_id": None, "workflow_id": None})
     refs = req.context_refs or []
     ctx = ToolContext(project_id=req.project_id, mode=PROJECT_MODES.get(req.project_id, "guided"), clients=CLIENTS,
@@ -194,12 +311,19 @@ def send_message(req: ChatMessageRequest):
                       workflow_id=next((r for r in refs if r.startswith("wf_")), state["workflow_id"]),
                       # the execution on screen (page context only: never carried over to later turns)
                       execution_id=next((r for r in refs if r.startswith("exec_")), None))
-    history = [{"role": m["role"], "content": m["text"]} for m in MESSAGES_DB.get(req.project_id, [])[-6:]]
+    recent = db.query(MessageModel).filter(MessageModel.conversation_id == conv.id) \
+        .order_by(MessageModel.created_at.desc()).limit(6).all()
+    history = [{"role": m.role, "content": m.content} for m in reversed(recent)]
     try:
-        turn = AGENT.run(req.message, ctx, history)
+        turn = AGENT.run(req.message, ctx, history,
+                         should_stop=(lambda: req.client_turn_id in CANCELLED_TURNS) if req.client_turn_id else None)
     except LLMUnavailable as e:
         raise HTTPException(status_code=503, detail={"code": e.code, "message": str(e),
                                                      "details": {"provider": LLM.provider, "model": LLM.model}})
+    except LLMCancelled as e:   # stopped by the user: nothing is saved, the conversation is unchanged
+        raise HTTPException(status_code=409, detail={"code": e.code, "message": str(e), "details": None})
+    finally:
+        CANCELLED_TURNS.discard(req.client_turn_id)
     state.update(dataset_version_id=ctx.dataset_version_id, workflow_id=ctx.workflow_id)
     actions = []
     if turn.refs.get("workflow_id"):
@@ -219,11 +343,14 @@ def send_message(req: ChatMessageRequest):
                                     "latency_ms": turn.latency_ms, "grounded": turn.grounded,
                                     "fallback": turn.fallback_used}, ensure_ascii=False))
 
-    if req.project_id not in MESSAGES_DB:
-        MESSAGES_DB[req.project_id] = []
-    MESSAGES_DB[req.project_id].extend([u_msg.model_dump(), a_msg.model_dump()])
-    
-    return ChatMessageResponse(user_message=u_msg, reply=a_msg)
+    db.add(MessageModel(id=u_msg.id, conversation_id=conv.id, role="user", origin="human", content=u_msg.text))
+    db.add(MessageModel(id=a_msg.id, conversation_id=conv.id, role="assistant", origin="ai", content=a_msg.text,
+                         metadata_json={"evidence_refs": [r.model_dump() for r in (a_msg.evidence_refs or [])],
+                                        "proposed_actions": [a.model_dump() for a in (a_msg.proposed_actions or [])],
+                                        "simulated": a_msg.simulated}))
+    db.commit()
+
+    return ChatMessageResponse(user_message=u_msg, reply=a_msg, conversation_id=conv.id)
 
 # -------------------------------------------------------------
 # Goal Parsing & Proposal Endpoints
@@ -338,16 +465,31 @@ def get_proposal(id: str):
 # -------------------------------------------------------------
 # Explanations & Governance Endpoints
 # -------------------------------------------------------------
+EXPLAINABLE = {"run": ("le run d'expérience", "get_experiment", "ses métriques et ses paramètres"),
+               "execution": ("l'exécution", "get_execution", "son statut, les nœuds en échec, l'erreur et sa cause")}
+
+
 @app.post("/assistant/explanations", response_model=Explanation, tags=["Assistant"])
 def get_explanation(req: ExplanationRequest):
-    return Explanation(
-        subject_ref=req.subject_ref,
-        text=f"Explication de l'élément {req.subject_ref} : Le modèle XGBoost a obtenu un F1-score de 0.865 grâce aux étapes d'imputation médiane et de mise à l'échelle sur les variables numériques.",
-        evidence_refs=[
-            {"source_type": "run", "source_id": "run_xgb_01", "summary": "Run XGBoost Fine-Tuned (Accuracy: 0.879, F1: 0.865)"}
-        ],
-        simulated=False
-    )
+    """Explanation written by the agent from the real run/execution (read-only tools, numbers checked)."""
+    kind, _, ref = req.subject_ref.partition(":")
+    if kind not in EXPLAINABLE or not ref:
+        raise HTTPException(status_code=422, detail="subject_ref attendu : run:<id> ou execution:<id>.")
+    label, tool, focus = EXPLAINABLE[kind]
+    ctx = ToolContext(project_id=req.project_id, mode=PROJECT_MODES.get(req.project_id, "guided"), clients=CLIENTS,
+                      execution_id=ref if kind == "execution" else None)
+    question = (f"Explique {label} {ref}. Appelle d'abord {tool} pour le lire, puis résume en 3 à 5 phrases {focus}, "
+                "ce qui explique ce résultat et une piste d'amélioration concrète. N'invente aucun chiffre.")
+    try:
+        turn = AGENT.run(question, ctx)
+    except LLMUnavailable as e:
+        raise HTTPException(status_code=503, detail={"code": e.code, "message": str(e),
+                                                     "details": {"provider": LLM.provider, "model": LLM.model}})
+    audit.record(req.project_id, "assistant_explanation", resource_ref=req.subject_ref, request_id=turn.turn_id,
+                 outcome="error" if turn.error else "ok",
+                 reason=json.dumps({"tools": [i["name"] for i in turn.invocations], "grounded": turn.grounded,
+                                    "fallback": turn.fallback_used, "latency_ms": turn.latency_ms}, ensure_ascii=False))
+    return Explanation(subject_ref=req.subject_ref, text=turn.answer, evidence_refs=turn.evidence, simulated=False)
 
 @app.get("/assistant/mode", response_model=ModeResponse, tags=["Policy"])
 def get_mode(project_id: str):

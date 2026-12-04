@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 Mode = Literal["auto", "guided", "expert"]
 OpClass = Literal["L0", "L1", "L2", "L3"]
@@ -30,10 +30,38 @@ class ChatMessageRequest(BaseModel):
     project_id: str
     message: str
     context_refs: Optional[List[str]] = []
+    user_email: Optional[str] = None
+    conversation_id: Optional[str] = None   # continue this conversation
+    new_conversation: bool = False          # without conversation_id: start a new one instead of the latest
+    client_turn_id: Optional[str] = None    # lets POST /assistant/turns/{id}/cancel stop this turn
 
 class ChatMessageResponse(BaseModel):
     user_message: ChatMessage
     reply: ChatMessage
+    conversation_id: Optional[str] = None
+
+class ConversationSummary(BaseModel):
+    id: str
+    project_id: str
+    user_email: Optional[str] = None
+    title: str
+    created_at: str
+    message_count: int
+    last_message: Optional[ChatMessage] = None
+
+class ConversationRename(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+
+    @field_validator("title")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("Le titre ne peut pas être vide.")
+        return v
+
+class ConversationDetail(ConversationSummary):
+    messages: List[ChatMessage]
 
 class ObjectiveSpec(BaseModel):
     primary_metric: str
@@ -81,7 +109,8 @@ class PlanProposalRequest(BaseModel):
     project_id: Optional[str] = None
 
 class ExplanationRequest(BaseModel):
-    subject_ref: str
+    subject_ref: str          # "run:<run_id>" or "execution:<execution_id>"
+    project_id: str           # the agent's tools only read runs/executions of this project
 
 class Explanation(BaseModel):
     subject_ref: str

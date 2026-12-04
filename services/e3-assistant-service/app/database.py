@@ -118,12 +118,24 @@ def ensure_database_exists() -> None:
         admin.dispose()
 
 
+def add_missing_columns() -> None:
+    """create_all never alters existing tables: add columns introduced after the table was first created."""
+    from sqlalchemy import inspect
+    cols = {c["name"] for c in inspect(engine).get_columns("conversations")}
+    if "user_email" not in cols:
+        logger.info("Adding conversations.user_email column")
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE conversations ADD COLUMN user_email VARCHAR(255)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_conversations_user_email ON conversations (user_email)"))
+
+
 def init_db():
     """Prepare the database. Raises on failure so the container restarts instead of serving 500s."""
     try:
         ensure_database_exists()
         from . import models  # noqa: F401  (register tables on Base.metadata)
         Base.metadata.create_all(bind=engine)
+        add_missing_columns()
         with SessionLocal() as session:
             seed_initial_data(session)
         logger.info("Database ready.")

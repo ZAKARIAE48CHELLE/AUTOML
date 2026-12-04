@@ -2,7 +2,7 @@ import type * as C from '@contracts/src'
 import { POLICY, requirements } from '@contracts/src'
 import { db, logAudit, USER } from '../db'
 import { route } from '../router'
-import { notFound, bad, uid, nowIso, jitter, clone } from '../util'
+import { ApiErr, notFound, bad, uid, nowIso, jitter, clone } from '../util'
 import { recommend } from './data'
 import { taskFor } from './training'
 import { createWorkflow, fullValidate, modeOf } from './studio'
@@ -51,10 +51,23 @@ function nodeRationale(spec: C.WorkflowSpec, goal: C.GoalSpec, dsv: C.DatasetVer
   void dsv; return r
 }
 
+// The project id doubles as the id of the project's original (pre-multi-conversation) chat.
+function convsOf(pid: string): C.ConversationSummary[] {
+  const legacy = db.chats[pid]?.length && !db.chatConvs.some((c) => c.id === pid) ? [{ id: pid, project_id: pid, title: 'Conversation', created_at: db.chats[pid][0].ts }] : []
+  const at = (c: C.ConversationSummary) => c.last_message?.ts ?? c.created_at
+  return [...legacy, ...db.chatConvs.filter((c) => c.project_id === pid)]
+    .map((c) => { const m = db.chats[c.id] ?? []; return { ...c, message_count: m.length, last_message: m[m.length - 1] ?? null } })
+    .sort((a, b) => at(b).localeCompare(at(a)))
+}
+
+const cancelledTurns = new Set<string>()
+const fold = (s: string) => s.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim()
+
 export function registerAssistant() {
   route('POST', '/assistant/messages', async ({ body }) => {
     const b = body; if (!b?.message?.trim()) throw bad('VALIDATION', 'message requis.')
     await jitter(500, 900)
+    if (b.client_turn_id && cancelledTurns.delete(b.client_turn_id)) throw new ApiErr(409, 'LLM_CANCELLED', "Réponse arrêtée par l'utilisateur.")
     const text: string = b.message, lower = text.toLowerCase(); const pid = b.project_id
     const dsvId: string | undefined = b.context_refs?.find((r: string) => r.startsWith('dsv_')) ?? db.versions.find((v) => v.project_id === pid)?.id
     const um: C.ChatMessage = { id: uid('m'), role: 'user', text, ts: nowIso() }
@@ -71,9 +84,29 @@ export function registerAssistant() {
     } else {
       reply = { id: uid('m'), role: 'assistant', ts: nowIso(), simulated: true, text: 'Je peux décrire la qualité de vos données, structurer un objectif de prédiction, préparer un plan de workflow à relire ou expliquer un résultat vérifié. Que souhaitez-vous faire ?' }
     }
-    ;(db.chats[pid] ||= []).push(um, reply); return { user_message: um, reply }
+    let cid: string | undefined = b.conversation_id ?? (b.new_conversation ? undefined : convsOf(pid)[0]?.id ?? pid)
+    if (b.conversation_id && !convsOf(pid).some((c) => c.id === b.conversation_id)) throw notFound('Conversation', b.conversation_id)
+    if (!cid) { cid = uid('conv'); db.chatConvs.push({ id: cid, project_id: pid, title: text.trim().slice(0, 60), created_at: nowIso() }) }
+    ;(db.chats[cid] ||= []).push(um, reply); return { user_message: um, reply, conversation_id: cid }
   })
-  route('GET', '/assistant/messages', ({ query }) => clone(db.chats[query.project_id] ?? []))
+  route('GET', '/assistant/messages', ({ query }) => clone(db.chats[query.conversation_id ?? convsOf(query.project_id)[0]?.id ?? query.project_id] ?? []))
+  route('GET', '/assistant/conversations', ({ query }) => {
+    const needle = fold(query.q ?? '')
+    return clone(convsOf(query.project_id).filter((c) => !needle || fold(c.title).includes(needle) || (db.chats[c.id] ?? []).some((m) => fold(m.text).includes(needle))))
+  })
+  route('PUT', '/assistant/conversations/{id}/title', ({ params, body }) => {
+    const title = String(body?.title ?? '').split(/\s+/).filter(Boolean).join(' ').slice(0, 120)
+    if (!title) throw bad('VALIDATION', 'Le titre ne peut pas être vide.')
+    let conv = db.chatConvs.find((c) => c.id === params.id)
+    if (!conv && db.chats[params.id]) { conv = { id: params.id, project_id: params.id, title, created_at: db.chats[params.id][0]?.ts ?? nowIso() }; db.chatConvs.push(conv) }
+    if (!conv) throw notFound('Conversation', params.id)
+    conv.title = title
+    return clone(convsOf(conv.project_id).find((c) => c.id === conv!.id))
+  })
+  route('POST', '/assistant/turns/{id}/cancel', ({ params }) => { cancelledTurns.add(params.id); return { client_turn_id: params.id, status: 'cancelling' } })
+  route('DELETE', '/assistant/conversations/{id}', ({ params }) => {
+    delete db.chats[params.id]; db.chatConvs = db.chatConvs.filter((c) => c.id !== params.id); return undefined
+  })
   route('POST', '/assistant/goals/parse', async ({ body }) => { await jitter(400, 800); if (!body?.text?.trim()) throw bad('VALIDATION', 'texte requis.'); return { ...parseGoal(body.text, body.dataset_version_id), simulated: true } })
   route('POST', '/assistant/proposals', async ({ body }) => {
     const goal = db.goals.find((g) => g.id === body?.goal_id); if (!goal) throw notFound('GoalSpec', body?.goal_id)

@@ -15,13 +15,13 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, model_validator
 
 from . import audit
 from .config import AgentLimits
-from .llm import LLMBudgetExceeded, LLMClient, LLMOutputInvalid, Usage, call_structured
+from .llm import LLMBudgetExceeded, LLMCancelled, LLMClient, LLMOutputInvalid, Usage, call_structured
 from .tools import Registry, ToolContext, dispatch
 
 FORBIDDEN = ["train_model", "run_execution", "final_test", "promote_model", "export_data", "delete_data",
@@ -70,6 +70,8 @@ Règles absolues :
 6. Un workflow VALIDE n'a pas forcément été EXÉCUTÉ avec succès. Pour toute question sur une erreur, un échec,
    un nœud ou un résultat d'exécution, appelle get_execution (dernière exécution par défaut) et cite le nœud,
    le code d'erreur, la cause et le service qui a refusé la requête.
+8. Le champ "answer" est du Markdown : pour une liste, mets CHAQUE puce sur sa propre ligne ("\\n- ") ;
+   n'écris jamais plusieurs puces sur une même ligne.
 
 Outils disponibles (nom — classe — description) :
 {tools}
@@ -159,7 +161,13 @@ class Agent:
                              dsv=ctx.dataset_version_id or "aucun", wf=ctx.workflow_id or "aucun",
                              ex=ctx.execution_id or "aucune")
 
-    def run(self, user_text: str, ctx: ToolContext, history: Optional[List[Dict[str, str]]] = None) -> TurnResult:
+    def run(self, user_text: str, ctx: ToolContext, history: Optional[List[Dict[str, str]]] = None,
+            should_stop: Optional[Callable[[], bool]] = None) -> TurnResult:
+        """`should_stop` is polled between steps and during generation: True raises LLMCancelled (nothing is kept)."""
+        def checkpoint() -> None:
+            if should_stop and should_stop():
+                raise LLMCancelled("Réponse arrêtée par l'utilisateur.")
+
         t0 = time.perf_counter()
         ctx.turn_id = f"turn_{uuid.uuid4().hex[:8]}"
         # What the user actually said (this turn + earlier user turns): tools use it to refuse unconfirmed guesses.
@@ -172,13 +180,15 @@ class Agent:
         grounding_repairs = 0
         try:
             for _ in range(self.limits.max_steps + self.limits.max_repairs + 1):
+                checkpoint()
                 d = call_structured(self.llm, msgs, Decision, usage=usage, purpose="decide",
-                                    max_repairs=self.limits.max_repairs, schema=self._schema)
+                                    max_repairs=self.limits.max_repairs, schema=self._schema, should_stop=should_stop)
                 msgs.append({"role": "assistant", "content": d.model_dump_json(exclude_none=True)})
                 if d.action == "call_tool":
                     if len(res.invocations) >= self.limits.max_steps:
                         msgs.append({"role": "user", "content": "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
                         continue
+                    checkpoint()   # never run a tool (some edit workflows) after the user pressed stop
                     inv = dispatch(self.registry, d.tool or "", d.args, ctx)
                     res.invocations.append({k: inv.get(k) for k in ("id", "name", "args", "operation_class", "authorization",
                                                                      "outcome", "error", "latency_ms", "refs", "data")})
