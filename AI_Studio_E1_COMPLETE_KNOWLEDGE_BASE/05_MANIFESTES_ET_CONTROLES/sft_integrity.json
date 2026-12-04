@@ -1,0 +1,33 @@
+{
+  "source_manifest": {
+    "dataset": "AI_Studio_SFT_v1.0",
+    "total_examples": 275,
+    "splits": {
+      "train": 220,
+      "validation": 27,
+      "test": 28
+    },
+    "seed": 20261128,
+    "categories": {
+      "contextual_workflow": 200,
+      "evaluation_metrics": 5,
+      "preprocessing_recommendation": 8,
+      "diagnostic": 8,
+      "split_and_leakage": 7,
+      "intent_clarification": 10,
+      "safety_and_governance": 6,
+      "tool_orchestration": 3,
+      "formula_explanation": 15,
+      "project_knowledge": 8,
+      "statistical_method_selection": 5
+    },
+    "format": "chat messages JSONL with optional function tool_calls",
+    "source": "AI Studio Knowledge Base v1.0"
+  },
+  "observed_jsonl_lines": {
+    "train.jsonl": 220,
+    "validation.jsonl": 27,
+    "test.jsonl": 28
+  },
+  "note": "SFT files copied unchanged; use train for fine-tuning, validation for selection, test only for final behavior evaluation."
+}

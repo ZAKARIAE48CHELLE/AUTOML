@@ -1,0 +1,79 @@
+{
+  "status": "ILLUSTRATIVE — align names, fields and response formats with the implemented backend before production fine-tuning.",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "profile_dataset",
+        "description": "Profile a dataset and return schema, quality statistics, alerts and evidence references.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "dataset_id": {
+              "type": "string"
+            },
+            "include_sample": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "dataset_id"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "propose_preprocessing",
+        "description": "Propose a preprocessing plan from dataset metadata and task context; does not execute transformations.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "dataset_id": {
+              "type": "string"
+            },
+            "target_column": {
+              "type": "string"
+            },
+            "task_type": {
+              "type": "string"
+            },
+            "split_strategy": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "dataset_id",
+            "task_type"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "validate_preprocessing",
+        "description": "Validate a preprocessing plan, including split-before-fit and leakage safeguards.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "plan_id": {
+              "type": "string"
+            },
+            "fit_on_training_only": {
+              "type": "boolean"
+            },
+            "cross_fit_target_encoding": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "plan_id",
+            "fit_on_training_only"
+          ]
+        }
+      }
+    }
+  ]
+}

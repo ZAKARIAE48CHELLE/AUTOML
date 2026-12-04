@@ -1,0 +1,16 @@
+{
+  "missing_column_review_rate": 0.4,
+  "missing_moderate_lower": 0.05,
+  "skew_alert_abs": 1.0,
+  "modified_zscore_alert_abs": 3.5,
+  "tukey_iqr_factor": 1.5,
+  "vif_attention": 5.0,
+  "vif_severe": 10.0,
+  "condition_number_warning": 1000000000000.0,
+  "imbalance_ratio_attention": 3.0,
+  "imbalance_ratio_severe": 10.0,
+  "normalized_entropy_alert": 0.8,
+  "high_cardinality_modalities": 100,
+  "high_metric_leakage_audit": 0.95,
+  "quantile_method": "type7"
+}

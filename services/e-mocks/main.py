@@ -24,6 +24,7 @@ JOBS: Dict[str, Dict[str, Any]] = {}
 RUNS: Dict[str, Dict[str, Any]] = {}
 REGISTRY: Dict[str, Dict[str, Any]] = {}
 IDEM: Dict[str, Any] = {}
+SPLITS: Dict[str, str] = {}  # split_id -> dataset_version_id
 CALLS: list = []
 
 
@@ -89,12 +90,30 @@ def dataset_version(vid: str):
 @app.post("/splits", status_code=201)
 def create_split(body: Dict[str, Any], authorization: Optional[str] = Header(None), idempotency_key: Optional[str] = Header(None)):
     guard(body, authorization)
-    return once(idempotency_key, lambda: {"split_id": _id("split")})
+    # Same contract as E1 SplitCreate: params nested in split_spec.
+    if not body.get("dataset_version_id") or not isinstance(body.get("split_spec"), dict):
+        raise HTTPException(422, {"code": "VALIDATION_ERROR", "message": "Requête invalide.", "details": "body.split_spec : Field required"})
+
+    def make():
+        sid = _id("split")
+        SPLITS[sid] = body["dataset_version_id"]
+        return {"split_id": sid, "checksum": "sha256:mock"}
+    return once(idempotency_key, make)
+
+
+@app.get("/splits/{sid}")
+def get_split(sid: str):
+    if sid not in SPLITS:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": f"Split introuvable : {sid}"})
+    return {"id": sid, "dataset_version_id": SPLITS[sid], "split_spec": {}}
 
 
 @app.post("/preprocessing/specs", status_code=201)
 def create_spec(body: Dict[str, Any], authorization: Optional[str] = Header(None), idempotency_key: Optional[str] = Header(None)):
     guard(body, authorization)
+    # Same contract as E1 PreprocessSpecCreate: {dataset_version_id, spec: {steps}}.
+    if not body.get("dataset_version_id") or not isinstance((body.get("spec") or {}).get("steps"), list):
+        raise HTTPException(422, {"code": "VALIDATION_ERROR", "message": "Requête invalide.", "details": "body.spec.steps / dataset_version_id requis"})
     return once(idempotency_key, lambda: {"spec_id": _id("prep")})
 
 
@@ -174,8 +193,10 @@ def compare(body: Dict[str, Any], authorization: Optional[str] = Header(None), i
     run_ids = [r for r in body.get("run_ids", []) if r in RUNS]
     if len(run_ids) < body.get("min_succeeded", 1):
         raise HTTPException(422, {"code": "NOT_ENOUGH_RUNS", "message": "Pas assez de runs réussis à comparer."})
-    best = max(run_ids, key=lambda r: RUNS[r]["score"])
-    return once(idempotency_key, lambda: {"leaderboard_id": _id("lb"), "best_run_id": best})
+    # Same shape as E2 Leaderboard: no id, entries ranked best-first.
+    ranked = sorted(run_ids, key=lambda r: RUNS[r]["score"], reverse=True)
+    return once(idempotency_key, lambda: {"protocol_hash": "sha256:mock", "primary_metric": "accuracy", "direction": "maximize",
+                                          "entries": [{"run_id": r, "rank": i, "metrics": {"accuracy": RUNS[r]["score"]}} for i, r in enumerate(ranked, 1)]})
 
 
 @app.post("/experiments/{run_id}/final-evaluation")

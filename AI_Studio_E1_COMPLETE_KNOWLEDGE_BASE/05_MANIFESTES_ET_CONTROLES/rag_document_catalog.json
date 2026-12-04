@@ -1,0 +1,122 @@
+[
+  {
+    "document_id": "02_SCHEMA_METADATA_RAG",
+    "path": "04_E1_REFERENCE_COMPLETE/00_INDEX_ET_REGLES/02_SCHEMA_METADATA_RAG.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "COMPLEMENT-TECHNIQUE",
+    "contains_formulas": false,
+    "keywords": [
+      "02_schema_metadata_rag"
+    ]
+  },
+  {
+    "document_id": "README_MASTER",
+    "path": "04_E1_REFERENCE_COMPLETE/00_INDEX_ET_REGLES/README_MASTER.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "COMPLEMENT-TECHNIQUE",
+    "contains_formulas": false,
+    "keywords": [
+      "readme_master"
+    ]
+  },
+  {
+    "document_id": "01_CATALOGUE_MODELES",
+    "path": "04_E1_REFERENCE_COMPLETE/01_TYPES_DE_TACHES_ET_MODELES/01_CATALOGUE_MODELES.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "COMPLEMENT-TECHNIQUE",
+    "contains_formulas": true,
+    "keywords": [
+      "01_catalogue_modeles"
+    ]
+  },
+  {
+    "document_id": "02_MATRICE_TESTS_MODELES",
+    "path": "04_E1_REFERENCE_COMPLETE/02_TESTS_ET_EVALUATION/02_MATRICE_TESTS_MODELES.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "COMPLEMENT-TECHNIQUE",
+    "contains_formulas": true,
+    "keywords": [
+      "02_matrice_tests_modeles"
+    ]
+  },
+  {
+    "document_id": "03_PLAN_DE_TESTS_E1",
+    "path": "04_E1_REFERENCE_COMPLETE/02_TESTS_ET_EVALUATION/03_PLAN_DE_TESTS_E1.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "SOURCE-E1_AND_PROJECT",
+    "contains_formulas": false,
+    "keywords": [
+      "03_plan_de_tests_e1"
+    ]
+  },
+  {
+    "document_id": "03_CORRELATION_FEATURE_SELECTION",
+    "path": "04_E1_REFERENCE_COMPLETE/03_CORRELATIONS_ET_SELECTION/03_CORRELATION_FEATURE_SELECTION.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "COMPLEMENT-TECHNIQUE",
+    "contains_formulas": true,
+    "keywords": [
+      "03_correlation_feature_selection"
+    ]
+  },
+  {
+    "document_id": "04_PRETRAITEMENT_ALGORITHMES_ET_DECISIONS",
+    "path": "04_E1_REFERENCE_COMPLETE/04_PRETRAITEMENT_DETAILLE/04_PRETRAITEMENT_ALGORITHMES_ET_DECISIONS.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "SOURCE-E1_AND_PROJECT",
+    "contains_formulas": true,
+    "keywords": [
+      "04_pretraitement_algorithmes_et_decisions"
+    ]
+  },
+  {
+    "document_id": "05_SPLIT_ANTI_LEAKAGE",
+    "path": "04_E1_REFERENCE_COMPLETE/05_SPLIT_LEAKAGE_REPRODUCTIBILITE/05_SPLIT_ANTI_LEAKAGE.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "SOURCE-E1_AND_PROJECT",
+    "contains_formulas": true,
+    "keywords": [
+      "05_split_anti_leakage"
+    ]
+  },
+  {
+    "document_id": "06_DATA_QUALITY_AND_SCALE",
+    "path": "04_E1_REFERENCE_COMPLETE/06_QUALITE_ET_OPTIMISATION/06_DATA_QUALITY_AND_SCALE.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "SOURCE-E1_AND_PROJECT",
+    "contains_formulas": true,
+    "keywords": [
+      "06_data_quality_and_scale"
+    ]
+  },
+  {
+    "document_id": "07_DECISION_TREE_LLM_E1",
+    "path": "04_E1_REFERENCE_COMPLETE/07_GUIDES_OPERATIONNELS_LLM/07_DECISION_TREE_LLM_E1.md",
+    "language": "fr",
+    "module": "E1",
+    "knowledge_version": "2.0",
+    "provenance": "SOURCE-E1_AND_PROJECT",
+    "contains_formulas": false,
+    "keywords": [
+      "07_decision_tree_llm_e1"
+    ]
+  }
+]
