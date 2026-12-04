@@ -1,0 +1,112 @@
+[
+  {
+    "filename": "01_easy_linear_regression.csv",
+    "rows": 30,
+    "columns": 3,
+    "columns_list": [
+      "feature_x",
+      "feature_z",
+      "target"
+    ]
+  },
+  {
+    "filename": "02_easy_binary_classification.csv",
+    "rows": 120,
+    "columns": 3,
+    "columns_list": [
+      "feature_1",
+      "feature_2",
+      "target"
+    ]
+  },
+  {
+    "filename": "03_medium_missing_outliers.csv",
+    "rows": 150,
+    "columns": 3,
+    "columns_list": [
+      "age",
+      "income_k",
+      "target_spend"
+    ]
+  },
+  {
+    "filename": "04_medium_mixed_categorical.csv",
+    "rows": 180,
+    "columns": 5,
+    "columns_list": [
+      "age",
+      "city",
+      "customer_segment",
+      "monthly_visits",
+      "target"
+    ]
+  },
+  {
+    "filename": "05_medium_correlation_feature_selection.csv",
+    "rows": 200,
+    "columns": 6,
+    "columns_list": [
+      "signal_a",
+      "signal_b",
+      "signal_inverse",
+      "weak_signal",
+      "irrelevant_noise",
+      "target"
+    ]
+  },
+  {
+    "filename": "06_hard_imbalanced_classification.csv",
+    "rows": 500,
+    "columns": 5,
+    "columns_list": [
+      "transaction_amount",
+      "distance_from_usual",
+      "merchant_risk",
+      "account_age_days",
+      "is_fraud"
+    ]
+  },
+  {
+    "filename": "07_hard_clustering.csv",
+    "rows": 300,
+    "columns": 3,
+    "columns_list": [
+      "coordinate_x",
+      "coordinate_y",
+      "reference_cluster"
+    ]
+  },
+  {
+    "filename": "08_hard_nonlinear_regression.csv",
+    "rows": 250,
+    "columns": 3,
+    "columns_list": [
+      "x",
+      "z",
+      "target"
+    ]
+  },
+  {
+    "filename": "09_hard_time_series.csv",
+    "rows": 239,
+    "columns": 4,
+    "columns_list": [
+      "time_index",
+      "month_proxy",
+      "signal",
+      "target_next"
+    ]
+  },
+  {
+    "filename": "10_stress_data_quality.csv",
+    "rows": 103,
+    "columns": 5,
+    "columns_list": [
+      "numeric_a",
+      "numeric_b",
+      "constant_feature",
+      "category_code",
+      "target"
+    ]
+  }
+]

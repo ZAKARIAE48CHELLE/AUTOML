@@ -1,0 +1,1412 @@
+[
+  {
+    "algorithm_name": "Moyenne (Welford)",
+    "test_name": "Moyenne - cas normal [2, 4, 6, 8]",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        2,
+        4,
+        6,
+        8
+      ]
+    },
+    "expected_result": 5.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Calcul analytique : (2+4+6+8)/4 = 5",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Moyenne (Welford)",
+    "test_name": "Moyenne - cas minimal [42]",
+    "test_category": "minimal",
+    "input_data": {
+      "values": [
+        42
+      ]
+    },
+    "expected_result": 42.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Calcul analytique : singleton",
+    "difficulty": "minimal"
+  },
+  {
+    "algorithm_name": "Moyenne (Welford)",
+    "test_name": "Moyenne - valeurs manquantes ignorées",
+    "test_category": "missing",
+    "input_data": {
+      "values": [
+        2,
+        null,
+        6,
+        8
+      ]
+    },
+    "expected_result": 5.333333333333333,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Calcul analytique : (2+6+8)/3",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Moyenne (Welford)",
+    "test_name": "Moyenne - valeurs extrêmes (stabilité Welford)",
+    "test_category": "extreme",
+    "input_data": {
+      "values": [
+        1000000001.0,
+        1000000002.0,
+        1000000003.0
+      ]
+    },
+    "expected_result": 1000000002.0,
+    "tolerance_absolute": 1e-06,
+    "tolerance_relative": 1e-12,
+    "reference_source": "Stabilité numérique Welford",
+    "difficulty": "extreme"
+  },
+  {
+    "algorithm_name": "Moyenne (Welford)",
+    "test_name": "Moyenne - fusion de deux blocs (Chan/Pébay)",
+    "test_category": "edge",
+    "input_data": {
+      "values": [
+        1,
+        2
+      ],
+      "merge_values": [
+        3,
+        4
+      ]
+    },
+    "expected_result": 2.5,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Fusion Chan/Pébay",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Variance échantillon (Welford)",
+    "test_name": "Variance échantillon - cas normal [2, 4, 6, 8]",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        2,
+        4,
+        6,
+        8
+      ]
+    },
+    "expected_result": 6.666666666666667,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Somme des carrés = 20, ddof=1 -> 20/3",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Variance échantillon (Welford)",
+    "test_name": "Variance échantillon - cas minimal n=1",
+    "test_category": "minimal",
+    "input_data": {
+      "values": [
+        42
+      ]
+    },
+    "expected_result": "NaN",
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "ddof=1 indéfini pour n=1",
+    "difficulty": "minimal"
+  },
+  {
+    "algorithm_name": "Variance échantillon (Welford)",
+    "test_name": "Variance échantillon - données constantes",
+    "test_category": "constant",
+    "input_data": {
+      "values": [
+        5,
+        5,
+        5,
+        5
+      ]
+    },
+    "expected_result": 0.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Variance nulle sur constante",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Variance échantillon (Welford)",
+    "test_name": "Variance échantillon - stabilité grand décalage",
+    "test_category": "extreme",
+    "input_data": {
+      "values": [
+        1000000001.0,
+        1000000002.0,
+        1000000003.0
+      ]
+    },
+    "expected_result": 1.0,
+    "tolerance_absolute": 1e-09,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Invariance par translation, var([1,2,3]) = 1",
+    "difficulty": "extreme"
+  },
+  {
+    "algorithm_name": "Écart-type échantillon",
+    "test_name": "Écart-type échantillon - cas normal [2, 4, 6, 8]",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        2,
+        4,
+        6,
+        8
+      ]
+    },
+    "expected_result": 2.581988897471611,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "sqrt(20/3)",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Écart-type échantillon",
+    "test_name": "Écart-type échantillon - données constantes",
+    "test_category": "constant",
+    "input_data": {
+      "values": [
+        7,
+        7,
+        7
+      ]
+    },
+    "expected_result": 0.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Écart-type nul",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Asymétrie (Skewness Type 2)",
+    "test_name": "Skewness - distribution symétrique",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    "expected_result": 0.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Symétrie exacte -> G1 = 0",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Asymétrie (Skewness Type 2)",
+    "test_name": "Skewness - série constante -> NaN",
+    "test_category": "constant",
+    "input_data": {
+      "values": [
+        5,
+        5,
+        5,
+        5
+      ]
+    },
+    "expected_result": "NaN",
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "m2 = 0 -> NaN",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Kurtosis en excès (Type 2)",
+    "test_name": "Kurtosis - [1, 2, 3, 4, 5]",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ]
+    },
+    "expected_result": -1.2,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Formule Type 2 analytique",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Kurtosis en excès (Type 2)",
+    "test_name": "Kurtosis - cas minimal n<=3 -> NaN",
+    "test_category": "minimal",
+    "input_data": {
+      "values": [
+        1,
+        2,
+        3
+      ]
+    },
+    "expected_result": "NaN",
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Indéfini pour n <= 3",
+    "difficulty": "minimal"
+  },
+  {
+    "algorithm_name": "Quantiles & Médiane (Type 7)",
+    "test_name": "Médiane - cas normal [1, 3, 5, 7, 9]",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        1,
+        3,
+        5,
+        7,
+        9
+      ],
+      "q": 0.5
+    },
+    "expected_result": 5.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Élément central = 5",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Quantiles & Médiane (Type 7)",
+    "test_name": "Q1 Type 7 - [2, 4, 6, 8]",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        2,
+        4,
+        6,
+        8
+      ],
+      "q": 0.25
+    },
+    "expected_result": 3.5,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Hyndman-Fan Type 7 : h = 3*0.25 = 0.75 -> 2 + 0.75*2 = 3.5",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Quantiles (Type 8)",
+    "test_name": "Médiane Type 8 - [1, 2, 3, 4]",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "q": 0.5
+    },
+    "expected_result": 2.5,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Médiane symétrique = 2.5",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Taux de valeurs manquantes",
+    "test_name": "Taux manquants - 50%",
+    "test_category": "missing",
+    "input_data": {
+      "values": [
+        1.0,
+        null,
+        3.0,
+        null
+      ]
+    },
+    "expected_result": 0.5,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "2/4 = 0.5",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Taux de valeurs manquantes",
+    "test_name": "Taux manquants - série vide -> NaN",
+    "test_category": "minimal",
+    "input_data": {
+      "values": []
+    },
+    "expected_result": "NaN",
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Série vide",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Profilage DataFrame & Distribution",
+    "test_name": "Profilage - dimensions et doublons",
+    "test_category": "normal",
+    "input_data": {
+      "data": {
+        "a": [
+          1,
+          1,
+          2
+        ],
+        "b": [
+          "x",
+          "x",
+          "y"
+        ]
+      }
+    },
+    "expected_result": {
+      "n_rows": 3,
+      "n_columns": 2,
+      "duplicate_rows": 1
+    },
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Comptage exact",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "IQR (Clôtures de Tukey)",
+    "test_name": "Tukey IQR - détection d'un outlier",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        10,
+        12,
+        11,
+        13,
+        12,
+        100
+      ],
+      "factor": 1.5
+    },
+    "expected_result": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ],
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Q1=11.25, Q3=12.75, upper=15.0 -> 100 outlier",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "IQR (Clôtures de Tukey)",
+    "test_name": "Tukey IQR - données constantes",
+    "test_category": "constant",
+    "input_data": {
+      "values": [
+        5,
+        5,
+        5,
+        5
+      ],
+      "factor": 1.5
+    },
+    "expected_result": [
+      false,
+      false,
+      false,
+      false
+    ],
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Aucun outlier sur constante",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Z-score",
+    "test_name": "Z-score - détection d'une valeur extrême",
+    "test_category": "extreme",
+    "input_data": {
+      "values": [
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        10,
+        100
+      ],
+      "threshold": 3.0
+    },
+    "expected_result": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ],
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "z(100) = 3.175 > 3.0",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Z-score modifié (MAD)",
+    "test_name": "Z-score modifié - cas normal avec outlier",
+    "test_category": "normal",
+    "input_data": {
+      "values": [
+        10,
+        11,
+        12,
+        11,
+        10,
+        100
+      ],
+      "threshold": 3.5
+    },
+    "expected_result": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ],
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "MAD=1, M(100)=60.03 > 3.5",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Z-score modifié (MAD)",
+    "test_name": "Z-score modifié - repli IQR quand MAD=0",
+    "test_category": "edge",
+    "input_data": {
+      "values": [
+        1,
+        1,
+        1,
+        1,
+        100
+      ],
+      "threshold": 3.5
+    },
+    "expected_result": [
+      false,
+      false,
+      false,
+      false,
+      true
+    ],
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Fallback IQR actif quand MAD=0",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Isolation Forest",
+    "test_name": "Isolation Forest - reproductibilité random_state=42",
+    "test_category": "normal",
+    "input_data": {
+      "X": [
+        [
+          0,
+          0
+        ],
+        [
+          0.1,
+          -0.1
+        ],
+        [
+          -0.1,
+          0.1
+        ],
+        [
+          0.05,
+          0.05
+        ],
+        [
+          -0.05,
+          -0.05
+        ],
+        [
+          10,
+          10
+        ]
+      ],
+      "contamination": 0.16,
+      "random_state": 42
+    },
+    "expected_result": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ],
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Point [10, 10] isolé",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Corrélation de Pearson",
+    "test_name": "Pearson - corrélation linéaire parfaite +1",
+    "test_category": "normal",
+    "input_data": {
+      "x": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "y": [
+        2,
+        4,
+        6,
+        8
+      ]
+    },
+    "expected_result": 1.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "y = 2x -> r = 1",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Corrélation de Pearson",
+    "test_name": "Pearson - corrélation linéaire négative -1",
+    "test_category": "normal",
+    "input_data": {
+      "x": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "y": [
+        8,
+        6,
+        4,
+        2
+      ]
+    },
+    "expected_result": -1.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "y = 10 - 2x -> r = -1",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Corrélation de Pearson",
+    "test_name": "Pearson - série constante -> NaN",
+    "test_category": "constant",
+    "input_data": {
+      "x": [
+        1,
+        1,
+        1
+      ],
+      "y": [
+        2,
+        3,
+        4
+      ]
+    },
+    "expected_result": "NaN",
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Variance nulle",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Corrélation de Spearman",
+    "test_name": "Spearman - relation monotone cubique",
+    "test_category": "normal",
+    "input_data": {
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "y": [
+        1,
+        8,
+        27,
+        64,
+        125
+      ]
+    },
+    "expected_result": 1.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Strictement croissant -> rho = 1",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Kendall Tau-b",
+    "test_name": "Kendall Tau-b - inversion partielle",
+    "test_category": "normal",
+    "input_data": {
+      "x": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "y": [
+        1,
+        2,
+        4,
+        3
+      ]
+    },
+    "expected_result": 0.6666666666666666,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "(5 - 1) / 6 = 2/3",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Eta-squared (Rapport de corrélation)",
+    "test_name": "Eta-squared - séparation parfaite entre groupes",
+    "test_category": "normal",
+    "input_data": {
+      "numeric": [
+        10,
+        10,
+        20,
+        20
+      ],
+      "categorical": [
+        "A",
+        "A",
+        "B",
+        "B"
+      ]
+    },
+    "expected_result": 1.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Variance intra-groupe nulle -> eta^2 = 1",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Eta-squared (Rapport de corrélation)",
+    "test_name": "Eta-squared - variable numérique constante",
+    "test_category": "constant",
+    "input_data": {
+      "numeric": [
+        5,
+        5,
+        5,
+        5
+      ],
+      "categorical": [
+        "A",
+        "A",
+        "B",
+        "B"
+      ]
+    },
+    "expected_result": 0.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "SS_total = 0 -> 0.0",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "V de Cramér corrigé (Bergsma)",
+    "test_name": "Cramér V - association parfaite 3x3",
+    "test_category": "normal",
+    "input_data": {
+      "x": [
+        "A",
+        "A",
+        "B",
+        "B",
+        "C",
+        "C"
+      ],
+      "y": [
+        "X",
+        "X",
+        "Y",
+        "Y",
+        "Z",
+        "Z"
+      ]
+    },
+    "expected_result": 1.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Bijection parfaite sur 3 modalités",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "V de Cramér corrigé (Bergsma)",
+    "test_name": "Cramér V - table dégénérée 1x3 -> NaN",
+    "test_category": "edge",
+    "input_data": {
+      "x": [
+        "A",
+        "A",
+        "A"
+      ],
+      "y": [
+        "X",
+        "Y",
+        "Z"
+      ]
+    },
+    "expected_result": "NaN",
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "min(r, c) <= 1",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Information Mutuelle (KSG / sklearn)",
+    "test_name": "Information Mutuelle - cible constante -> 0.0",
+    "test_category": "constant",
+    "input_data": {
+      "x": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "y": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "task": "regression",
+      "random_state": 42
+    },
+    "expected_result": 0.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Indépendance sur cible constante -> MI = 0",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Matrice de corrélation",
+    "test_name": "Matrice de corrélation - colinéarité parfaite",
+    "test_category": "normal",
+    "input_data": {
+      "X": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          4
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          4,
+          8
+        ]
+      ]
+    },
+    "expected_result": [
+      [
+        1.0,
+        1.0
+      ],
+      [
+        1.0,
+        1.0
+      ]
+    ],
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Colonnes colinéaires",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Matrice de corrélation",
+    "test_name": "Matrice de corrélation - erreur si < 2 lignes",
+    "test_category": "expected_error",
+    "input_data": {
+      "X": [
+        [
+          1,
+          2
+        ]
+      ]
+    },
+    "expected_result": {
+      "expected_error": "ValueError"
+    },
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Contrat : au moins 2 lignes requises",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "VIF (Variance Inflation Factor)",
+    "test_name": "VIF - variables orthogonales (VIF = 1)",
+    "test_category": "normal",
+    "input_data": {
+      "X": [
+        [
+          1,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          -1,
+          0
+        ],
+        [
+          0,
+          -1
+        ]
+      ]
+    },
+    "expected_result": [
+      1.0,
+      1.0
+    ],
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "R = I_2 -> diag(R^-1) = [1, 1]",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "VIF (Variance Inflation Factor)",
+    "test_name": "VIF - matrice singulière -> infini",
+    "test_category": "edge",
+    "input_data": {
+      "X": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          4
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          4,
+          8
+        ]
+      ]
+    },
+    "expected_result": [
+      "inf",
+      "inf"
+    ],
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Colinéarité parfaite -> VIF infini",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "MinMaxScaler (Pipeline E1)",
+    "test_name": "MinMaxScaler - cas normal [10, 20, 30]",
+    "test_category": "normal",
+    "input_data": {
+      "X_train": {
+        "a": [
+          10.0,
+          20.0,
+          30.0
+        ]
+      }
+    },
+    "expected_result": [
+      [
+        0.0
+      ],
+      [
+        0.5
+      ],
+      [
+        1.0
+      ]
+    ],
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "(x - 10) / (30 - 10)",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "MinMaxScaler (Pipeline E1)",
+    "test_name": "MinMaxScaler - anti-leakage sur X_test",
+    "test_category": "edge",
+    "input_data": {
+      "X_train": {
+        "a": [
+          10.0,
+          20.0,
+          30.0
+        ]
+      },
+      "X_test": {
+        "a": [
+          40.0
+        ]
+      }
+    },
+    "expected_result": [
+      [
+        1.5
+      ]
+    ],
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "(40 - 10) / 20 = 1.5 (fit uniquement sur train)",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "StandardScaler (Pipeline E1)",
+    "test_name": "StandardScaler - colonne constante -> 0",
+    "test_category": "constant",
+    "input_data": {
+      "X_train": {
+        "a": [
+          5.0,
+          5.0,
+          5.0
+        ]
+      }
+    },
+    "expected_result": [
+      [
+        0.0
+      ],
+      [
+        0.0
+      ],
+      [
+        0.0
+      ]
+    ],
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Std=0 géré par sklearn",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "RobustScaler (Pipeline E1)",
+    "test_name": "RobustScaler - cas normal [1, 2, 3, 4, 5]",
+    "test_category": "normal",
+    "input_data": {
+      "X_train": {
+        "a": [
+          1.0,
+          2.0,
+          3.0,
+          4.0,
+          5.0
+        ]
+      }
+    },
+    "expected_result": [
+      [
+        -1.0
+      ],
+      [
+        -0.5
+      ],
+      [
+        0.0
+      ],
+      [
+        0.5
+      ],
+      [
+        1.0
+      ]
+    ],
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "Médiane=3, IQR=2",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Transformation Box-Cox",
+    "test_name": "Box-Cox - erreur attendue sur valeur <= 0",
+    "test_category": "expected_error",
+    "input_data": {
+      "X_train": [
+        [
+          0.0
+        ],
+        [
+          1.0
+        ],
+        [
+          2.0
+        ]
+      ]
+    },
+    "expected_result": {
+      "expected_error": "ValueError"
+    },
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Box-Cox requiert x > 0",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Transformation Yeo-Johnson",
+    "test_name": "Yeo-Johnson - symétrique [-2, 0, 2]",
+    "test_category": "normal",
+    "input_data": {
+      "X_train": [
+        [
+          -2.0
+        ],
+        [
+          0.0
+        ],
+        [
+          2.0
+        ]
+      ]
+    },
+    "expected_result": [
+      [
+        -2.0
+      ],
+      [
+        0.0
+      ],
+      [
+        2.0
+      ]
+    ],
+    "tolerance_absolute": 1e-06,
+    "tolerance_relative": 1e-06,
+    "reference_source": "Données déjà symétriques -> lambda=1",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Encodage fréquentiel",
+    "test_name": "Encodage fréquentiel - catégorie inconnue -> 0.0",
+    "test_category": "edge",
+    "input_data": {
+      "train": [
+        "A",
+        "A",
+        "B",
+        "C"
+      ],
+      "test": [
+        "A",
+        "Z"
+      ]
+    },
+    "expected_result": [
+      0.5,
+      0.0
+    ],
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "freq(A)=2/4=0.5, freq(Z)=0.0",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Target Encoding lissé (Cross-fit OOF)",
+    "test_name": "Target Encoding - erreur cible non binaire",
+    "test_category": "expected_error",
+    "input_data": {
+      "X": [
+        "A",
+        "A",
+        "B",
+        "B"
+      ],
+      "y": [
+        0,
+        1,
+        2,
+        0
+      ]
+    },
+    "expected_result": {
+      "expected_error": "ValueError"
+    },
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Contrat : cible binaire 0/1 uniquement",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Ratio de déséquilibre & Entropie normalisée",
+    "test_name": "Déséquilibre - classes équilibrées",
+    "test_category": "normal",
+    "input_data": {
+      "y": [
+        0,
+        0,
+        1,
+        1
+      ]
+    },
+    "expected_result": {
+      "imbalance_ratio": 1.0,
+      "normalized_entropy": 1.0
+    },
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "IR=1, H_norm=1",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Ratio de déséquilibre & Entropie normalisée",
+    "test_name": "Déséquilibre - classe unique -> entropie 0",
+    "test_category": "constant",
+    "input_data": {
+      "y": [
+        0,
+        0,
+        0
+      ]
+    },
+    "expected_result": {
+      "imbalance_ratio": 1.0,
+      "normalized_entropy": 0.0
+    },
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "K=1 -> H_norm=0",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Allocation stratifiée (Plus grands restes)",
+    "test_name": "Allocation stratifiée - 7 A et 3 B",
+    "test_category": "normal",
+    "input_data": {
+      "y": [
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "A",
+        "B",
+        "B",
+        "B"
+      ],
+      "ratios": {
+        "train": 0.7,
+        "validation": 0.15
+      }
+    },
+    "expected_result": {
+      "train": {
+        "A": 5,
+        "B": 2
+      },
+      "validation": {
+        "A": 1,
+        "B": 1
+      },
+      "test": {
+        "A": 1,
+        "B": 0
+      }
+    },
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Plus grands restes exact",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Probabilité de contamination par doublons",
+    "test_name": "Contamination doublons - k=2 (70/15/15)",
+    "test_category": "normal",
+    "input_data": {
+      "k": 2,
+      "r_train": 0.7,
+      "r_val": 0.15,
+      "r_test": 0.15
+    },
+    "expected_result": 0.21,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "1 - 0.3^2 - 0.85^2 + 0.15^2 = 0.21",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Probabilité de contamination par doublons",
+    "test_name": "Contamination doublons - erreur k < 1",
+    "test_category": "expected_error",
+    "input_data": {
+      "k": 0,
+      "r_train": 0.7,
+      "r_val": 0.15,
+      "r_test": 0.15
+    },
+    "expected_result": {
+      "expected_error": "ValueError"
+    },
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Contrat : k >= 1",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Audit de fuite (Leakage)",
+    "test_name": "Leakage chronologique - ordre invalide détecté",
+    "test_category": "edge",
+    "input_data": {
+      "mode": "chronological",
+      "train_times": [
+        "2025-01-01",
+        "2025-01-05"
+      ],
+      "validation_times": [
+        "2025-01-03"
+      ],
+      "test_times": [
+        "2025-01-04"
+      ]
+    },
+    "expected_result": {
+      "valid": false
+    },
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "train_max (01-05) > val_min (01-03)",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Score de qualité harmonique pondéré",
+    "test_name": "Qualité harmonique - zéro absorbant",
+    "test_category": "edge",
+    "input_data": {
+      "scores": {
+        "completeness": 0.0,
+        "uniqueness": 0.9
+      },
+      "weights": {
+        "completeness": 1.0,
+        "uniqueness": 1.0
+      }
+    },
+    "expected_result": 0.0,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "S_i = 0 avec w_i > 0 -> Q = 0",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Score de qualité harmonique pondéré",
+    "test_name": "Qualité harmonique - erreur score > 1",
+    "test_category": "expected_error",
+    "input_data": {
+      "scores": {
+        "completeness": 1.5,
+        "uniqueness": 0.9
+      },
+      "weights": {
+        "completeness": 1.0,
+        "uniqueness": 1.0
+      }
+    },
+    "expected_result": {
+      "expected_error": "ValueError"
+    },
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "Scores doivent être dans [0, 1]",
+    "difficulty": "edge"
+  },
+  {
+    "algorithm_name": "Borne DKW (Taille d'échantillon)",
+    "test_name": "DKW - eps=0.01, delta=0.05 -> 18445",
+    "test_category": "normal",
+    "input_data": {
+      "epsilon": 0.01,
+      "delta": 0.05
+    },
+    "expected_result": 18445,
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "ceil(ln(40) / 0.0002) = 18445",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Budget Validation Imbriquée & Loi d'Amdahl",
+    "test_name": "Nested CV - 5x3x10 = 155 fits",
+    "test_category": "normal",
+    "input_data": {
+      "k_outer": 5,
+      "k_inner": 3,
+      "n_configurations": 10
+    },
+    "expected_result": 155,
+    "tolerance_absolute": 0.0,
+    "tolerance_relative": 0.0,
+    "reference_source": "5 * (3 * 10 + 1) = 155",
+    "difficulty": "normal"
+  },
+  {
+    "algorithm_name": "Budget Validation Imbriquée & Loi d'Amdahl",
+    "test_name": "Amdahl - s=0.2, P=4 -> 2.5",
+    "test_category": "normal",
+    "input_data": {
+      "mode": "amdahl",
+      "serial_fraction": 0.2,
+      "processors": 4
+    },
+    "expected_result": 2.5,
+    "tolerance_absolute": 1e-12,
+    "tolerance_relative": 1e-09,
+    "reference_source": "1 / (0.2 + 0.8/4) = 2.5",
+    "difficulty": "normal"
+  }
+]
