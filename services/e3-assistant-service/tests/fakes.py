@@ -101,6 +101,7 @@ class FakeE4:
         self.versions: Dict[str, Dict[str, Any]] = {}
         self.executions: Dict[str, Dict[str, Any]] = {}
         self.calls: List[str] = []
+        self.approvals: List[Dict[str, Any]] = []
 
     @staticmethod
     def chash(spec: Dict[str, Any]) -> str:
@@ -141,6 +142,18 @@ class FakeE4:
             return _json([{**w, "latest": {k: v for k, v in self.versions[w["latest_version_id"]].items() if k != "spec"},
                            "versions_count": sum(1 for x in self.versions.values() if x["workflow_id"] == w["id"])}
                           for w in self.workflows.values() if w["project_id"] == q.get("project_id")])
+        if p == "/workflows/from-template" and req.method == "POST":
+            dsv = (body.get("params") or {}).get("dataset_version_id") or ""
+            spec = contracts.build_template_spec(body["task"], dsv, [], target=(body.get("params") or {}).get("target"),
+                                                 origin="ai", goal_id=body.get("goal_id"))
+            body = {"project_id": body["project_id"], "name": body.get("name") or "Plan", "spec": spec, "origin": "ai"}
+            p = "/workflows"
+        if p == "/approvals" and req.method == "POST":
+            if "L3" in body["operation_classes"] and body.get("method") != "explicit_click":
+                return _err(403, "L3_REQUIRES_CLICK", "Une approbation L3 exige un clic explicite.")
+            a = {"id": f"apr_{uuid.uuid4().hex[:6]}", **body}
+            self.approvals.append(a)
+            return _json(a, 201)
         if p == "/workflows" and req.method == "POST":
             wf, v = f"wf_{uuid.uuid4().hex[:6]}", f"wfv_{uuid.uuid4().hex[:6]}"
             self.workflows[wf] = {"id": wf, "project_id": body["project_id"], "name": body["name"], "latest_version_id": v, "created_at": "now"}
@@ -158,7 +171,7 @@ class FakeE4:
             wf = self.workflows[m[1]]
             v = f"wfv_{uuid.uuid4().hex[:6]}"
             self.versions[v] = {"id": v, "workflow_id": m[1], "parent_version_id": body.get("parent_version_id"),
-                                "content_hash": self.chash(body["spec"]), "origin": "human", "readiness": "draft",
+                                "content_hash": self.chash(body["spec"]), "origin": body.get("origin", "human"), "readiness": "draft",
                                 "label": body.get("label") or "Version", "spec": body["spec"]}
             wf["latest_version_id"] = v
             return _json({"version_id": v, "content_hash": self.versions[v]["content_hash"], "unchanged": False}, 201)

@@ -57,3 +57,22 @@ class ProposalModel(Base):
     status = Column(String(32), default="pending")  # pending, accepted, rejected
     created_at = Column(DateTime, default=_utcnow)
 
+
+
+class ProjectModeModel(Base):
+    """Governance mode per project (E4 reads it through GET /assistant/mode)."""
+    __tablename__ = "project_modes"
+
+    project_id = Column(String(64), primary_key=True)
+    mode = Column(String(16), nullable=False, default="guided")
+    updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class PlanProposalRecord(Base):
+    """PlanProposal served by POST/GET /assistant/proposals (the contract body, stored as is)."""
+    __tablename__ = "plan_proposals"
+
+    id = Column(String(64), primary_key=True, index=True)
+    project_id = Column(String(64), index=True, nullable=True)
+    payload_json = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)

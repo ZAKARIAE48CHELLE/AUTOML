@@ -95,7 +95,13 @@ class ServiceClients:
 
     def create_version(self, workflow_id: str, parent_version_id: str, spec: Dict[str, Any], label: str) -> Dict[str, Any]:
         return self.call("E4", "POST", f"/workflows/{workflow_id}/versions",
-                         json={"parent_version_id": parent_version_id, "spec": spec, "label": label})
+                         json={"parent_version_id": parent_version_id, "spec": spec, "label": label, "origin": "ai"})
+
+    def create_from_template(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        return self.call("E4", "POST", "/workflows/from-template", json=body)
+
+    def create_approval(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        return self.call("E4", "POST", "/approvals", json=body)
 
     def list_executions(self, workflow_id: str) -> List[Dict[str, Any]]:
         return self.call("E4", "GET", "/executions", params={"workflow_id": workflow_id})

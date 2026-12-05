@@ -108,6 +108,14 @@ class PlanProposalRequest(BaseModel):
     dataset_version_id: str
     project_id: Optional[str] = None
 
+class ChatApprovalRequest(BaseModel):
+    """Approval confirmed by the user from a chat card; forwarded to E4 with method "chat_confirm"."""
+    project_id: str
+    workflow_version_id: str
+    operation_classes: List[OpClass]
+    node_ids: Optional[List[str]] = None
+    budget: Optional[Dict[str, int]] = None
+
 class ExplanationRequest(BaseModel):
     subject_ref: str          # "run:<run_id>" or "execution:<execution_id>"
     project_id: str           # the agent's tools only read runs/executions of this project

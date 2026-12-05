@@ -18,15 +18,15 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import audit
 from .agent import Agent
-from .clients import ServiceClients
+from .clients import ServiceClients, ServiceError
 from .database import check_db_health, get_db, init_db
 from .llm import LLMCancelled, LLMUnavailable, build_llm
-from .models import ConversationModel, MessageModel, ProposalModel
+from .models import ConversationModel, MessageModel, PlanProposalRecord, ProjectModeModel, ProposalModel
 from .tools import ToolContext, build_registry
 from .schemas import (
     ChatMessage, ChatMessageRequest, ChatMessageResponse, ConversationDetail, ConversationRename, ConversationSummary,
     GoalParseRequest, GoalParseResponse, GoalSpec, ObjectiveSpec,
-    PlanProposal, PlanProposalRequest, RequiredApproval,
+    PlanProposal, PlanProposalRequest, RequiredApproval, ChatApprovalRequest,
     ExplanationRequest, Explanation, ModeResponse, ModeUpdateRequest,
     AuditEvent, AuditActor, PolicyMatrixResponse, PolicyClass, PolicyMatrixRow
 )
@@ -39,7 +39,6 @@ async def lifespan(app: FastAPI):
 from .contracts import contracts
 
 E1_SERVICE_URL = os.getenv("E1_SERVICE_URL", "")
-E4_SERVICE_URL = os.getenv("E4_SERVICE_URL", "")
 
 app = FastAPI(
     title="AI Studio - E3 Agentic AI Assistant Service",
@@ -89,32 +88,11 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
     return JSONResponse(status_code=500, content={"code": "INTERNAL", "message": "Erreur interne du service.",
                                                   "details": None, "request_id": _rid()})
 
-PROJECT_MODES = {
-    "p_churn": "guided"
-}
+def project_mode(db: Session, project_id: Optional[str]) -> str:
+    """Governance mode of a project, persisted in project_modes (default: guided)."""
+    row = db.get(ProjectModeModel, project_id) if project_id else None
+    return row.mode if row else "guided"
 
-PROPOSALS_DB = {
-    "prop_churn_01": {
-        "id": "prop_churn_01",
-        "goal_id": "goal_churn_01",
-        "workflow_id": "wf_churn_01",
-        "workflow_version_id": "wfv_01",
-        "rationale": {
-            "model": "XGBoost Classifier recommandé pour ses performances sur les données tabulaires avec déséquilibre modéré.",
-            "preprocessing": "Imputation médiane pour les valeurs manquantes de monthly_charges et encodage one-hot des contrats."
-        },
-        "assumptions": ["La colonne churn est la cible binaire à prédire."],
-        "warnings": ["Exclusion recommandée de customer_id pour éviter tout risque de fuite de données."],
-        "evidence_refs": [
-            {"source_type": "profile", "source_id": "dsv_churn_v1#missing", "summary": "monthly_charges contient 4.2% de valeurs manquantes"}
-        ],
-        "required_approvals": [
-            {"operation_class": "L2", "node_ids": ["train_node", "tune_node"], "individual": False}
-        ],
-        "validation_report_ref": "val_churn_01",
-        "simulated": False
-    }
-}
 
 AUDIT_LOG = audit.AUDIT_LOG  # shared with the tool dispatcher (app/audit.py)
 
@@ -306,7 +284,7 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
 
     state = CONVERSATION_STATE.setdefault(req.project_id, {"dataset_version_id": None, "workflow_id": None})
     refs = req.context_refs or []
-    ctx = ToolContext(project_id=req.project_id, mode=PROJECT_MODES.get(req.project_id, "guided"), clients=CLIENTS,
+    ctx = ToolContext(project_id=req.project_id, mode=project_mode(db, req.project_id), clients=CLIENTS,
                       dataset_version_id=next((r for r in refs if r.startswith("dsv_")), state["dataset_version_id"]),
                       workflow_id=next((r for r in refs if r.startswith("wf_")), state["workflow_id"]),
                       # the execution on screen (page context only: never carried over to later turns)
@@ -412,27 +390,48 @@ def parse_goal(req: GoalParseRequest):
     return GoalParseResponse(goal=goal, questions=questions, warnings=warnings, simulated=False)
 
 
+def required_approvals(spec: Dict[str, Any], mode: str, node_types: List[Dict[str, Any]]) -> List[RequiredApproval]:
+    """Same rules as E4 policy.requirements, so Review lists every approval E4 will ask for."""
+    cls = {t["type"]: t.get("operation_class", "L0") for t in node_types}
+    nodes = spec.get("nodes") or []
+    l2 = [n["id"] for n in nodes if cls.get(n.get("type"), "L0") == "L2"]
+    l3 = [n["id"] for n in nodes if cls.get(n.get("type"), "L0") == "L3"]
+    out: List[RequiredApproval] = []
+    if l2 and mode == "auto":
+        out.append(RequiredApproval(operation_class="L2", node_ids=l2, individual=False))
+    elif l2 and mode == "guided":
+        out += [RequiredApproval(operation_class="L2", node_ids=[i], individual=True) for i in l2]
+    # expert: clicking Run is the (journaled) L2 approval, nothing to ask beforehand
+    out += [RequiredApproval(operation_class="L3", node_ids=[i], individual=True) for i in l3]
+    return out
+
+
+def upstream_error(e: ServiceError) -> HTTPException:
+    """A refusal from E4 keeps its status; unreachable/unconfigured becomes 503. Never fake data instead."""
+    status = e.status if 400 <= e.status < 500 else 503
+    return HTTPException(status_code=status, detail={"code": e.code, "message": e.message, "details": e.as_dict()})
+
+
 @app.post("/assistant/proposals", response_model=PlanProposal, tags=["Proposals"])
-def create_proposal(req: PlanProposalRequest):
+def create_proposal(req: PlanProposalRequest, db: Session = Depends(get_db)):
     p_id = f"prop_{uuid.uuid4().hex[:8]}"
     goal = GOALS_DB.get(req.goal_id) or {}
     task = goal.get("task", "classification")
     pt = contracts.pipeline_type(task)
-    wf_id, wfv_id = "wf_churn_01", "wfv_01"  # repli historique si E4 est injoignable
-    if E4_SERVICE_URL:
-        body = {"template_id": f"tpl_{task}", "task": task, "origin": "ai", "goal_id": req.goal_id,
-                "project_id": req.project_id or goal.get("project_id"),
-                "params": {"dataset_version_id": req.dataset_version_id, "target": goal.get("target")},
-                "primary_metric": (goal.get("objective") or {}).get("primary_metric"),
-                "name": f"Plan IA — {goal.get('target') or pt['label']}"}
-        try:
-            r = httpx.post(f"{E4_SERVICE_URL}/workflows/from-template", json=body, timeout=5.0)
-            if r.status_code == 201:
-                wf_id, wfv_id = r.json()["workflow_id"], r.json()["version_id"]
-            else:
-                logger.warning(f"E4 refused the proposal workflow: {r.status_code} {r.text[:200]}")
-        except httpx.HTTPError as e:
-            logger.warning(f"E4 proposal workflow creation failed: {e}")
+    project_id = req.project_id or goal.get("project_id")
+    body = {"template_id": f"tpl_{task}", "task": task, "origin": "ai", "goal_id": req.goal_id,
+            "project_id": project_id,
+            "params": {"dataset_version_id": req.dataset_version_id, "target": goal.get("target")},
+            "primary_metric": (goal.get("objective") or {}).get("primary_metric"),
+            "name": f"Plan IA — {goal.get('target') or pt['label']}"}
+    try:
+        created = CLIENTS.create_from_template(body)
+        wf_id, wfv_id = created["workflow_id"], created["version_id"]
+        spec = CLIENTS.workflow_version(wf_id, wfv_id).get("spec") or {}
+        node_types = (CLIENTS.node_types() or {}).get("node_types") or []
+    except ServiceError as e:
+        logger.warning(f"E4 proposal workflow creation failed: {e}")
+        raise upstream_error(e)
     prop = PlanProposal(
         id=p_id,
         goal_id=req.goal_id,
@@ -448,19 +447,38 @@ def create_proposal(req: PlanProposalRequest):
             {"source_type": "rule", "source_id": f"R-TPL-{task}", "summary": f"Gabarit du catalogue partagé pour {pt['label']}"},
             {"source_type": "rule", "source_id": "R-POL-01", "summary": "Matrice de gouvernance appliquée"},
         ],
-        required_approvals=[RequiredApproval(operation_class="L2", node_ids=[], individual=False)],
+        required_approvals=required_approvals(spec, project_mode(db, project_id), node_types),
         simulated=False
     )
-    PROPOSALS_DB[p_id] = prop.model_dump()
+    db.add(PlanProposalRecord(id=p_id, project_id=project_id, payload_json=prop.model_dump()))
+    db.commit()
     return prop
 
 
 @app.get("/assistant/proposals/{id}", response_model=PlanProposal, tags=["Proposals"])
-def get_proposal(id: str):
-    p = PROPOSALS_DB.get(id)
-    if not p:
+def get_proposal(id: str, db: Session = Depends(get_db)):
+    row = db.get(PlanProposalRecord, id)
+    if not row:
         raise HTTPException(status_code=404, detail=f"Proposition introuvable : {id}")
-    return PlanProposal(**p)
+    return PlanProposal(**row.payload_json)
+
+
+@app.post("/assistant/approvals", status_code=201, tags=["Proposals"])
+def approve_from_chat(req: ChatApprovalRequest) -> Dict[str, Any]:
+    """The user confirmed an approval card in the chat: recorded in E4 as method "chat_confirm".
+    E4 enforces the policy (L3 still requires an explicit click, guided L2 needs node_ids)."""
+    body = {"workflow_version_id": req.workflow_version_id, "operation_classes": req.operation_classes,
+            "node_ids": req.node_ids, "budget": req.budget, "method": "chat_confirm"}
+    try:
+        approval = CLIENTS.create_approval({k: v for k, v in body.items() if v is not None})
+    except ServiceError as e:
+        audit.record(req.project_id, "approval_chat_confirm", actor_type="user", actor_id="u_dev1",
+                     resource_ref=req.workflow_version_id, outcome="refused" if e.status < 500 else "error",
+                     reason=e.code)
+        raise upstream_error(e)
+    audit.record(req.project_id, "approval_chat_confirm", actor_type="user", actor_id="u_dev1",
+                 resource_ref=req.workflow_version_id, reason=approval.get("id"))
+    return approval
 
 # -------------------------------------------------------------
 # Explanations & Governance Endpoints
@@ -470,13 +488,13 @@ EXPLAINABLE = {"run": ("le run d'expérience", "get_experiment", "ses métriques
 
 
 @app.post("/assistant/explanations", response_model=Explanation, tags=["Assistant"])
-def get_explanation(req: ExplanationRequest):
+def get_explanation(req: ExplanationRequest, db: Session = Depends(get_db)):
     """Explanation written by the agent from the real run/execution (read-only tools, numbers checked)."""
     kind, _, ref = req.subject_ref.partition(":")
     if kind not in EXPLAINABLE or not ref:
         raise HTTPException(status_code=422, detail="subject_ref attendu : run:<id> ou execution:<id>.")
     label, tool, focus = EXPLAINABLE[kind]
-    ctx = ToolContext(project_id=req.project_id, mode=PROJECT_MODES.get(req.project_id, "guided"), clients=CLIENTS,
+    ctx = ToolContext(project_id=req.project_id, mode=project_mode(db, req.project_id), clients=CLIENTS,
                       execution_id=ref if kind == "execution" else None)
     question = (f"Explique {label} {ref}. Appelle d'abord {tool} pour le lire, puis résume en 3 à 5 phrases {focus}, "
                 "ce qui explique ce résultat et une piste d'amélioration concrète. N'invente aucun chiffre.")
@@ -492,13 +510,18 @@ def get_explanation(req: ExplanationRequest):
     return Explanation(subject_ref=req.subject_ref, text=turn.answer, evidence_refs=turn.evidence, simulated=False)
 
 @app.get("/assistant/mode", response_model=ModeResponse, tags=["Policy"])
-def get_mode(project_id: str):
-    mode = PROJECT_MODES.get(project_id, "guided")
+def get_mode(project_id: str, db: Session = Depends(get_db)):
+    mode = project_mode(db, project_id)
     return ModeResponse(project_id=project_id, mode=mode)
 
 @app.put("/assistant/mode", response_model=ModeResponse, tags=["Policy"])
-def update_mode(req: ModeUpdateRequest):
-    PROJECT_MODES[req.project_id] = req.mode
+def update_mode(req: ModeUpdateRequest, db: Session = Depends(get_db)):
+    row = db.get(ProjectModeModel, req.project_id)
+    if row:
+        row.mode = req.mode
+    else:
+        db.add(ProjectModeModel(project_id=req.project_id, mode=req.mode))
+    db.commit()
     AUDIT_LOG.append({
         "id": f"aud_{uuid.uuid4().hex[:8]}",
         "project_id": req.project_id,
