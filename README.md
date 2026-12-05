@@ -247,3 +247,7 @@ License to be determined.
 ---
 
 **AI Studio — Making Machine Learning more accessible, intelligent, and collaborative.**
+
+## E1 Validation Workbench
+
+Standalone Streamlit app to validate the E1 algorithms: see [tools/e1-workbench](tools/e1-workbench/README.md).
