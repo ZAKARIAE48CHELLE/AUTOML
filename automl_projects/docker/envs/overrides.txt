@@ -1,0 +1,3 @@
+# Replaced by xgboost-cpu (the same library without GPU code).
+xgboost ; sys_platform == 'never'
+nvidia-nccl-cu12 ; sys_platform == 'never'

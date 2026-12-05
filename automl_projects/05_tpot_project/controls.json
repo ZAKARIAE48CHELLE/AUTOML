@@ -1,0 +1,30 @@
+{
+  "title": "TPOT",
+  "tasks": ["binary", "multiclass", "regression"],
+  "notes": [
+    "TPOT runs pipelines in separate processes. Cancelling a run stops them too.",
+    "With a time limit, results can change even with the same seed."
+  ],
+  "controls": [
+    {"name": "generations", "label": "Generations", "type": "int", "default": 3, "min": 1, "max": 50,
+     "help": "How many rounds of evolution to run. The time limit can stop the search earlier."},
+    {"name": "population_size", "label": "Population size", "type": "int", "default": 10, "min": 4, "max": 100,
+     "help": "How many pipelines TPOT keeps in the population. Larger populations can be more varied but take longer."},
+    {"name": "search_space", "label": "Types of pipeline", "type": "choice", "default": "linear-light",
+     "options": ["linear-light", "linear", "graph-light", "graph"],
+     "option_labels": {"linear-light": "Simple chain (smaller, faster search)", "linear": "Simple chain (full search)", "graph-light": "Graph (smaller, faster search)", "graph": "Graph (full search)"},
+     "help": "A chain runs its steps in order. A graph can combine several branches, but is harder to read."},
+    {"name": "time_limit_s", "label": "Search time (seconds)", "type": "int", "default": 180, "min": 30, "max": 3000,
+     "help": "How long TPOT can search. The actual time can be longer."},
+    {"name": "pipeline_limit_s", "label": "Time limit per pipeline (seconds)", "type": "int", "default": 30, "min": 5, "max": 600,
+     "help": "Stops pipelines that take too long to evaluate."},
+    {"name": "n_splits", "label": "Cross-validation folds", "type": "int", "default": 5, "min": 2, "max": 10,
+     "help": "Used to score each pipeline with the training data only."},
+    {"name": "seed", "label": "Random seed", "type": "int", "default": 42, "min": 0, "max": 999999,
+     "help": "Sets the starting point for evolution. Try several seeds to see how much results vary."},
+    {"name": "threads", "label": "Processes", "type": "int", "default": 2, "min": 1, "max": 3,
+     "help": "How many pipelines can run at once. Each process can use up to 1.5 GB of memory."},
+    {"name": "hard_timeout_s", "label": "Hard limit (seconds)", "type": "int", "default": 900, "min": 60, "max": 3600,
+     "help": "The whole run is stopped after this time. Set it well above the search time."}
+  ]
+}

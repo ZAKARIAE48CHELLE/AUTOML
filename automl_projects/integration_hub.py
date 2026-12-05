@@ -8,7 +8,7 @@ Unified backend orchestrator integrating all 8 AutoML projects:
 5. TPOT (Genetic Programming Trees)
 6. Auto-sklearn (SMAC3 + Meta-Learning)
 7. TabPFN (Tabular Foundation Models)
-8. Agentic AutoML (Architect -> Coder -> Reviewer)
+8. Agentic AutoML (LLM plans, fixed code trains)
 """
 
 import os
@@ -219,16 +219,16 @@ PROJECTS_META = {
         "id": "08_agentic_automl",
         "name": "Agentic AutoML",
         "folder": "08_agentic_automl_project",
-        "creator": "Agentic AI / Multi-Agent LLMs",
-        "paradigm": "Multi-Agent Closed Feedback Loop (Architect -> Coder -> Reviewer)",
+        "creator": "Local LLM (Ollama) + scikit-learn",
+        "paradigm": "LLM Plans, Fixed Code Trains",
         "dataset_name": "Customer Lifetime Value (CLV)",
         "target": "customer_lifetime_value",
         "task_type": "Continuous Regression",
-        "latency": "5 - 15 ms (Compiled pipeline)",
-        "serialization": "Self-Healing Python Code (.py)",
+        "latency": "Not measured",
+        "serialization": "Scikit-learn pipeline (joblib)",
         "badge_color": "purple",
         "constraint_tags": ["white_box"],
-        "description": "Multi-agent autonomous system where Architect plans the pipeline, Coder writes scikit-learn code, and Reviewer intercepts exceptions for real-time self-healing.",
+        "description": "A local LLM proposes models and settings as JSON. Fixed code checks the plan, trains the models and chooses the best validation score. The LLM never writes or runs code.",
         "sample_input": {
             "age": 38,
             "device": "iOS",
@@ -242,7 +242,7 @@ PROJECTS_META = {
 
 
 # =========================================================================
-# MODEL SELECTION PROCESS & INTEGRATION ARCHITECTURE METADATA
+# HOW EACH LIBRARY SEARCHES (reference theory, not results from a run)
 # =========================================================================
 SELECTION_PROCESS_META = {
     "01_autogluon": {
@@ -520,115 +520,51 @@ class TabPFNAdapter:
 '''
     },
     "08_agentic_automl": {
-        "search_strategy": "Multi-Agent Autonomous Feedback Loop (Architect -> Coder -> Reviewer)",
-        "search_mechanism": "Agentic AutoML integrates Large Language Models (LLMs) to automate the entire ML lifecycle. Architect agent analyzes problem semantics and literature; Coder agent generates idiomatic scikit-learn or PyTorch code; Reviewer agent intercepts execution in a sandbox, catches exceptions, and feeds errors back to Coder for automated real-time repair.",
+        "search_strategy": "LLM Plans, Fixed Code Trains",
+        "search_mechanism": "A local LLM gets summary statistics about the columns, but no rows of data. It proposes models and settings as JSON. Fixed code checks the plan, cross-validates each model and sends the validation scores back for the next round. The LLM never writes or runs code and never sees test scores.",
         "candidate_pool": [
-            {"model": "Architect Agent", "role": "Inspects dataset schema, missingness, and formulates modeling strategy", "speed": "LLM Turn (~1-2s)", "memory": "API Token"},
-            {"model": "Coder Agent", "role": "Generates scikit-learn pipeline code with transformers and estimators", "speed": "LLM Turn (~1-2s)", "memory": "API Token"},
-            {"model": "Reviewer Agent", "role": "Executes script in sandbox, traps exceptions, validates metrics ($R^2$ > 0.90)", "speed": "Execution Sandbox (~0.5s)", "memory": "Local CPU"}
+            {
+                "model": "Linear model",
+                "role": "Logistic regression, or ridge for regression",
+                "speed": "Not measured",
+                "memory": "Not measured"
+            },
+            {
+                "model": "Random forest",
+                "role": "Averages many decision trees",
+                "speed": "Not measured",
+                "memory": "Not measured"
+            },
+            {
+                "model": "Extra trees",
+                "role": "Like random forest, with more random splits",
+                "speed": "Not measured",
+                "memory": "Not measured"
+            },
+            {
+                "model": "Gradient boosting",
+                "role": "Each new tree corrects earlier errors",
+                "speed": "Not measured",
+                "memory": "Not measured"
+            }
         ],
         "selection_rules": [
-            "1. Architect analyzes column types, distribution skewness, and task formulation (Regression vs Classification).",
-            "2. Architect recommends model family (e.g. HistGradientBoostingRegressor) and preprocessing rules.",
-            "3. Coder synthesizes end-to-end Python script.",
-            "4. Reviewer executes in sandbox; if exception occurs, structured traceback is fed back to Coder for self-healing.",
-            "5. Once verified without errors and metrics clear target threshold, code is exported for production."
+            "1. The LLM can only use the allowed models, and each setting has limits.",
+            "2. Fixed code rejects invalid plans. The LLM can try to fix each plan up to twice.",
+            "3. Fixed code cross-validates each candidate using only the training rows.",
+            "4. Validation scores, but never test scores, go back to the LLM for the next round.",
+            "5. Fixed code chooses the best mean validation score, then retrains that model on all the training rows."
         ],
-        "integration_recipe": '''# Integration in services/e3-assistant-service/app/agent_loop.py
-from agent_system import ArchitectAgent, CoderAgent, ReviewerAgent
-
-class AgenticAutoMLService:
-    def __init__(self):
-        self.architect = ArchitectAgent()
-        self.coder = CoderAgent()
-        self.reviewer = ReviewerAgent()
-
-    def run_autonomous_loop(self, df, target_col):
-        plan = self.architect.analyze(df, target_col)
-        attempt = 1
-        error_feedback = ""
-        while attempt <= 3:
-            code = self.coder.generate_code(plan, attempt, error_feedback)
-            success, logs, metrics = self.reviewer.execute_and_review(code)
-            if success:
-                return {"status": "SUCCESS", "code": code, "metrics": metrics}
-            error_feedback = logs
-            attempt += 1
-        return {"status": "FAILED"}
-'''
+        "integration_recipe": "# PROPOSAL: this is not in services/ yet.\n# E3 proposes a JSON plan -> the user approves it in E4 -> E2 trains it with fixed code."
     }
 }
 
 
 # =========================================================================
-# STRUCTURED DECISION TRACE & EMSI INTEGRATION BLUEPRINT DATA
+# EMSI INTEGRATION PROPOSALS (reference only: none of this exists in services/ yet)
 # =========================================================================
-PROCESS_TRACE_DATA = {
+INTEGRATION_PROPOSALS = {
     "01_autogluon": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "telco_churn.csv (500 rows x 10 cols)",
-                "action": "Drop ID column 'customer_id'; detect 3 categoricals + 5 numerics; 27.4% positive class imbalance.",
-                "output": "Stratified 5-Fold OOF schema + quantile-normal transforms",
-                "metrics": {"rows": 500, "cols": 8, "cv_folds": 5}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "8 candidate families in TabularPredictor space",
-                "action": "Filter estimators incompatible with preset='medium_quality' and CPU time_limit.",
-                "output": "6 candidate families kept (CatBoost, LightGBM, XGBoost, RF, ExtraTrees, NeuralNetFastAI)",
-                "kept_count": 6,
-                "pruned_count": 2
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "6 base estimators across 5 out-of-fold splits",
-                "action": "Train L1 models; concatenate L1 OOF probabilities with raw features for Layer-2 stacking.",
-                "output": "OOF validation matrix + WeightedEnsemble_L2 coordinate descent weights",
-                "strategy": "Multi-layer Stacking (L1 -> L2)"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "L1 & L2 OOF ROC-AUC validation leaderboard",
-                "action": "Select WeightedEnsemble_L2 (ROC-AUC 0.9142, +1.67% over top single model); prune zero-weight models.",
-                "output": "Serialized predictor + ONNX C++ inference export",
-                "winner": "WeightedEnsemble_L2",
-                "artifact": "ONNX / Pickle"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 42, "action": "Schema inspection on Telco Churn", "detail": "Ignored non-predictive ID 'customer_id'; typed contract_type, payment_method, streaming_service as category.", "decision": "Enabled target encoding + stratified 5-fold OOF validation to prevent leakage."},
-            {"step": 2, "phase": "PRUNE", "elapsed_ms": 85, "action": "Preset constraint filtering (medium_quality)", "detail": "Evaluated TabTransformer & KNeighborsDist against latency and dimensionality caps.", "decision": "PRUNED KNeighborsDist (high O(N) inference cost) & TabTransformer (insufficient rows)."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 410, "action": "Trained Layer-1 GBDT families (LightGBM, CatBoost, XGBoost)", "detail": "CatBoost reached 0.8975 ROC-AUC; LightGBM reached 0.8912; XGBoost reached 0.8884.", "decision": "Promoted OOF prediction vectors of all 3 boosters to Layer-2 meta-feature table."},
-            {"step": 4, "phase": "TRIAL", "elapsed_ms": 890, "action": "Trained Layer-1 Bagging & Neural baselines", "detail": "NeuralNetFastAI_BAG_L1 scored 0.8750; ExtraTrees_BAG_L1 scored 0.8590.", "decision": "Kept NeuralNetFastAI for diversity; pruned ExtraTrees due to redundant correlation with RF."},
-            {"step": 5, "phase": "ENSEMBLE", "elapsed_ms": 1180, "action": "Caruana Greedy Ensemble Selection (L2)", "detail": "Ran coordinate descent optimizing validation ROC-AUC over L1 OOF probabilities.", "decision": "Assigned weights: CatBoost=0.50, LightGBM=0.35, NeuralNet=0.15; pruned RF (weight=0.0)."},
-            {"step": 6, "phase": "SELECT", "elapsed_ms": 1340, "action": "Final Model Selection & ONNX Preparation", "detail": "WeightedEnsemble_L2 achieved 0.9142 ROC-AUC vs 0.8975 best single model.", "decision": "Selected WeightedEnsemble_L2 as champion; exported ONNX graph for 2.4ms inference."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "WeightedEnsemble_L2", "family": "Caruana Meta-Ensemble", "layer_or_trial": "Layer 2", "params": "weights={CatBoost:0.50, LightGBM:0.35, NN:0.15}", "val_metric_name": "ROC-AUC", "val_score": 0.9142, "fit_time_s": 1.45, "infer_latency_ms": 2.4, "status": "WINNER", "reason": "Best OOF ROC-AUC (+0.0167 over top L1); balances tree splits with smooth NN boundaries."},
-            {"rank": 2, "model": "CatBoost_BAG_L1", "family": "Gradient Boosting", "layer_or_trial": "Layer 1 (5-fold)", "params": "depth=6, l2_leaf_reg=3, one_hot_max_size=10", "val_metric_name": "ROC-AUC", "val_score": 0.8975, "fit_time_s": 0.48, "infer_latency_ms": 1.1, "status": "ENSEMBLED", "reason": "Strongest single base model thanks to native ordered target statistics on categoricals."},
-            {"rank": 3, "model": "LightGBM_BAG_L1", "family": "Gradient Boosting", "layer_or_trial": "Layer 1 (5-fold)", "params": "num_leaves=31, learning_rate=0.05", "val_metric_name": "ROC-AUC", "val_score": 0.8912, "fit_time_s": 0.22, "infer_latency_ms": 0.7, "status": "ENSEMBLED", "reason": "Fastest leaf-wise tree booster; receives 0.35 weight in Layer-2 ensemble."},
-            {"rank": 4, "model": "NeuralNetFastAI_BAG_L1", "family": "Deep Learning MLP", "layer_or_trial": "Layer 1 (5-fold)", "params": "emb_drop=0.1, layers=[200,100]", "val_metric_name": "ROC-AUC", "val_score": 0.8750, "fit_time_s": 0.41, "infer_latency_ms": 1.8, "status": "ENSEMBLED", "reason": "Kept despite lower standalone AUC because error residuals decorrelate from tree models."},
-            {"rank": 5, "model": "RandomForestGini_BAG_L1", "family": "Bagging Trees", "layer_or_trial": "Layer 1 (5-fold)", "params": "n_estimators=300, max_features=sqrt", "val_metric_name": "ROC-AUC", "val_score": 0.8590, "fit_time_s": 0.19, "infer_latency_ms": 1.5, "status": "EVALUATED", "reason": "Evaluated in L1; assigned weight=0.00 during Caruana greedy ensemble selection."},
-            {"rank": 6, "model": "KNeighborsDist_BAG_L1", "family": "Distance-Based", "layer_or_trial": "Layer 1 (Pruned)", "params": "n_neighbors=5, weights=distance", "val_metric_name": "ROC-AUC", "val_score": 0.7420, "fit_time_s": 0.04, "infer_latency_ms": 18.5, "status": "PRUNED", "reason": "PRUNED: Poor validation score on mixed categorical features & high memory/latency cost."}
-        ],
-        "winner_summary": {
-            "winner_name": "WeightedEnsemble_L2 (CatBoost + LightGBM + NeuralNetFastAI)",
-            "selection_formula": "argmax_{w >= 0, sum(w)=1} ROC_AUC( sum_i w_i * OOF_proba(M_i) )",
-            "why_it_won": [
-                "No hyperparameter brute-force needed: multi-layer stacking uses L1 OOF probabilities directly as meta-features.",
-                "Combines CatBoost categorical encoding (50% weight) with LightGBM speed (35%) and NeuralNet diversity (15%).",
-                "Strictly outperforms the best standalone model (+1.67% ROC-AUC) without overfitting."
-            ],
-            "feature_importances": [
-                {"feature": "contract_type", "importance": 0.34, "direction": "+ risk if Month-to-month"},
-                {"feature": "support_tickets", "importance": 0.27, "direction": "+ risk when > 2"},
-                {"feature": "tenure_months", "importance": 0.21, "direction": "- risk as tenure rises"},
-                {"feature": "monthly_charges", "importance": 0.12, "direction": "+ risk when > $70"},
-                {"feature": "payment_method", "importance": 0.06, "direction": "+ risk for Electronic check"}
-            ]
-        },
         "emsi_integration": {
             "target_service": "services/e2-training-service",
             "when_to_use": [
@@ -703,69 +639,6 @@ def train_autogluon_job(dataset_path: str, target: str, time_limit: int = 120):
         }
     },
     "02_flaml": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "loan_default.csv (500 rows x 9 cols)",
-                "action": "Drop 'applicant_id'; encode home_ownership & loan_intent; detect 78% / 22% class ratio.",
-                "output": "Memory-lean float32 matrix + 5-fold stratified split",
-                "metrics": {"rows": 500, "cols": 7, "cv_folds": 5}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "5 estimators ranked by historical cost-per-evaluation",
-                "action": "Set lower complexity bounds first (n_estimators=4, num_leaves=4); assign lowest sampling probability to CatBoost due to high per-eval CPU cost.",
-                "output": "Priority search queue: lgbm -> rf -> extra_tree -> xgboost",
-                "kept_count": 4,
-                "pruned_count": 1
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "Strict 30s compute time_budget",
-                "action": "BlendSearch alternates global CFO Bayesian moves with local randomized gradient steps along lowest-cost direction.",
-                "output": "42 trials completed in 28.4s within memory cap (< 200MB RAM)",
-                "strategy": "BlendSearch (Cost-Frugal Opt.)"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "Best configuration tracking curve over budget timeline",
-                "action": "Select LightGBM Trial #34 (ROC-AUC 0.8920, loss 0.1080) after XGBoost exceeded marginal cost/gain threshold.",
-                "output": "Compact scikit-learn compatible Joblib artifact (1.2 MB)",
-                "winner": "LightGBM (Trial #34)",
-                "artifact": "Joblib / Pickle"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 30, "action": "Cost-profiling Loan Default dataset", "detail": "500 rows x 7 features; dropped applicant_id. Estimated single LightGBM fold cost at ~8ms.", "decision": "Selected 5-fold CV; budget allocated to time_budget=30s."},
-            {"step": 2, "phase": "PRUNE", "elapsed_ms": 65, "action": "Cost-ordered estimator ranking", "detail": "Evaluated cost-per-trial of lgbm, rf, extra_tree, xgboost, catboost under tight CPU cap.", "decision": "PRUNED CatBoost from early rounds (cost 14x higher than LightGBM on 500 rows)."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 210, "action": "Low-cost initializer on LightGBM (Trial #1-#8)", "detail": "Started from minimal bounds (n_estimators=4, num_leaves=4) yielding fast 0.8410 baseline.", "decision": "Established cheap incumbent in <0.2s; BlendSearch expanded leaf bounds along improving gradient."},
-            {"step": 4, "phase": "TRIAL", "elapsed_ms": 580, "action": "Global CFO exploration on ExtraTrees & Random Forest", "detail": "RF peaked at 0.8690 AUC; ExtraTrees peaked at 0.8760 AUC with higher per-eval latency.", "decision": "Reduced sampling budget weight for RF/ExtraTrees in favor of LightGBM refinement."},
-            {"step": 5, "phase": "TRIAL", "elapsed_ms": 940, "action": "Tested XGBoost vs LightGBM depth expansion", "detail": "XGBoost Trial #27 scored 0.8845 AUC but consumed 2.8x CPU seconds per trial.", "decision": "Throttled XGBoost; concentrated final 40% of budget on LightGBM local neighborhood."},
-            {"step": 6, "phase": "SELECT", "elapsed_ms": 1120, "action": "Time budget reached -> Incumbent extraction", "detail": "LightGBM Trial #34 locked best validation ROC-AUC (0.8920, loss 0.1080) at 9.4s mark.", "decision": "Refit Trial #34 on 100% training split and exported single LightGBM Joblib estimator."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "LightGBM (Trial #34)", "family": "Gradient Boosting", "layer_or_trial": "Trial #34 (Budget 9.4s)", "params": "n_estimators=88, num_leaves=19, lr=0.072, colsample=0.81", "val_metric_name": "ROC-AUC", "val_score": 0.8920, "fit_time_s": 0.18, "infer_latency_ms": 2.1, "status": "WINNER", "reason": "Highest ROC-AUC per CPU-second ratio; converged early within 30s budget."},
-            {"rank": 2, "model": "XGBoost (Trial #27)", "family": "Gradient Boosting", "layer_or_trial": "Trial #27 (Budget 18.2s)", "params": "n_estimators=110, max_depth=5, lr=0.055", "val_metric_name": "ROC-AUC", "val_score": 0.8845, "fit_time_s": 0.51, "infer_latency_ms": 3.4, "status": "EVALUATED", "reason": "Strong score but BlendSearch penalized 2.8x slower evaluation cost."},
-            {"rank": 3, "model": "ExtraTrees (Trial #19)", "family": "Bagging Trees", "layer_or_trial": "Trial #19 (Budget 6.1s)", "params": "n_estimators=95, max_features=0.72, criterion=entropy", "val_metric_name": "ROC-AUC", "val_score": 0.8760, "fit_time_s": 0.14, "infer_latency_ms": 4.2, "status": "EVALUATED", "reason": "Used by BlendSearch for diversity exploration; outperformed by LGBM boosting."},
-            {"rank": 4, "model": "Random Forest (Trial #12)", "family": "Bagging Trees", "layer_or_trial": "Trial #12 (Budget 4.2s)", "params": "n_estimators=75, max_features=0.65", "val_metric_name": "ROC-AUC", "val_score": 0.8690, "fit_time_s": 0.16, "infer_latency_ms": 4.8, "status": "EVALUATED", "reason": "Baseline ensemble anchor; local search stagnated below 0.870 AUC."},
-            {"rank": 5, "model": "CatBoost (Skipped/Pruned)", "family": "Gradient Boosting", "layer_or_trial": "Cost Guardrail", "params": "depth=6, iterations=300", "val_metric_name": "ROC-AUC", "val_score": 0.0000, "fit_time_s": 2.60, "infer_latency_ms": 5.0, "status": "PRUNED", "reason": "PRUNED by BlendSearch: Estimated cost-to-eval exceeded tight CPU-time budget ratio."}
-        ],
-        "winner_summary": {
-            "winner_name": "LightGBM (Trial #34 · BlendSearch Frugal Winner)",
-            "selection_formula": "max_{x in X} (-Loss(x)), prioritized by Expected Improvement / Cost(x)",
-            "why_it_won": [
-                "BlendSearch starts with ultra-cheap tiny trees (4 leaves) and scales complexity only when validation AUC improves.",
-                "Achieved 0.8920 ROC-AUC using less than 200MB RAM and without running expensive neural or deep stacking sweeps.",
-                "Exports a single lightweight LightGBM model rather than a heavy multi-model stack."
-            ],
-            "feature_importances": [
-                {"feature": "credit_score", "importance": 0.39, "direction": "- risk as score increases"},
-                {"feature": "debt_to_income", "importance": 0.28, "direction": "+ risk above 0.35"},
-                {"feature": "annual_income", "importance": 0.16, "direction": "- risk for higher income"},
-                {"feature": "loan_amount", "importance": 0.11, "direction": "+ risk for large principal"},
-                {"feature": "employment_years", "importance": 0.06, "direction": "- risk with stability"}
-            ]
-        },
         "emsi_integration": {
             "target_service": "services/e2-training-service",
             "when_to_use": [
@@ -846,70 +719,6 @@ def train_flaml_job(req: TrainingValidateRequest, time_budget: int = 60):
         }
     },
     "03_h2o_automl": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "hr_attrition.csv (500 rows x 11 cols)",
-                "action": "Ingest into distributed JVM H2OFrame; convert 'attrition' target to categorical factor; drop employee_id.",
-                "output": "Columnar compressed H2OFrame + 5-fold cross-validation IDs",
-                "metrics": {"rows": 500, "cols": 9, "cv_folds": 5}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "Distributed JVM algorithm grid (DRF, XRT, GLM, GBM, XGBoost, DeepLearning)",
-                "action": "Run GLM baseline for fast calibration; allocate max_models=10 budget across random grid families.",
-                "output": "10 base models scheduled; redundant deep net epochs early-stopped",
-                "kept_count": 5,
-                "pruned_count": 1
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "5-fold distributed CV grids on JVM threads",
-                "action": "Train GBM/XGBoost random grids in parallel, then assemble Level-1 meta-features for 2 Super Learners.",
-                "output": "StackedEnsemble_AllModels + StackedEnsemble_BestOfFamily",
-                "strategy": "Distributed JVM + Super Learner"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "AUC / LogLoss leaderboard across JVM cluster",
-                "action": "Promote StackedEnsemble_AllModels (AUC 0.8875, LogLoss 0.3120); compile binary MOJO archive.",
-                "output": "h2o_model.zip MOJO (< 0.8 ms pure Java/C++ serving, 0 Python runtime)",
-                "winner": "StackedEnsemble_AllModels",
-                "artifact": "Binary MOJO .zip"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 110, "action": "Initialized H2O JVM cluster & ingested H2OFrame", "detail": "Parsed 500 rows across 9 features; converted 'overtime', 'department', and target 'attrition' to JVM Enum factors.", "decision": "Allocated 5-fold cross-validation column & set keep_cross_validation_predictions=True for stacking."},
-            {"step": 2, "phase": "TRIAL", "elapsed_ms": 240, "action": "Trained GLM elastic-net baseline", "detail": "GLM_1_AutoML established calibrated baseline AUC=0.8190, LogLoss=0.3910 in 90ms.", "decision": "Kept as linear meta-anchor; used coefficient magnitudes to sanity-check feature signal."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 590, "action": "Executed parallel Distributed Random Forest (DRF) & XRT", "detail": "DRF_1_AutoML achieved AUC=0.8410 (LogLoss=0.3580); XRT_1_AutoML scored 0.8490.", "decision": "Stored cross-validation predictions for both tree bagging families."},
-            {"step": 4, "phase": "TRIAL", "elapsed_ms": 880, "action": "Executed GBM Random Grid Search & early stopping", "detail": "GBM_grid_1_model_1 scored 0.8654 AUC; DeepLearning_1 triggered early-stopping on overfitting divergence.", "decision": "PRUNED DeepLearning_1 candidate from final BestOfFamily contender due to 0.4420 validation LogLoss."},
-            {"step": 5, "phase": "ENSEMBLE", "elapsed_ms": 1140, "action": "Constructed Super Learner Stacked Ensembles", "detail": "Built StackedEnsemble_BestOfFamily (AUC 0.8812) and StackedEnsemble_AllModels (AUC 0.8875) via regularized GLM.", "decision": "AllModels ensemble reduced LogLoss to 0.3120, beating BestOfFamily by 0.0075."},
-            {"step": 6, "phase": "EXPORT", "elapsed_ms": 1350, "action": "Compiled winning leader to binary MOJO archive", "detail": "Serialized tree splits & meta-weights to standalone h2o-genmodel Java bytecode.", "decision": "Exported h2o_model.zip achieving 0.72 ms single-row inference with zero Python runtime."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "StackedEnsemble_AllModels", "family": "Super Learner GLM", "layer_or_trial": "Meta-Stack (All)", "params": "metalearner=GLM(alpha=0.5), base_models=8", "val_metric_name": "AUC", "val_score": 0.8875, "fit_time_s": 0.21, "infer_latency_ms": 0.72, "status": "WINNER", "reason": "Lowest LogLoss (0.3120) & peak AUC (0.8875); compiles cleanly into sub-1ms MOJO."},
-            {"rank": 2, "model": "StackedEnsemble_BestOfFamily", "family": "Super Learner GLM", "layer_or_trial": "Meta-Stack (Top 1/Family)", "params": "metalearner=GLM, families=[GBM,DRF,XRT,GLM]", "val_metric_name": "AUC", "val_score": 0.8812, "fit_time_s": 0.14, "infer_latency_ms": 0.55, "status": "EVALUATED", "reason": "Runner-up ensemble; smaller MOJO footprint but -0.0063 lower AUC than AllModels."},
-            {"rank": 3, "model": "GBM_grid_1_AutoML_model_1", "family": "Distributed GBM", "layer_or_trial": "Random Grid #1", "params": "ntrees=120, max_depth=6, learn_rate=0.05", "val_metric_name": "AUC", "val_score": 0.8654, "fit_time_s": 0.35, "infer_latency_ms": 0.31, "status": "ENSEMBLED", "reason": "Top single tree model; supplies highest meta-learner coefficient weight."},
-            {"rank": 4, "model": "DRF_1_AutoML", "family": "Distributed RF", "layer_or_trial": "Base Model", "params": "ntrees=50, mtries=3, max_depth=20", "val_metric_name": "AUC", "val_score": 0.8410, "fit_time_s": 0.25, "infer_latency_ms": 0.28, "status": "ENSEMBLED", "reason": "Included in Super Learner for variance smoothing across continuous compensation features."},
-            {"rank": 5, "model": "GLM_1_AutoML", "family": "Linear ElasticNet", "layer_or_trial": "Base Model", "params": "family=binomial, lambda_search=True", "val_metric_name": "AUC", "val_score": 0.8190, "fit_time_s": 0.09, "infer_latency_ms": 0.08, "status": "ENSEMBLED", "reason": "Calibration baseline providing linear regularizing signal to StackedEnsemble."},
-            {"rank": 6, "model": "DeepLearning_grid_1_model_2", "family": "Feedforward MLP", "layer_or_trial": "Early-Stopped", "params": "hidden=[100,100], l1=1e-4, stopping_rounds=3", "val_metric_name": "AUC", "val_score": 0.7740, "fit_time_s": 0.31, "infer_latency_ms": 0.90, "status": "PRUNED", "reason": "PRUNED: Triggered LogLoss early-stopping guardrail (0.4420) on small 500-row sample."}
-        ],
-        "winner_summary": {
-            "winner_name": "StackedEnsemble_AllModels (MOJO Compiled Binary)",
-            "selection_formula": "SuperLearner: min_{beta} LogLoss( y, sigmoid( X_L1_CV * beta ) ) + lambda * ||beta||_2",
-            "why_it_won": [
-                "Regularized GLM meta-learner prevents overfitting when stacking correlated tree grids on 500 employee records.",
-                "AllModels beat BestOfFamily because combining top 3 GBM grid variants captured sharper overtime/income thresholds.",
-                "Exports directly to MOJO bytecode for < 1 ms non-Python Java/C++ serving."
-            ],
-            "feature_importances": [
-                {"feature": "overtime", "importance": 0.36, "direction": "+ attrition when Yes"},
-                {"feature": "job_satisfaction", "importance": 0.26, "direction": "+ attrition when <= 2"},
-                {"feature": "monthly_income", "importance": 0.19, "direction": "- attrition as pay rises"},
-                {"feature": "years_at_company", "importance": 0.11, "direction": "- attrition with tenure"},
-                {"feature": "distance_from_home", "importance": 0.08, "direction": "+ attrition when > 15km"}
-            ]
-        },
         "emsi_integration": {
             "target_service": "services/e2-training-service + Java/C++ Production Microservice",
             "when_to_use": [
@@ -975,70 +784,6 @@ from .adapters.h2o_adapter import H2OAutoMLAdapter''',
         }
     },
     "04_pycaret": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "cardio_diagnosis.csv (500 rows x 10 cols)",
-                "action": "setup() ignores patient_id, applies z-score normalization, imputes numeric medians, one-hot encodes chest_pain_type & sex.",
-                "output": "Unified Scikit-Learn ColumnTransformer pipeline + 10-fold Stratified CV",
-                "metrics": {"rows": 500, "cols": 8, "cv_folds": 10}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "15+ standardized scikit-learn & boosting estimators",
-                "action": "Exclusion guardrails remove quadratic kernel SVM & slow GaussianProcess under real-time compare_models() budget.",
-                "output": "12 estimators benchmarked under identical CV folds",
-                "kept_count": 12,
-                "pruned_count": 3
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "compare_models(sort='AUC') -> tune_model() Optuna loop",
-                "action": "Race all candidates across 10 folds, pick top LightGBM model, then run Bayesian Optuna hyperparameter tuning.",
-                "output": "AUC improved from 0.8930 (default) to 0.9025 (tuned)",
-                "strategy": "Model Race + Optuna Tune"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "Multi-metric table (Accuracy, AUC, Recall, F1, Kappa, MCC)",
-                "action": "finalize_model() refits winning preprocessing + LightGBM pipeline on 100% of dataset; logs MLflow run.",
-                "output": "cardio_pipeline.pkl (atomic preprocessing + inference object)",
-                "winner": "Tuned LightGBM Pipeline",
-                "artifact": "Sklearn .pkl / MLflow"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 95, "action": "ClassificationExperiment.setup() automated pipeline build", "detail": "Ignored patient_id; applied z-score scaling on BP/cholesterol/HR and one-hot encoding on 3 categoricals.", "decision": "Locked atomic Scikit-Learn preprocessing pipeline + 10-fold CV split."},
-            {"step": 2, "phase": "PRUNE", "elapsed_ms": 140, "action": "Pre-filtered high-complexity estimators", "detail": "Checked estimator runtime budget for SVC(rbf), MLPClassifier, GaussianProcessClassifier.", "decision": "PRUNED Quadratic/RBF kernel & GP estimators to keep tournament responsive."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 580, "action": "Executed compare_models(sort='AUC') across 12 families", "detail": "LGBM scored 0.8930 AUC (Acc 85.4%), RandomForest 0.8910, LogisticRegression 0.8820, KNN 0.7810.", "decision": "Selected LightGBM (#1 on AUC & F1) as primary candidate for tuning; PRUNED KNN/NaiveBayes."},
-            {"step": 4, "phase": "TRIAL", "elapsed_ms": 960, "action": "tune_model() Bayesian search (Optuna, 20 iterations)", "detail": "Tuned num_leaves, reg_alpha, feature_fraction specifically maximizing ROC-AUC & Recall.", "decision": "Lifted LightGBM CV AUC from 0.8930 to 0.9025 (Accuracy 86.40%, F1 0.8580)."},
-            {"step": 5, "phase": "SELECT", "elapsed_ms": 1150, "action": "Verified SHAP feature stability & finalized model", "detail": "Confirmed clinically coherent risk signals (chest_pain_type=ASY, exercise_angina=Y).", "decision": "Ran finalize_model() on full training matrix to maximize sample utilization."},
-            {"step": 6, "phase": "EXPORT", "elapsed_ms": 1280, "action": "Saved unified MLOps pipeline artifact", "detail": "Bundled scaler, encoder, and tuned LightGBM into a single .pkl registered with MLflow checksum.", "decision": "Exported cardio_pipeline.pkl ready for direct FastAPI inference."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "LightGBM (Tuned via Optuna)", "family": "Gradient Boosting", "layer_or_trial": "Tuned Winner", "params": "num_leaves=24, reg_alpha=0.2, lr=0.04, n_estimators=140", "val_metric_name": "AUC", "val_score": 0.9025, "fit_time_s": 0.38, "infer_latency_ms": 14.2, "status": "WINNER", "reason": "Top post-tuning AUC (0.9025) & clinical Recall; packaged with automated preprocessing."},
-            {"rank": 2, "model": "Random Forest Classifier", "family": "Bagging Trees", "layer_or_trial": "compare_models #2", "params": "n_estimators=100, criterion=gini (default)", "val_metric_name": "AUC", "val_score": 0.8910, "fit_time_s": 0.24, "infer_latency_ms": 16.5, "status": "EVALUATED", "reason": "Reliable baseline runner-up; higher variance on blood pressure thresholds than tuned LGBM."},
-            {"rank": 3, "model": "Logistic Regression", "family": "Linear Model", "layer_or_trial": "compare_models #3", "params": "C=1.0, penalty=l2, max_iter=1000", "val_metric_name": "AUC", "val_score": 0.8820, "fit_time_s": 0.05, "infer_latency_ms": 4.1, "status": "EVALUATED", "reason": "Fastest interpretable model; misses non-linear cholesterol + age interaction."},
-            {"rank": 4, "model": "Gradient Boosting (Sklearn)", "family": "Boosting", "layer_or_trial": "compare_models #4", "params": "n_estimators=100, max_depth=3", "val_metric_name": "AUC", "val_score": 0.8785, "fit_time_s": 0.31, "infer_latency_ms": 11.0, "status": "EVALUATED", "reason": "Accurate but slower fit time & lower AUC than tuned LightGBM."},
-            {"rank": 5, "model": "K-Nearest Neighbors (k=5)", "family": "Distance-Based", "layer_or_trial": "compare_models #11", "params": "n_neighbors=5, metric=minkowski", "val_metric_name": "AUC", "val_score": 0.7810, "fit_time_s": 0.03, "infer_latency_ms": 29.0, "status": "PRUNED", "reason": "PRUNED: Sensitive to noisy clinical scales despite z-scaling; ranked outside top-3."},
-            {"rank": 6, "model": "Quadratic Discriminant (QDA)", "family": "Probabilistic", "layer_or_trial": "compare_models #12", "params": "reg_param=0.0", "val_metric_name": "AUC", "val_score": 0.7340, "fit_time_s": 0.02, "infer_latency_ms": 3.5, "status": "PRUNED", "reason": "PRUNED: Covariance collinearity across encoded features degraded validation AUC."}
-        ],
-        "winner_summary": {
-            "winner_name": "Tuned LightGBM inside Atomic PyCaret Sklearn Pipeline",
-            "selection_formula": "argmax_{m in SklearnZoo} CV_10(m, metric='AUC') -> OptunaTPE(top_1)",
-            "why_it_won": [
-                "Identical 10-fold preprocessing guarantees zero leakage between scalers/encoders across all 12 compared algorithms.",
-                "Optuna tuning specifically elevated AUC from 0.8930 to 0.9025 while preserving high diagnostic Recall.",
-                "Saves one atomic .pkl containing both feature engineering and predictor."
-            ],
-            "feature_importances": [
-                {"feature": "chest_pain_type", "importance": 0.35, "direction": "+ risk when ASY"},
-                {"feature": "exercise_angina", "importance": 0.25, "direction": "+ risk when Y"},
-                {"feature": "age", "importance": 0.18, "direction": "+ risk above 55"},
-                {"feature": "cholesterol", "importance": 0.13, "direction": "+ risk above 250"},
-                {"feature": "max_heart_rate", "importance": 0.09, "direction": "- risk when elevated"}
-            ]
-        },
         "emsi_integration": {
             "target_service": "services/e2-training-service + MLflow Tracking",
             "when_to_use": [
@@ -1112,69 +857,6 @@ def train_pycaret_job(dataset_path: str, target: str):
         }
     },
     "05_tpot": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "network_intrusion.csv (1000 rows x 11 cols)",
-                "action": "One-hot encode protocol_type & service; check anomaly class balance; compute scale skew on src_bytes (0..65k).",
-                "output": "75/25 stratified split matrix with skew flags",
-                "metrics": {"rows": 1000, "cols": 10, "cv_folds": 3}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "DEAP genetic operator dictionary (Scalers, Selectors, Estimators)",
-                "action": "Apply NSGA-II Pareto complexity penalty (parsimony) pruning overly deep >4-node trees across generations.",
-                "output": "Population size=15 per generation with bounded operator depth",
-                "kept_count": 3,
-                "pruned_count": 2
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "3 evolutionary generations (Crossovers + Mutations)",
-                "action": "Evaluate tree fitness (ROC-AUC) minus operator count penalty; mutate failed RandomForests -> RobustScaler + ExtraTrees.",
-                "output": "Pareto frontier converged on clean 2-step pipeline",
-                "strategy": "DEAP Genetic Trees (NSGA-II)"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "Pareto-optimal pipelines sorted by CV AUC & simplicity",
-                "action": "Select make_pipeline(RobustScaler(), ExtraTreesClassifier()); generate standalone .py code.",
-                "output": "exported_pipeline.py (ZERO dependency on TPOT)",
-                "winner": "RobustScaler -> ExtraTrees",
-                "artifact": "Pure Python .py"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 110, "action": "Analyzed network packet flow features", "detail": "Detected extreme heavy-tail outliers in src_bytes (median 600 vs attack bursts >48,000).", "decision": "StandardScaler vulnerable to byte outliers; initialized genetic scaler pool with RobustScaler."},
-            {"step": 2, "phase": "TRIAL", "elapsed_ms": 1450, "action": "Generation 1: Evaluated 15 initial genetic pipeline trees", "detail": "VarianceThreshold -> DecisionTree scored 0.861 AUC; bloated 4-node PCA+SelectPercentile+SVM scored 0.874.", "decision": "PRUNED over-complex 4-node trees along NSGA-II Pareto complexity frontier."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 3820, "action": "Generation 2: Subtree Crossover & Hyperparameter Mutation", "detail": "Crossover merged StandardScaler with RandomForest (AUC 0.9210); mutation injected ExtraTrees.", "decision": "Retained top 5 parents for tournament selection into final generation."},
-            {"step": 4, "phase": "PRUNE", "elapsed_ms": 5940, "action": "Generation 3: Complexity vs Accuracy Pareto Pruning", "detail": "Mutated StandardScaler -> RobustScaler before ExtraTreesClassifier(criterion='entropy'), lifting AUC.", "decision": "PRUNED single-tree DecisionTree & bloated SVM hybrids in favor of 2-step ExtraTrees."},
-            {"step": 5, "phase": "SELECT", "elapsed_ms": 7410, "action": "Pareto Champion Locked", "detail": "make_pipeline(RobustScaler(), ExtraTreesClassifier) achieved 0.936+ ROC-AUC with only 2 operators.", "decision": "Selected for optimal outlier resilience + minimal inference complexity."},
-            {"step": 6, "phase": "EXPORT", "elapsed_ms": 7935, "action": "Synthesized Clean Native Scikit-Learn Script", "detail": "Generated pure Python .py importing only sklearn.pipeline, RobustScaler, ExtraTreesClassifier.", "decision": "Zero TPOT/DEAP dependency required at runtime — 100% white-box auditable."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "RobustScaler + ExtraTreesClassifier", "family": "Genetic Pipeline Tree (2 nodes)", "layer_or_trial": "Generation 3 Winner", "params": "criterion='entropy', max_features=0.75, n_estimators=100", "val_metric_name": "ROC-AUC", "val_score": 0.9410, "fit_time_s": 2.40, "infer_latency_ms": 8.3, "status": "WINNER", "reason": "Peak Pareto fitness: RobustScaler neutralizes byte spikes before ExtraTrees splits."},
-            {"rank": 2, "model": "StandardScaler + RandomForest", "family": "Genetic Pipeline Tree (2 nodes)", "layer_or_trial": "Generation 2 Offspring", "params": "n_estimators=100, min_samples_split=4", "val_metric_name": "ROC-AUC", "val_score": 0.9260, "fit_time_s": 2.15, "infer_latency_ms": 7.9, "status": "EVALUATED", "reason": "Strong Gen-2 parent; outscored after StandardScaler mutated to RobustScaler."},
-            {"rank": 3, "model": "PCA + GradientBoosting", "family": "Genetic Pipeline Tree (2 nodes)", "layer_or_trial": "Generation 2 Offspring", "params": "svd_solver=randomized, lr=0.1", "val_metric_name": "ROC-AUC", "val_score": 0.9120, "fit_time_s": 3.10, "infer_latency_ms": 6.5, "status": "EVALUATED", "reason": "PCA blurred discrete failed_logins thresholds, hurting anomaly detection precision."},
-            {"rank": 4, "model": "SelectPercentile + SVM(RBF) + Stack", "family": "Genetic Pipeline Tree (4 nodes)", "layer_or_trial": "Generation 1 Complex", "params": "percentile=40, C=10.0, gamma=auto", "val_metric_name": "ROC-AUC", "val_score": 0.8740, "fit_time_s": 4.80, "infer_latency_ms": 22.0, "status": "PRUNED", "reason": "PRUNED by NSGA-II: High operator count (4) penalized along Pareto front."},
-            {"rank": 5, "model": "VarianceThreshold + DecisionTree", "family": "Genetic Pipeline Tree (2 nodes)", "layer_or_trial": "Generation 1 Baseline", "params": "threshold=0.05, max_depth=6", "val_metric_name": "ROC-AUC", "val_score": 0.8610, "fit_time_s": 0.45, "infer_latency_ms": 1.2, "status": "PRUNED", "reason": "PRUNED: Eliminated during Generation 1->2 tournament selection due to high variance."}
-        ],
-        "winner_summary": {
-            "winner_name": "make_pipeline(RobustScaler(), ExtraTreesClassifier)",
-            "selection_formula": "Pareto Front( max CV_AUC(Tree), min Operators(Tree) ) via NSGA-II",
-            "why_it_won": [
-                "Evolutionary mutation automatically discovered that RobustScaler outperforms StandardScaler on skewed src_bytes packet bursts.",
-                "Multi-objective Pareto pressure prevented pipeline bloat (stopped at 2 clean operators instead of 4+ stacked transformers).",
-                "Exports raw Scikit-Learn Python code (.py) that can be directly committed to Git and audited line-by-line."
-            ],
-            "feature_importances": [
-                {"feature": "failed_logins", "importance": 0.37, "direction": "+ intrusion risk"},
-                {"feature": "src_bytes", "importance": 0.29, "direction": "+ risk on >40KB bursts"},
-                {"feature": "diff_srv_rate", "importance": 0.19, "direction": "+ risk on port scanning"},
-                {"feature": "logged_in", "importance": 0.10, "direction": "- risk when authenticated"},
-                {"feature": "count_srv", "importance": 0.05, "direction": "+ risk on flooding"}
-            ]
-        },
         "emsi_integration": {
             "target_service": "services/e2-training-service (Auditable Export Generator)",
             "when_to_use": [
@@ -1248,69 +930,6 @@ def export_tpot_python(dataset_path: str, target: str):
         }
     },
     "06_autosklearn": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "bank_marketing.csv (500 rows x 9 cols)",
-                "action": "Compute 38 OpenML dataset meta-features (log_samples, skewness, kurtosis, class entropy).",
-                "output": "Meta-feature vector mapped against 140+ OpenML benchmark datasets",
-                "metrics": {"rows": 500, "cols": 8, "cv_folds": 5}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "110+ hyperparameters across 15 sklearn classifiers & 14 preprocessors",
-                "action": "Meta-learning L1 nearest-neighbor query warm-starts SMAC3 with top 15 historical configs instead of cold random search.",
-                "output": "Focused warm-start portfolio + SMAC3 surrogate forest",
-                "kept_count": 15,
-                "pruned_count": 95
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "SMAC3 Bayesian optimization loop (per_run_time_limit=30s)",
-                "action": "Run warm-start configs first, fit Random Forest surrogate over (config -> accuracy), maximize Expected Improvement.",
-                "output": "32 Bayesian evaluations; isolated C/Linux pynisher resource guards",
-                "strategy": "OpenML Meta-WarmStart + SMAC3"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "Archive of all 32 evaluated models",
-                "action": "Post-hoc Caruana ensemble selection builds weighted blend (0.45 HGB + 0.35 ExtraTrees + 0.20 GradientBoosting).",
-                "output": "Serialized Dockerized AutoSklearn ensemble (Accuracy 89.20%)",
-                "winner": "SMAC3 Post-Hoc Ensemble",
-                "artifact": "Linux Docker / Pickle"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 65, "action": "Extracted 38 OpenML statistical meta-features", "detail": "Computed class entropy (0.51), skewness of 'duration' & 'balance', landmarking 1-NN/DecisionStump accuracy.", "decision": "Generated 38-D meta-vector for OpenML similarity retrieval."},
-            {"step": 2, "phase": "PRUNE", "elapsed_ms": 140, "action": "OpenML L1 nearest-neighbor Meta-Learning Warm-Start", "detail": "Matched bank campaign signature to top-15 historical tabular financial datasets.", "decision": "PRUNED blind early trials; pre-seeded SMAC3 queue with top 15 proven configurations."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 480, "action": "Evaluated warm-start configs inside pynisher Linux sandbox", "detail": "HistGradientBoosting achieved 0.8790 Acc; ExtraTrees reached 0.8760 Acc on initial seeds.", "decision": "Fitted SMAC3 Random Forest surrogate to predict high-reward unexplored hyperparameter regions."},
-            {"step": 4, "phase": "TRIAL", "elapsed_ms": 910, "action": "SMAC3 Bayesian iterations (Expected Improvement acquisition)", "detail": "Probed SVM(RBF) & LDA: SVM timed out/overfit balance scale; HistGradientBoosting converged at 0.8840 Acc.", "decision": "PRUNED SVM(RBF) under per_run_time_limit memory ceiling; favored HistGradientBoosting + ExtraTrees."},
-            {"step": 5, "phase": "ENSEMBLE", "elapsed_ms": 1210, "action": "Post-Hoc Caruana Greedy Ensemble Selection (size=20)", "detail": "Selected weights with replacement: 0.45 HistGB + 0.35 ExtraTrees + 0.20 GradientBoosting.", "decision": "Lifted ensemble validation accuracy to 89.20% (+0.80% over top individual trial)."},
-            {"step": 6, "phase": "EXPORT", "elapsed_ms": 1400, "action": "Packaged ensemble artifact inside Linux/Docker container", "detail": "Saved sklearn-compatible ensemble object with memory limit guardrails (Dockerfile verified).", "decision": "Ready for containerized batch/API scoring on Linux host."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "SMAC3 Post-Hoc Ensemble", "family": "Caruana Greedy Ensemble", "layer_or_trial": "Post-Hoc Blend (20 slots)", "params": "0.45 HistGB + 0.35 ExtraTrees + 0.20 GradientBoosting", "val_metric_name": "Accuracy", "val_score": 0.8920, "fit_time_s": 1.40, "infer_latency_ms": 15.0, "status": "WINNER", "reason": "Optimal bias-variance trade-off via SMAC3 surrogate optimization + post-hoc weighting."},
-            {"rank": 2, "model": "HistGradientBoosting (SMAC3 #19)", "family": "Histogram Boosting", "layer_or_trial": "Bayesian Trial #19", "params": "max_iter=180, l2_regularization=1.2, max_leaf_nodes=31", "val_metric_name": "Accuracy", "val_score": 0.8840, "fit_time_s": 0.39, "infer_latency_ms": 4.2, "status": "ENSEMBLED", "reason": "Strongest single individual discovered by SMAC3 Expected Improvement; 0.45 blend weight."},
-            {"rank": 3, "model": "ExtraTreesClassifier (Meta #3)", "family": "Bagging Trees", "layer_or_trial": "OpenML Warm-Start #3", "params": "criterion=gini, min_samples_split=3, bootstrap=False", "val_metric_name": "Accuracy", "val_score": 0.8760, "fit_time_s": 0.22, "infer_latency_ms": 5.5, "status": "ENSEMBLED", "reason": "Warm-started directly from OpenML bank benchmarks; 0.35 blend weight."},
-            {"rank": 4, "model": "GradientBoosting (Meta #7)", "family": "Boosting", "layer_or_trial": "OpenML Warm-Start #7", "params": "learning_rate=0.06, subsample=0.8", "val_metric_name": "Accuracy", "val_score": 0.8690, "fit_time_s": 0.35, "infer_latency_ms": 3.8, "status": "ENSEMBLED", "reason": "Supplies residual calibration on long call durations; 0.20 blend weight."},
-            {"rank": 5, "model": "LibSVM RBF + PolynomialFeatures", "family": "Kernel Method", "layer_or_trial": "Trial #24 (Pruned)", "params": "kernel=rbf, C=12.4, degree=2", "val_metric_name": "Accuracy", "val_score": 0.7850, "fit_time_s": 1.12, "infer_latency_ms": 28.0, "status": "PRUNED", "reason": "PRUNED: Kernel expansion hit pynisher memory/time penalty & scored 0.00 ensemble weight."}
-        ],
-        "winner_summary": {
-            "winner_name": "SMAC3 Caruana Post-Hoc Ensemble",
-            "selection_formula": "WarmStart(min L1(OpenML)) -> SMAC3 EI(x) -> Caruana Ensemble(k=20)",
-            "why_it_won": [
-                "Avoided cold-start trial wastage by retrieving 15 nearest historical configurations via OpenML meta-features.",
-                "Random Forest SMAC3 surrogate efficiently explored discrete+continuous preprocessing-model pairs.",
-                "Post-hoc ensemble combined HistGB and ExtraTrees without retraining."
-            ],
-            "feature_importances": [
-                {"feature": "duration", "importance": 0.44, "direction": "+ deposit intent above 300s"},
-                {"feature": "balance", "importance": 0.21, "direction": "+ intent with higher savings"},
-                {"feature": "pdays", "importance": 0.16, "direction": "+ intent if contacted before"},
-                {"feature": "housing", "importance": 0.11, "direction": "- intent when carrying mortgage"},
-                {"feature": "campaign", "importance": 0.08, "direction": "- intent with fatigue calls"}
-            ]
-        },
         "emsi_integration": {
             "target_service": "services/e2-training-service (Linux Docker Worker)",
             "when_to_use": [
@@ -1375,68 +994,6 @@ class AutoSklearnAdapter:
         }
     },
     "07_tabpfn": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "clinical_biomarkers.csv (500 rows x 11 cols)",
-                "action": "Verify TabPFN prior bounds (N <= 10,000 samples, P <= 500 features); check missing values & feature scaling.",
-                "output": "Normalized context tensor (X_train, y_train) ready for attention window",
-                "metrics": {"rows": 500, "cols": 10, "cv_folds": 1}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "Iterative CASH search space eliminated",
-                "action": "Bypass gradient descent, hyperparameter grids, and tree sweeps completely — replace search with 8 feature-permutation attention ensembles.",
-                "output": "Zero iterative trials needed (0.00s search time)",
-                "kept_count": 1,
-                "pruned_count": 0
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "Pre-trained Prior-Data Fitted Transformer (Nature 2025)",
-                "action": "Feed training dataset + test query jointly into Transformer self-attention context; compute posterior class probabilities in one forward pass.",
-                "output": "Zero-shot posterior predictions in 8 ms (ROC-AUC 0.9312)",
-                "strategy": "In-Context Foundation Forward Pass"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "Zero-shot TabPFN vs Tuned XGBoost & RF baselines",
-                "action": "TabPFN achieves 0.9312 ROC-AUC in 0.00s fit vs 42.5s for tuned XGBoost (0.8940).",
-                "output": "Pre-trained PyTorch weights + cached context buffer",
-                "winner": "TabPFN Foundation Model",
-                "artifact": "PyTorch Transformer"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 2, "action": "Checked TabPFN Foundation Bounds (N <= 10k, P <= 500)", "detail": "Verified 500 clinical samples x 10 numerical biomarkers fit completely inside Transformer attention window.", "decision": "Passed constraint gate; bypassed iterative CASH hyperparameter search."},
-            {"step": 2, "phase": "PRUNE", "elapsed_ms": 3, "action": "Eliminated iterative tree/neural hyperparameter tuning", "detail": "Traditional GBDTs suffer severe overfitting on 500-row clinical biomarker sets without expensive nested CV.", "decision": "Replaced entire training loop with Bayesian Posterior Approximation (In-Context Learning)."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 5, "action": "Context Embedding of (X_train, y_train)", "detail": "Encoded all 500 labeled biomarker vectors across N_ensemble_configurations=8 randomized feature orderings.", "decision": "Zero weight updates / 0.000s gradient descent performed."},
-            {"step": 4, "phase": "TRIAL", "elapsed_ms": 7, "action": "Executed Single Forward-Pass Self-Attention", "detail": "Queried test patient vectors against training context in Transformer layers pre-trained on millions of SCM priors.", "decision": "Captured non-linear sin(b1) + cos(b2)*b3 interaction zero-shot (ROC-AUC 0.9312)."},
-            {"step": 5, "phase": "SELECT", "elapsed_ms": 8, "action": "Verified against Tuned XGBoost Benchmark", "detail": "TabPFN reached 0.9312 AUC (0.008s total) vs Tuned XGBoost 0.8940 AUC (42.5s).", "decision": "Selected TabPFN as zero-shot winner (+3.72% AUC gain on small clinical cohort)."},
-            {"step": 6, "phase": "EXPORT", "elapsed_ms": 8, "action": "Pinned context tensor & Transformer weights", "detail": "Stored context tensor along with PyTorch state_dict checkpoint for instant cold-start API serving.", "decision": "Ready for immediate clinical inference."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "TabPFN Foundation Model", "family": "Prior-Data Transformer", "layer_or_trial": "Zero-Shot Forward Pass", "params": "N_ensemble_configurations=8, context=500_rows", "val_metric_name": "ROC-AUC", "val_score": 0.9312, "fit_time_s": 0.00, "infer_latency_ms": 12.0, "status": "WINNER", "reason": "Zero training time (0.00s); captures smooth non-linear biomarker interactions better than trees on N=500."},
-            {"rank": 2, "model": "Tuned XGBoost (Reference)", "family": "Gradient Boosting", "layer_or_trial": "Baseline Comparison", "params": "50 Optuna CV trials (n_estimators=120, max_depth=4)", "val_metric_name": "ROC-AUC", "val_score": 0.8940, "fit_time_s": 42.50, "infer_latency_ms": 2.5, "status": "EVALUATED", "reason": "Requires 42.5s search and suffers step-function discretization on small N=500 sample."},
-            {"rank": 3, "model": "Random Forest (Reference)", "family": "Bagging Trees", "layer_or_trial": "Baseline Comparison", "params": "n_estimators=200, max_depth=8", "val_metric_name": "ROC-AUC", "val_score": 0.8710, "fit_time_s": 12.30, "infer_latency_ms": 3.8, "status": "EVALUATED", "reason": "Cannot model trigonometric interactions across biomarker pairs smoothly at N=500."},
-            {"rank": 4, "model": "Multi-Layer MLP (From Scratch)", "family": "Deep Learning", "layer_or_trial": "Rejected on Small N", "params": "layers=[128,64], epochs=50, adam", "val_metric_name": "ROC-AUC", "val_score": 0.7980, "fit_time_s": 8.40, "infer_latency_ms": 1.9, "status": "PRUNED", "reason": "PRUNED: Overfits severely when training neural weights from scratch on only 500 clinical samples."}
-        ],
-        "winner_summary": {
-            "winner_name": "TabPFN Foundation Model (Prior-Data Fitted Network)",
-            "selection_formula": "q_theta(y_test | x_test, D_train) ~ p(y_test | x_test, D_train) [1 Forward Pass]",
-            "why_it_won": [
-                "Eliminates the entire hyperparameter tuning loop (0.00s fit time) — ideal for rapid iteration and cold-start tasks.",
-                "Trained on synthetic Structural Causal Models (SCMs), giving it strong inductive bias for smooth scientific/clinical curves.",
-                "Beats tuned XGBoost by +3.72% ROC-AUC on small-to-medium tabular data (N <= 10,000)."
-            ],
-            "feature_importances": [
-                {"feature": "biomarker_01", "importance": 0.34, "direction": "Non-linear sin(2.5 * b1)"},
-                {"feature": "biomarker_03", "importance": 0.25, "direction": "+ coupled with cos(b2)"},
-                {"feature": "biomarker_05", "importance": 0.23, "direction": "+ sigmoid tanh response"},
-                {"feature": "biomarker_02", "importance": 0.12, "direction": "Modulates b3 gate"},
-                {"feature": "biomarker_07", "importance": 0.06, "direction": "Minor clinical cofactor"}
-            ]
-        },
         "emsi_integration": {
             "target_service": "services/e2-training-service (Small Data / Cold-Start Fast Track)",
             "when_to_use": [
@@ -1495,124 +1052,36 @@ else:
         }
     },
     "08_agentic_automl": {
-        "pipeline_stages": {
-            "stage_1_profile": {
-                "title": "1. Data Profiling & Split",
-                "input": "customer_lifetime_value.csv (1200 rows x 8 cols)",
-                "action": "Architect Agent inspects schema, spots continuous regression target 'customer_lifetime_value', and detects missing values / string category 'device'.",
-                "output": "Structured Modeling Plan JSON (Target, Metric=R2/RMSE, Transform Specs)",
-                "metrics": {"rows": 1200, "cols": 6, "cv_folds": 5}
-            },
-            "stage_2_prune": {
-                "title": "2. Search Space & Pruning",
-                "input": "Architect Agent model hypotheses (Ridge, RF, HistGradientBoosting)",
-                "action": "Prunes pure linear Ridge due to loyalty*visits non-linear interaction; enforces ColumnTransformer + OrdinalEncoder safety.",
-                "output": "Prioritized candidate plan: HistGradientBoostingRegressor -> RF -> Ridge",
-                "kept_count": 3,
-                "pruned_count": 1
-            },
-            "stage_3_search": {
-                "title": "3. Trial Execution & Validation",
-                "input": "Coder Agent -> Isolated Sandbox -> Reviewer Agent loop (max 3 retries)",
-                "action": "Coder emits scikit-learn script; Reviewer runs subprocess, catches any runtime ValueError/NaN exception, and feeds traceback back for repair.",
-                "output": "Verified execution achieving R2=0.9425, RMSE=$39.08 without errors",
-                "strategy": "Multi-Agent Self-Healing Loop"
-            },
-            "stage_4_select": {
-                "title": "4. Winner Selection & Export",
-                "input": "Reviewer verified benchmark & traceback clearance",
-                "action": "HistGradientBoostingRegressor clears quality gate (R2 > 0.90); Reviewer signs off compiled Python script.",
-                "output": "Self-healed standalone pipeline.py + natural language explanation",
-                "winner": "HistGradientBoostingRegressor",
-                "artifact": "Verified Python .py"
-            }
-        },
-        "decision_trace": [
-            {"step": 1, "phase": "PROFILE", "elapsed_ms": 380, "action": "[Architect Agent] Schema & business objective analysis", "detail": "Detected continuous regression target ($ CLV), categorical 'device' (iOS/Android/Desktop), and 1200 samples.", "decision": "Formulated plan: Metric=R2+RMSE, ColumnTransformer preprocessing, primary=HistGradientBoosting."},
-            {"step": 2, "phase": "PRUNE", "elapsed_ms": 790, "action": "[Architect Agent] Hypothesis pruning", "detail": "Evaluated linear OLS vs tree ensembles on loyalty_member * annual_visits interaction.", "decision": "Demoted linear Ridge to reference baseline; promoted HistGradientBoostingRegressor."},
-            {"step": 3, "phase": "TRIAL", "elapsed_ms": 1450, "action": "[Coder Agent] Synthesized end-to-end scikit-learn script (Attempt #1)", "detail": "Emitted make_column_transformer(OneHotEncoder, StandardScaler) + HistGradientBoostingRegressor.", "decision": "Submitted script string to Reviewer isolated execution sandbox."},
-            {"step": 4, "phase": "TRIAL", "elapsed_ms": 2110, "action": "[Reviewer Agent] Sandbox execution & exception trap check", "detail": "Executed training script over 1200 rows; trapped 0 runtime exceptions; logged baseline RF (R2=0.918) vs HGB (R2=0.9425).", "decision": "Passed exception check; rejected Ridge baseline (R2=0.842, RMSE=$62.40)."},
-            {"step": 5, "phase": "SELECT", "elapsed_ms": 2650, "action": "[Reviewer Agent] Quality Gate Verification (R2 >= 0.90)", "detail": "HistGradientBoostingRegressor reached R2=0.9425 & RMSE=$39.08 (37% error drop vs linear baseline).", "decision": "Approved Attempt #1 as Verified Solution; skipped retry loops #2 and #3."},
-            {"step": 6, "phase": "EXPORT", "elapsed_ms": 2822, "action": "Persisted verified Python pipeline & audit rationale", "detail": "Stored inspectable script + Architect feature rationale for `e3-assistant-service` reporting.", "decision": "Ready for production scoring & natural language explanation."}
-        ],
-        "candidate_evaluations": [
-            {"rank": 1, "model": "HistGradientBoostingRegressor", "family": "Agent-Selected GBDT", "layer_or_trial": "Attempt #1 (Verified)", "params": "max_iter=150, max_depth=6, l2_reg=0.1", "val_metric_name": "R2 Score", "val_score": 0.9425, "fit_time_s": 0.92, "infer_latency_ms": 6.8, "status": "WINNER", "reason": "Passed Reviewer R2>0.90 gate; handles loyalty*cart non-linearity & missing values natively."},
-            {"rank": 2, "model": "RandomForestRegressor", "family": "Bagging Baseline", "layer_or_trial": "Reviewer Benchmark", "params": "n_estimators=100, random_state=42", "val_metric_name": "R2 Score", "val_score": 0.9180, "fit_time_s": 0.78, "infer_latency_ms": 11.4, "status": "EVALUATED", "reason": "Runner-up baseline (RMSE $45.12 vs $39.08 for HGB); higher inference latency."},
-            {"rank": 3, "model": "RidgeRegression", "family": "Linear Baseline", "layer_or_trial": "Sanity Check", "params": "alpha=1.0", "val_metric_name": "R2 Score", "val_score": 0.8420, "fit_time_s": 0.04, "infer_latency_ms": 0.9, "status": "PRUNED", "reason": "PRUNED: Fails to model loyalty+visits multiplicative lift (RMSE degraded to $62.40)."}
-        ],
-        "winner_summary": {
-            "winner_name": "HistGradientBoostingRegressor (Architect -> Coder -> Reviewer Verified)",
-            "selection_formula": "Loop(attempt<=3): Reviewer.verify(Coder.emit(Architect.plan(D))) until R2 >= 0.90",
-            "why_it_won": [
-                "Architect selected gradient boosting specifically because Customer Lifetime Value depends on coupled thresholds (loyalty * visits * cart).",
-                "Reviewer automated exception-trapping guarantees zero broken pandas/sklearn API crashes before deployment.",
-                "Outputs both verified Python code and human-readable business explanations for e3-assistant-service."
-            ],
-            "feature_importances": [
-                {"feature": "annual_visits", "importance": 0.36, "direction": "+$25/visit CLV lift"},
-                {"feature": "avg_cart_value", "importance": 0.31, "direction": "+$3.5 per $1 basket"},
-                {"feature": "loyalty_member", "importance": 0.21, "direction": "+$200 flat VIP boost"},
-                {"feature": "age", "importance": 0.08, "direction": "+$15 per decade"},
-                {"feature": "device", "importance": 0.04, "direction": "Minor iOS/Desktop variance"}
-            ]
-        },
         "emsi_integration": {
-            "target_service": "services/e3-assistant-service (Zakariae) & services/e2-training-service",
+            "target_service": "services/e3-assistant-service (plans) & services/e2-training-service (trains)",
             "when_to_use": [
-                "Orchestrating `e3-assistant-service` goals: converting natural language ('Predict CLV and explain why') into executable training plans.",
-                "Ambiguous schemas needing semantic domain heuristics (recognizing ID columns, leakage columns like total_charges).",
-                "Generating self-healing workflow templates before dispatching heavy jobs to `e2-training-service`."
+                "Turning a goal and column descriptions into a training plan the user can review.",
+                "Explaining why each round of models and settings was proposed."
             ],
             "when_to_avoid": [
-                "Deterministic reproducible CI pipelines where LLM stochasticity is unacceptable without strict pinning.",
-                "Air-gapped environments with zero access to local/cloud LLM endpoints."
+                "When results must be identical on every run: LLM output can vary.",
+                "When no LLM is available, or when a plain search (such as FLAML) is enough."
             ],
-            "catalog_entry_code": '''# Add to PROPOSALS/CATALOG in services/e3-assistant-service & e2-training-service
+            "catalog_entry_code": '''# PROPOSAL: this is not in services/ yet.
+# The LLM returns only this JSON. It never writes or runs code (E3 rule).
 {
-    "id": "automl_agentic_loop",
-    "version": "1.0",
-    "family": "agentic_llm",
-    "label": "Agentic Architect->Coder->Reviewer",
-    "task": ["classification", "regression"],
-    "modality": "tabular",
-    "params_schema": {
-        "type": "object",
-        "properties": {
-            "max_retries": {"type": "integer", "default": 3, "minimum": 1, "maximum": 5},
-            "quality_threshold": {"type": "number", "default": 0.85}
-        }
-    },
-    "dependencies": ["scikit-learn>=1.5.0", "e3-assistant-service"],
-    "determinism": "tolerance",
-    "deep_learning": False
+    "rationale": "why these candidates",
+    "candidates": [
+        {"model": "random_forest", "params": {"n_estimators": 200, "max_depth": 8}}
+    ]
 }''',
-            "adapter_code": '''# Create services/e3-assistant-service/app/agent_loop.py
-from agent_system import ArchitectAgent, CoderAgent, ReviewerAgent
-
-class AgenticAutoMLService:
-    def __init__(self, max_retries: int = 3):
-        self.architect = ArchitectAgent()
-        self.coder = CoderAgent()
-        self.reviewer = ReviewerAgent()
-        self.max_retries = max_retries
-
-    def run_autonomous_loop(self, df, target_col: str):
-        plan = self.architect.analyze(df, target_col=target_col)
-        error_feedback = ""
-        for attempt in range(1, self.max_retries + 1):
-            code = self.coder.generate_code(plan, attempt=attempt, error_feedback=error_feedback)
-            success, logs, metrics = self.reviewer.execute_and_review(code)
-            if success:
-                return {"status": "SUCCESS", "attempt": attempt, "code": code, "metrics": metrics}
-            error_feedback = logs
-        return {"status": "FAILED", "last_error": error_feedback}''',
-            "service_wiring_code": '''# Wire into services/e3-assistant-service/app/main.py:
-@app.post("/assistant/proposals/agentic-automl")
-def propose_and_verify_pipeline(project_id: str, target_col: str):
-    svc = AgenticAutoMLService(max_retries=3)
-    res = svc.run_autonomous_loop(df, target_col=target_col)
-    return {"rationale": res.get("metrics"), "verified_code": res.get("code")}''',
-            "dependencies_cli": "pip install scikit-learn pandas numpy  # Integrated directly with e3-assistant-service"
+            "adapter_code": '''# PROPOSAL: this is not in services/ yet.
+# 1. E3 asks the LLM for a JSON plan and validates it against an allowed list
+#    of models and limited settings (invalid plans are repaired or rejected).
+# 2. The user approves the plan and its budget in E4.
+# 3. E2 trains the approved candidates with fixed code and cross-validation.
+# 4. E3 receives validation scores only (never test scores) and can propose
+#    another round, up to the approved limit.''',
+            "service_wiring_code": '''# PROPOSAL: this is not in services/ yet.
+# plan = e3.propose_plan(profile, limits)   # validated JSON
+# approval = e4.request_approval(plan)      # user decision
+# result = e2.train(plan, approval)         # fixed training code''',
+            "dependencies_cli": "Uses the existing E3 LLM client; training libraries stay in E2"
         }
     }
 }
@@ -1752,11 +1221,12 @@ LIBRARY_SCHEMA_DATA = {
             {"param": "excluded_model_types", "type": "list[str]", "default": "[]", "allowed": "['KNN', 'NN_TORCH', 'FASTAI', 'CAT', 'GBM', 'XGB', 'RF']", "purpose": "Prunes memory-heavy or slow families (e.g., KNN) before search starts."}
         ],
         "project_files_schema": [
-            {"file_path": "01_autogluon_project/dataset.py", "role": "Data Generator", "exports": "generate_churn_dataset()", "description": "Synthesizes 9-column telecom churn dataset (including customer_id & imbalance) consumed by training and preview APIs."},
-            {"file_path": "01_autogluon_project/train.py", "role": "Training Pipeline", "exports": "train_autogluon_churn()", "description": "Configures TabularPredictor, invokes fit() with CV stacking, and logs the full leaderboard."},
-            {"file_path": "01_autogluon_project/predict.py", "role": "Inference Engine", "exports": "predict_churn_batch()", "description": "Loads saved predictor directory and scores new customer records with calibrated churn probabilities."},
-            {"file_path": "01_autogluon_project/export_onnx.py", "role": "Artifact Exporter", "exports": "export_to_onnx()", "description": "Demonstrates ONNX/compiled deployment packaging for 1-5ms C++/Go microservice serving."},
-            {"file_path": "01_autogluon_project/MANUAL.md", "role": "Technical Manual", "exports": "CLI & Production Notes", "description": "Step-by-step installation, deployment checklist, and trade-offs for AutoGluon."}
+            {"file_path": "01_autogluon_project/dataset.py", "role": "Data generator", "exports": "generate_churn_dataset()", "description": "Creates the synthetic dataset."},
+            {"file_path": "01_autogluon_project/adapter.py", "role": "Lab adapter", "exports": "Adapter", "description": "Trains the library and collects its real evidence."},
+            {"file_path": "01_autogluon_project/controls.json", "role": "Settings", "exports": "JSON", "description": "The settings you can change, with their limits."},
+            {"file_path": "01_autogluon_project/train.py", "role": "Command line", "exports": "Script", "description": "Starts a real run in the lab."},
+            {"file_path": "01_autogluon_project/predict.py", "role": "Command line", "exports": "Script", "description": "Makes a prediction with a saved model from a run."},
+            {"file_path": "01_autogluon_project/MANUAL.md", "role": "Guide", "exports": "Markdown", "description": "How the library works, and experiments to try."},
         ]
     },
     "02_flaml": {
@@ -1892,11 +1362,12 @@ LIBRARY_SCHEMA_DATA = {
             {"param": "ensemble", "type": "bool", "default": "False", "allowed": "True / False", "purpose": "Optional final stacking step (kept False for sub-20ms single-model serving)."}
         ],
         "project_files_schema": [
-            {"file_path": "02_flaml_project/dataset.py", "role": "Data Generator", "exports": "generate_loan_dataset()", "description": "Creates 500-row loan default risk dataset with credit_score, debt_to_income, and loan_status."},
-            {"file_path": "02_flaml_project/train.py", "role": "Training Pipeline", "exports": "train_flaml_loan()", "description": "Runs AutoML.fit with 30s BlendSearch budget and exports best_estimator metrics."},
-            {"file_path": "02_flaml_project/predict.py", "role": "Inference Engine", "exports": "predict_loan_risk()", "description": "Scores incoming borrower applications using lightweight LightGBM joblib inference."},
-            {"file_path": "02_flaml_project/requirements.txt", "role": "Dependencies", "exports": "flaml, lightgbm, scikit-learn", "description": "Minimal CPU dependency footprint (~120MB total container weight)."},
-            {"file_path": "02_flaml_project/MANUAL.md", "role": "Technical Manual", "exports": "Usage & CPU Guardrails", "description": "Explains BlendSearch internals, time_budget tuning, and production sizing."}
+            {"file_path": "02_flaml_project/dataset.py", "role": "Data generator", "exports": "generate_loan_dataset()", "description": "Creates the synthetic dataset."},
+            {"file_path": "02_flaml_project/adapter.py", "role": "Lab adapter", "exports": "Adapter", "description": "Trains the library and collects its real evidence."},
+            {"file_path": "02_flaml_project/controls.json", "role": "Settings", "exports": "JSON", "description": "The settings you can change, with their limits."},
+            {"file_path": "02_flaml_project/train.py", "role": "Command line", "exports": "Script", "description": "Starts a real run in the lab."},
+            {"file_path": "02_flaml_project/predict.py", "role": "Command line", "exports": "Script", "description": "Makes a prediction with a saved model from a run."},
+            {"file_path": "02_flaml_project/MANUAL.md", "role": "Guide", "exports": "Markdown", "description": "How the library works, and experiments to try."},
         ]
     },
     "03_h2o_automl": {
@@ -2031,11 +1502,12 @@ LIBRARY_SCHEMA_DATA = {
             {"param": "sort_metric", "type": "str", "default": "'AUTO'", "allowed": "'AUC', 'logloss', 'AUCPR', 'RMSE', 'MAE'", "purpose": "Leaderboard ranking metric governing aml.leader selection."}
         ],
         "project_files_schema": [
-            {"file_path": "03_h2o_automl_project/dataset.py", "role": "Data Generator", "exports": "generate_attrition_dataset()", "description": "Generates HR attrition features (overtime, satisfaction, income, tenure)."},
-            {"file_path": "03_h2o_automl_project/train.py", "role": "Training Pipeline", "exports": "train_h2o_attrition()", "description": "Initializes H2O JVM, converts target to factor, trains H2OAutoML & prints leaderboard."},
-            {"file_path": "03_h2o_automl_project/export_mojo.py", "role": "Artifact Exporter", "exports": "export_mojo_bundle()", "description": "Downloads binary MOJO .zip + genmodel jar for <1ms production deployment."},
-            {"file_path": "03_h2o_automl_project/predict.py", "role": "Inference Engine", "exports": "predict_mojo()", "description": "Scores single-row requests via h2o.mojo_predict_pandas() or Java wrapper."},
-            {"file_path": "03_h2o_automl_project/MANUAL.md", "role": "Technical Manual", "exports": "JVM & MOJO Guide", "description": "Documents JVM heap tuning and Spring Boot / C++ MOJO integration."}
+            {"file_path": "03_h2o_automl_project/dataset.py", "role": "Data generator", "exports": "generate_attrition_dataset()", "description": "Creates the synthetic dataset."},
+            {"file_path": "03_h2o_automl_project/adapter.py", "role": "Lab adapter", "exports": "Adapter", "description": "Trains the library and collects its real evidence."},
+            {"file_path": "03_h2o_automl_project/controls.json", "role": "Settings", "exports": "JSON", "description": "The settings you can change, with their limits."},
+            {"file_path": "03_h2o_automl_project/train.py", "role": "Command line", "exports": "Script", "description": "Starts a real run in the lab."},
+            {"file_path": "03_h2o_automl_project/predict.py", "role": "Command line", "exports": "Script", "description": "Makes a prediction with a saved model from a run."},
+            {"file_path": "03_h2o_automl_project/MANUAL.md", "role": "Guide", "exports": "Markdown", "description": "How the library works, and experiments to try."},
         ]
     },
     "04_pycaret": {
@@ -2170,11 +1642,12 @@ LIBRARY_SCHEMA_DATA = {
             {"param": "search_library", "type": "str", "default": "'scikit-learn'", "allowed": "'scikit-learn', 'optuna', 'tune-sklearn'", "purpose": "Selects Bayesian TPE (optuna) vs random search inside tune_model()."}
         ],
         "project_files_schema": [
-            {"file_path": "04_pycaret_project/dataset.py", "role": "Data Generator", "exports": "generate_cardio_dataset()", "description": "Creates clinical cardiology risk dataset (age, chest_pain_type, cholesterol, exercise_angina)."},
-            {"file_path": "04_pycaret_project/train.py", "role": "Training Pipeline", "exports": "train_pycaret_cardio()", "description": "Runs OOP ClassificationExperiment setup -> compare -> tune -> finalize -> save."},
-            {"file_path": "04_pycaret_project/predict.py", "role": "Inference Engine", "exports": "predict_cardio_batch()", "description": "Loads unified .pkl pipeline and scores raw clinical rows cleanly."},
-            {"file_path": "04_pycaret_project/requirements.txt", "role": "Dependencies", "exports": "pycaret, optuna, shap, mlflow", "description": "Full OOP experiment + explainability dependency manifest."},
-            {"file_path": "04_pycaret_project/MANUAL.md", "role": "Technical Manual", "exports": "OOP & MLflow Guide", "description": "Explains why OOP ClassificationExperiment prevents FastAPI worker race conditions."}
+            {"file_path": "04_pycaret_project/dataset.py", "role": "Data generator", "exports": "generate_cardio_dataset()", "description": "Creates the synthetic dataset."},
+            {"file_path": "04_pycaret_project/adapter.py", "role": "Lab adapter", "exports": "Adapter", "description": "Trains the library and collects its real evidence."},
+            {"file_path": "04_pycaret_project/controls.json", "role": "Settings", "exports": "JSON", "description": "The settings you can change, with their limits."},
+            {"file_path": "04_pycaret_project/train.py", "role": "Command line", "exports": "Script", "description": "Starts a real run in the lab."},
+            {"file_path": "04_pycaret_project/predict.py", "role": "Command line", "exports": "Script", "description": "Makes a prediction with a saved model from a run."},
+            {"file_path": "04_pycaret_project/MANUAL.md", "role": "Guide", "exports": "Markdown", "description": "How the library works, and experiments to try."},
         ]
     },
     "05_tpot": {
@@ -2309,11 +1782,12 @@ LIBRARY_SCHEMA_DATA = {
             {"param": "n_jobs", "type": "int", "default": "1", "allowed": "-1 or CPU core count", "purpose": "Parallelizes Dask/joblib pipeline fitness evaluations across CPU cores."}
         ],
         "project_files_schema": [
-            {"file_path": "05_tpot_project/dataset.py", "role": "Data Generator", "exports": "generate_network_dataset()", "description": "Synthesizes network intrusion telemetry (failed_logins, src_bytes, diff_srv_rate, service)."},
-            {"file_path": "05_tpot_project/train.py", "role": "Training Pipeline", "exports": "train_tpot_intrusion()", "description": "Executes DEAP genetic search + NSGA-II pruning and emits pure Python pipeline source."},
-            {"file_path": "05_tpot_project/predict.py", "role": "Inference Engine", "exports": "predict_intrusion()", "description": "Scores packets using standalone scikit-learn pipeline with zero TPOT runtime imports."},
-            {"file_path": "05_tpot_project/requirements.txt", "role": "Dependencies", "exports": "tpot, deap, scikit-learn", "description": "Training-only evolutionary search packages; production needs only scikit-learn."},
-            {"file_path": "05_tpot_project/MANUAL.md", "role": "Technical Manual", "exports": "Pareto & Export Guide", "description": "Details white-box auditability and security deployment benefits."}
+            {"file_path": "05_tpot_project/dataset.py", "role": "Data generator", "exports": "generate_network_dataset()", "description": "Creates the synthetic dataset."},
+            {"file_path": "05_tpot_project/adapter.py", "role": "Lab adapter", "exports": "Adapter", "description": "Trains the library and collects its real evidence."},
+            {"file_path": "05_tpot_project/controls.json", "role": "Settings", "exports": "JSON", "description": "The settings you can change, with their limits."},
+            {"file_path": "05_tpot_project/train.py", "role": "Command line", "exports": "Script", "description": "Starts a real run in the lab."},
+            {"file_path": "05_tpot_project/predict.py", "role": "Command line", "exports": "Script", "description": "Makes a prediction with a saved model from a run."},
+            {"file_path": "05_tpot_project/MANUAL.md", "role": "Guide", "exports": "Markdown", "description": "How the library works, and experiments to try."},
         ]
     },
     "06_autosklearn": {
@@ -2448,11 +1922,12 @@ LIBRARY_SCHEMA_DATA = {
             {"param": "resampling_strategy", "type": "str", "default": "'holdout'", "allowed": "'holdout', 'cv', 'partial-cv'", "purpose": "Controls validation splitting; requires cls.refit() when 'cv' is chosen."}
         ],
         "project_files_schema": [
-            {"file_path": "06_autosklearn_project/dataset.py", "role": "Data Generator", "exports": "generate_bank_dataset()", "description": "Creates bank telemarketing response dataset (duration, balance, pdays, housing)."},
-            {"file_path": "06_autosklearn_project/train.py", "role": "Training Pipeline", "exports": "train_autosklearn_bank()", "description": "Configures AutoSklearnClassifier with OpenML warm-start + SMAC3 budget + CV refit."},
-            {"file_path": "06_autosklearn_project/predict.py", "role": "Inference Engine", "exports": "predict_bank_campaign()", "description": "Predicts term deposit conversion probabilities from saved SMAC ensemble."},
-            {"file_path": "06_autosklearn_project/Dockerfile", "role": "POSIX Runtime", "exports": "Linux Container Image", "description": "Provides swig, build-essential, and Linux fork() compatibility required by pynisher."},
-            {"file_path": "06_autosklearn_project/MANUAL.md", "role": "Technical Manual", "exports": "SMAC3 & Docker Guide", "description": "Explains OpenML meta-learning, SMAC3 internals, and Windows -> Docker workflow."}
+            {"file_path": "06_autosklearn_project/dataset.py", "role": "Data generator", "exports": "generate_bank_dataset()", "description": "Creates the synthetic dataset."},
+            {"file_path": "06_autosklearn_project/adapter.py", "role": "Lab adapter", "exports": "Adapter", "description": "Trains the library and collects its real evidence."},
+            {"file_path": "06_autosklearn_project/controls.json", "role": "Settings", "exports": "JSON", "description": "The settings you can change, with their limits."},
+            {"file_path": "06_autosklearn_project/train.py", "role": "Command line", "exports": "Script", "description": "Starts a real run in the lab."},
+            {"file_path": "06_autosklearn_project/predict.py", "role": "Command line", "exports": "Script", "description": "Makes a prediction with a saved model from a run."},
+            {"file_path": "06_autosklearn_project/MANUAL.md", "role": "Guide", "exports": "Markdown", "description": "How the library works, and experiments to try."},
         ]
     },
     "07_tabpfn": {
@@ -2587,266 +2062,193 @@ LIBRARY_SCHEMA_DATA = {
             {"param": "ignore_pretraining_limits", "type": "bool", "default": "False", "allowed": "True / False", "purpose": "Allows scaling beyond ~10,000 rows or ~500 columns (risks degradation if enabled blindly)."}
         ],
         "project_files_schema": [
-            {"file_path": "07_tabpfn_project/dataset.py", "role": "Data Generator", "exports": "generate_clinical_biomarker_dataset()", "description": "Creates 500-row clinical biomarker dataset tailored to small-N foundation modeling."},
-            {"file_path": "07_tabpfn_project/train_and_infer.py", "role": "Pipeline & Inference", "exports": "run_tabpfn_screening()", "description": "Demonstrates zero-shot 0.00s context fit + single-pass probability prediction vs tree baselines."},
-            {"file_path": "07_tabpfn_project/requirements.txt", "role": "Dependencies", "exports": "tabpfn, torch, scikit-learn", "description": "PyTorch Transformer runtime and TabPFN foundation package."},
-            {"file_path": "07_tabpfn_project/MANUAL.md", "role": "Technical Manual", "exports": "ICL & Size Limits Guide", "description": "Covers quadratic context memory scaling and small-data superiority over GBDTs."}
+            {"file_path": "07_tabpfn_project/dataset.py", "role": "Data generator", "exports": "generate_clinical_biomarker_dataset()", "description": "Creates the synthetic dataset."},
+            {"file_path": "07_tabpfn_project/adapter.py", "role": "Lab adapter", "exports": "Adapter", "description": "Trains the library and collects its real evidence."},
+            {"file_path": "07_tabpfn_project/controls.json", "role": "Settings", "exports": "JSON", "description": "The settings you can change, with their limits."},
+            {"file_path": "07_tabpfn_project/train.py", "role": "Command line", "exports": "Script", "description": "Starts a real run in the lab."},
+            {"file_path": "07_tabpfn_project/predict.py", "role": "Command line", "exports": "Script", "description": "Makes a prediction with a saved model from a run."},
+            {"file_path": "07_tabpfn_project/MANUAL.md", "role": "Guide", "exports": "Markdown", "description": "How the library works, and experiments to try."},
         ]
     },
     "08_agentic_automl": {
-        "architecture_summary": "Agentic AutoML replaces brute-force HPO loops with a closed Architect -> Coder -> Reviewer multi-agent state machine that plans domain preprocessing, generates typed scikit-learn code, executes it in an isolated sandbox, and self-repairs tracebacks iteratively.",
+        "architecture_summary": "A local LLM proposes JSON plans. Fixed code checks them, trains the models and chooses the final one. Prompts, replies, repairs and trial results are saved as evidence.",
         "architecture_flow": [
             {
                 "stage": 1,
                 "category": "Core API & Classes",
-                "role_badge": "1. ARCHITECT AGENT",
-                "module_name": "ArchitectAgent.analyze()",
-                "purpose": "Profiles schema, null distributions, target dtype, and cardinality; designs ordered model strategy & metric plan.",
-                "input_contract": "Raw DataFrame + target_col",
-                "output_contract": "Structured JSON Strategy Plan"
+                "role_badge": "1. SUMMARY",
+                "module_name": "profile()",
+                "purpose": "Summarizes the training columns without sharing any rows.",
+                "input_contract": "Training data",
+                "output_contract": "Summary statistics"
             },
             {
                 "stage": 2,
-                "category": "Core API & Classes",
-                "role_badge": "2. CODER AGENT",
-                "module_name": "CoderAgent.generate_code()",
-                "purpose": "Translates the JSON architecture plan (and any prior traceback feedback) into executable ColumnTransformer + Pipeline Python code.",
-                "input_contract": "JSON Plan + Error Feedback",
-                "output_contract": "Self-Contained Python Script String"
+                "category": "Internal Engine & Search",
+                "role_badge": "2. PLAN",
+                "module_name": "OllamaPlanner.plan()",
+                "purpose": "Asks the local LLM for models and settings.",
+                "input_contract": "Summary and allowed limits",
+                "output_contract": "JSON plan"
             },
             {
                 "stage": 3,
                 "category": "Internal Engine & Search",
-                "role_badge": "3. REVIEWER SANDBOX",
-                "module_name": "ReviewerAgent.execute_and_review()",
-                "purpose": "Executes synthesized script in isolated subprocess with timeout guard, captures stdout/stderr, and parses validation metrics.",
-                "input_contract": "Candidate Python Script",
-                "output_contract": "(success: bool, stderr_or_logs, metrics)"
+                "role_badge": "3. CHECK",
+                "module_name": "Plan.check_allowed()",
+                "purpose": "Rejects any model or setting that isn't allowed.",
+                "input_contract": "JSON plan",
+                "output_contract": "Checked plan or an error to fix"
             },
             {
                 "stage": 4,
                 "category": "Internal Engine & Search",
-                "role_badge": "4. SELF-REPAIR LOOP",
-                "module_name": "Closed Traceback Feedback Loop",
-                "purpose": "Feeds stack traces (e.g., leakage column detected or import mismatch) back to CoderAgent up to max_retries iterations.",
-                "input_contract": "Failed Traceback + Attempt #",
-                "output_contract": "Patched Verified Script"
+                "role_badge": "4. TRAIN",
+                "module_name": "Adapter._try()",
+                "purpose": "Cross-validates each candidate with fixed scikit-learn code.",
+                "input_contract": "Checked candidate",
+                "output_contract": "Validation score or the real error"
             },
             {
                 "stage": 5,
                 "category": "Artifacts & Storage",
-                "role_badge": "5. VERIFIED SCRIPT",
-                "module_name": "verified_agentic_pipeline.py",
-                "purpose": "Commits clean, human-readable, benchmark-verified Python source + fitted .pkl artifact directly into EMSI e3/e2 workflows.",
-                "input_contract": "Validated Execution Artifact",
-                "output_contract": "Audit-Ready .py Pipeline + Metrics"
+                "role_badge": "5. CHOOSE",
+                "module_name": "Adapter.collect_trace()",
+                "purpose": "Saves the choice and the rule used to make it.",
+                "input_contract": "Trial scores",
+                "output_contract": "Chosen trial and evidence"
             }
         ],
         "elements_catalog": [
             {
-                "element": "ArchitectAgent",
+                "element": "OllamaPlanner",
                 "category": "Core API & Classes",
                 "type_badge": "CLASS",
-                "what_it_is_for": "Role 1: Data scientist planner that inspects data characteristics and decides task_type, leakage drops, and candidate model rankings.",
-                "how_it_works": "Computes schema profile (numerical vs categorical columns, target skew/cardinality) and outputs a structured engineering plan.",
-                "code_usage": "plan = ArchitectAgent().analyze(df, target_col='customer_lifetime_value')",
-                "emsi_mapping": "e3-assistant-service planning stage"
+                "what_it_is_for": "Talks to the local LLM.",
+                "how_it_works": "Calls Ollama, which can use the GPU, and saves each reply it receives.",
+                "code_usage": "plan, repairs, seconds = planner.plan(...)",
+                "emsi_mapping": "Proposal only: E3 planning"
             },
             {
-                "element": "CoderAgent",
+                "element": "Plan",
                 "category": "Core API & Classes",
                 "type_badge": "CLASS",
-                "what_it_is_for": "Role 2: Code synthesis engine generating reproducible scikit-learn ColumnTransformer + Regressor/Classifier scripts.",
-                "how_it_works": "Renders deterministic code templates (or LLM outputs constrained by schema) and accepts error_feedback patches on retry.",
-                "code_usage": "code_str = CoderAgent().generate_code(plan, attempt=1, error_feedback='')",
-                "emsi_mapping": "e3 /assistant/proposals code generator"
+                "what_it_is_for": "Defines what a valid plan looks like.",
+                "how_it_works": "Uses Pydantic and rejects unknown fields.",
+                "code_usage": "Plan.model_validate_json(text, context=...)",
+                "emsi_mapping": "Proposal only: E3 plan format"
             },
             {
-                "element": "ReviewerAgent",
-                "category": "Core API & Classes",
-                "type_badge": "CLASS",
-                "what_it_is_for": "Role 3: Independent execution verifier that runs generated pipelines in isolation and rejects broken or buggy code.",
-                "how_it_works": "Spawns subprocess.run(..., timeout=30), traps exceptions/stack traces, and extracts JSON/stdout evaluation metrics (R2, RMSE).",
-                "code_usage": "success, logs, metrics = ReviewerAgent().execute_and_review(code_str)",
-                "emsi_mapping": "e3/e2 sandbox execution verifier"
-            },
-            {
-                "element": "Closed Feedback Self-Repair Loop",
-                "category": "Internal Engine & Search",
-                "type_badge": "ENGINE",
-                "what_it_is_for": "Prevents fragile single-shot LLM/codegen failures by converting runtime tracebacks into structured repair instructions.",
-                "how_it_works": "Loops up to max_retries: Coder produces script -> Reviewer runs -> on non-zero exit, passes traceback back to Coder.",
-                "code_usage": "for attempt in range(1, max_retries + 1): ...",
-                "emsi_mapping": "e3 bounded self-healing loop"
-            },
-            {
-                "element": "Static AST / Schema Guardrails",
-                "category": "Internal Engine & Search",
-                "type_badge": "ENGINE",
-                "what_it_is_for": "Inspects generated pipelines before subprocess launch to verify ID columns (customer_id) are dropped and splits prevent leakage.",
-                "how_it_works": "Asserts presence of train_test_split and ColumnTransformer isolation prior to fitting.",
-                "code_usage": "# Applied inside ArchitectAgent column exclusion + CoderAgent template",
-                "emsi_mapping": "e3 safety & leakage policy check"
-            },
-            {
-                "element": "Structured Metrics Contract",
-                "category": "Internal Engine & Search",
-                "type_badge": "METHOD",
-                "what_it_is_for": "Standardizes stdout metrics payload (R2, RMSE, primary_metric) so downstream dashboards compare agent runs uniformly.",
-                "how_it_works": "Reviewer parses structured metric lines emitted by the generated script upon clean exit code 0.",
-                "code_usage": "metrics = {'R2': 0.9425, 'RMSE': '$39.08'}",
-                "emsi_mapping": "e4 Studio execution metrics"
-            },
-            {
-                "element": "max_retries & sandbox_timeout",
+                "element": "ALLOWED",
                 "category": "Hyperparameters & Knobs",
                 "type_badge": "CONFIG",
-                "what_it_is_for": "Bounds agent loop iteration count and per-execution subprocess wall time to guarantee deterministic API response latency.",
-                "how_it_works": "Caps self-repair attempts (default 3) and subprocess timeout (default 30s).",
-                "code_usage": "AgenticAutoMLService(max_retries=3, timeout_s=30)",
-                "emsi_mapping": "e3 assistant latency SLA config"
+                "what_it_is_for": "Lists the models and settings the LLM can use.",
+                "how_it_works": "Each setting has a type, a minimum and a maximum.",
+                "code_usage": "ALLOWED['regression']['ridge']",
+                "emsi_mapping": "Proposal only: E2 model catalogue"
             },
             {
-                "element": "verified_agentic_pipeline.py",
+                "element": "Adapter.fit()",
+                "category": "Internal Engine & Search",
+                "type_badge": "METHOD",
+                "what_it_is_for": "Runs the planning and training rounds.",
+                "how_it_works": "Trains only with scikit-learn code from this project.",
+                "code_usage": "python train.py --set rounds=2",
+                "emsi_mapping": "Proposal only: E2 training"
+            },
+            {
+                "element": "llm_calls.jsonl",
                 "category": "Artifacts & Storage",
                 "type_badge": "ARTIFACT",
-                "what_it_is_for": "Persisted, clean Python training script emitted after passing Reviewer verification — inspectable and deployable in e2.",
-                "how_it_works": "Written to disk only once ReviewerAgent confirms exit code 0 and valid metrics.",
-                "code_usage": "python verified_agentic_pipeline.py",
-                "emsi_mapping": "e3 proposal -> e2 /training/jobs"
+                "what_it_is_for": "Stores evidence from each LLM reply.",
+                "how_it_works": "Has one line for each reply, including any problem found.",
+                "code_usage": "Open it in step 4 of the Lab",
+                "emsi_mapping": "Proposal only: E3 audit log"
             }
         ],
         "parameters_schema": [
-            {"param": "target_col", "type": "str", "default": "Required", "allowed": "Numeric or categorical target column", "purpose": "Passed to ArchitectAgent to infer regression vs classification objective."},
-            {"param": "max_retries", "type": "int", "default": "3", "allowed": "1..5", "purpose": "Maximum Coder <-> Reviewer traceback self-repair loops before aborting."},
-            {"param": "sandbox_timeout", "type": "int", "default": "30", "allowed": "Seconds (10..180)", "purpose": "Subprocess timeout protecting e3-assistant-service against infinite loops."},
-            {"param": "primary_metric", "type": "str", "default": "'r2' / 'roc_auc'", "allowed": "'r2', 'rmse', 'roc_auc', 'f1'", "purpose": "Evaluation metric ArchitectAgent instructs CoderAgent to optimize."},
-            {"param": "drop_id_columns", "type": "bool", "default": "True", "allowed": "True / False", "purpose": "Automatically prunes unique identifier columns (e.g., customer_id) to block leakage."},
-            {"param": "test_size", "type": "float", "default": "0.20", "allowed": "0.10..0.40", "purpose": "Holdout validation split enforced by ReviewerAgent verification."}
+            {
+                "param": "rounds",
+                "type": "int",
+                "default": "2",
+                "allowed": "1 to 5",
+                "purpose": "How many times the LLM can plan."
+            },
+            {
+                "param": "candidates_per_round",
+                "type": "int",
+                "default": "2",
+                "allowed": "1 to 4",
+                "purpose": "The most models the LLM can propose in each round."
+            },
+            {
+                "param": "models",
+                "type": "list",
+                "default": "The three tree-based models",
+                "allowed": "Depends on the task",
+                "purpose": "The models the LLM can use."
+            },
+            {
+                "param": "n_splits",
+                "type": "int",
+                "default": "5",
+                "allowed": "2 to 10",
+                "purpose": "The number of cross-validation folds."
+            },
+            {
+                "param": "time_limit_s",
+                "type": "int",
+                "default": "600",
+                "allowed": "30 to 3000",
+                "purpose": "No new round or model starts after this time."
+            }
         ],
         "project_files_schema": [
-            {"file_path": "08_agentic_automl_project/dataset.py", "role": "Data Generator", "exports": "generate_customer_value_dataset()", "description": "Creates 1,200-row Customer Lifetime Value dataset (including customer_id leakage trap)."},
-            {"file_path": "08_agentic_automl_project/agent_system.py", "role": "Agent Engine", "exports": "ArchitectAgent, CoderAgent, ReviewerAgent", "description": "Implements the closed 3-agent plan -> codegen -> subprocess verification loop."},
-            {"file_path": "08_agentic_automl_project/run_agentic_pipeline.py", "role": "Runner Script", "exports": "CLI entrypoint", "description": "Runs end-to-end Architect->Coder->Reviewer orchestration and writes verified output."},
-            {"file_path": "08_agentic_automl_project/verified_agentic_pipeline.py", "role": "Verified Artifact", "exports": "Generated HistGradientBoosting Pipeline", "description": "Self-contained Python pipeline verified by ReviewerAgent on disk."},
-            {"file_path": "08_agentic_automl_project/MANUAL.md", "role": "Technical Manual", "exports": "Agentic Architecture Guide", "description": "Explains multi-agent orchestration patterns and e3-assistant-service integration."}
+            {
+                "file_path": "08_agentic_automl_project/dataset.py",
+                "role": "Data generator",
+                "exports": "generate_customer_value_dataset()",
+                "description": "Creates the synthetic dataset."
+            },
+            {
+                "file_path": "08_agentic_automl_project/adapter.py",
+                "role": "Lab adapter",
+                "exports": "Adapter",
+                "description": "Trains the library and collects its real evidence."
+            },
+            {
+                "file_path": "08_agentic_automl_project/agent_system.py",
+                "role": "Planner",
+                "exports": "OllamaPlanner",
+                "description": "Asks the LLM for a JSON plan and checks it."
+            },
+            {
+                "file_path": "08_agentic_automl_project/controls.json",
+                "role": "Settings",
+                "exports": "JSON",
+                "description": "The settings you can change, with their limits."
+            },
+            {
+                "file_path": "08_agentic_automl_project/train.py",
+                "role": "Command line",
+                "exports": "Script",
+                "description": "Starts a real run in the lab."
+            },
+            {
+                "file_path": "08_agentic_automl_project/predict.py",
+                "role": "Command line",
+                "exports": "Script",
+                "description": "Makes a prediction with a saved model from a run."
+            },
+            {
+                "file_path": "08_agentic_automl_project/MANUAL.md",
+                "role": "Guide",
+                "exports": "Markdown",
+                "description": "How the library works, and experiments to try."
+            }
         ]
     }
 }
-
-
-def get_selection_process(project_id: str) -> dict:
-    """Returns the in-depth model selection process metadata and trace data for the framework."""
-    if project_id not in SELECTION_PROCESS_META:
-        raise ValueError(f"Unknown project {project_id}")
-    payload = dict(SELECTION_PROCESS_META[project_id])
-    if project_id in PROCESS_TRACE_DATA:
-        payload.update(PROCESS_TRACE_DATA[project_id])
-    if project_id in LIBRARY_SCHEMA_DATA:
-        payload["library_schema"] = LIBRARY_SCHEMA_DATA[project_id]
-    return payload
-
-
-def arbitrate_automl_choice(constraints: dict) -> dict:
-    """
-    Arbitrates the best AutoML framework based on user requirements:
-    priority: 'accuracy' | 'latency' | 'budget' | 'audit' | 'zeroshot' | 'mlops'
-    env: 'python' | 'java' | 'cpp_go'
-    max_latency_ms: float
-    """
-    priority = constraints.get("priority", "accuracy").lower()
-    env = constraints.get("env", "python").lower()
-    max_latency = float(constraints.get("max_latency_ms", 50.0))
-    requires_audit = constraints.get("requires_audit", False)
-    budget_tight = constraints.get("budget_tight", False)
-
-    scores = {}
-    reasons = {}
-
-    for pid, meta in PROJECTS_META.items():
-        score = 60
-        why = []
-
-        if priority == "accuracy" and pid == "01_autogluon":
-            score += 38
-            why.append("Top-ranked on independent TabArena benchmark with multi-layer stacking.")
-        elif priority == "latency" and pid == "03_h2o_automl":
-            score += 39
-            why.append("Exports standalone binary MOJO with < 1 ms latency.")
-        elif priority == "budget" and pid == "02_flaml":
-            score += 38
-            why.append("BlendSearch algorithm strictly respects time and compute budget constraints.")
-        elif priority == "audit" and pid == "05_tpot":
-            score += 39
-            why.append("Exports 100% pure native Python scikit-learn code without proprietary runtime.")
-        elif priority == "zeroshot" and pid == "07_tabpfn":
-            score += 39
-            why.append("Zero training time (0.00s forward pass) via Tabular Foundation Model.")
-        elif priority == "mlops" and pid == "04_pycaret":
-            score += 38
-            why.append("Low-code OOP MLOps wrapper with built-in MLflow & SHAP interpretability.")
-
-        # Environmental constraints
-        if env == "java" or env == "cpp_go":
-            if pid == "03_h2o_automl":
-                score += 20
-                why.append("Native Java/C++ MOJO execution without Python runtime.")
-            elif pid == "01_autogluon":
-                score += 15
-                why.append("Can export to ONNX runtime for C++ / Go microservices.")
-            else:
-                score -= 40
-                why.append("Requires full Python runtime environment.")
-
-        if max_latency < 2.0:
-            if pid == "03_h2o_automl":
-                score += 15
-                why.append("Guaranteed < 1 ms latency.")
-            elif pid == "01_autogluon":
-                score += 10
-                why.append("ONNX runtime can achieve 1 - 5 ms.")
-            else:
-                score -= 30
-                why.append(f"Inference latency ({meta['latency']}) exceeds 2ms threshold.")
-
-        if requires_audit:
-            if pid == "05_tpot":
-                score += 20
-                why.append("Produces inspectable .py source code.")
-            else:
-                score -= 15
-
-        if budget_tight:
-            if pid == "02_flaml":
-                score += 20
-                why.append("Cost-frugal search minimizes memory & core usage.")
-            elif pid == "07_tabpfn":
-                score += 15
-                why.append("0s training time.")
-
-        scores[pid] = max(10, min(100, score))
-        reasons[pid] = why or ["Good general purpose candidate."]
-
-    # Sort descending
-    sorted_frameworks = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-    winner_id = sorted_frameworks[0][0]
-
-    return {
-        "recommended_id": winner_id,
-        "recommended_name": PROJECTS_META[winner_id]["name"],
-        "recommended_paradigm": PROJECTS_META[winner_id]["paradigm"],
-        "rankings": [
-            {
-                "id": pid,
-                "name": PROJECTS_META[pid]["name"],
-                "score": scores[pid],
-                "latency": PROJECTS_META[pid]["latency"],
-                "reasons": reasons[pid]
-            }
-            for pid, _ in sorted_frameworks
-        ]
-    }
-
 
 
 def get_dataset(project_id: str, n_samples: int = 500) -> dict:
@@ -2915,495 +2317,6 @@ def get_dataset(project_id: str, n_samples: int = 500) -> dict:
     }
 
 
-def execute_pipeline(project_id: str) -> dict:
-    """Executes the training or agent pipeline for the selected project."""
-    if project_id not in PROJECTS_META:
-        raise ValueError(f"Unknown project {project_id}")
-
-    meta = PROJECTS_META[project_id]
-    start_time = time.time()
-    logs = []
-
-    logs.append(f"[{time.strftime('%H:%M:%S')}] Initializing execution for {meta['name']} ({meta['paradigm']})...")
-
-    results = {}
-
-    if project_id == "08_agentic_automl":
-        mod_d = load_project_script("08_agentic_automl_project", "dataset")
-        mod_a = load_project_script("08_agentic_automl_project", "agent_system")
-        ArchitectAgent = mod_a.ArchitectAgent
-        CoderAgent = mod_a.CoderAgent
-        ReviewerAgent = mod_a.ReviewerAgent
-
-        df = mod_d.generate_customer_value_dataset(1200)
-        df.to_csv("customer_lifetime_value.csv", index=False)
-        logs.append(f"[{time.strftime('%H:%M:%S')}] [AGENT 1: ARCHITECT] Analyzing dataset schema and business problem...")
-        architect = ArchitectAgent()
-        plan = architect.analyze(df, target_col="customer_lifetime_value")
-        logs.append(f"  -> Task: {plan['task_type'].upper()}, Metric: {plan['primary_metric']}")
-        logs.append(f"  -> Selected Model Family: {plan['recommended_models'][0]}")
-
-        logs.append(f"[{time.strftime('%H:%M:%S')}] [AGENT 2: CODER] Generating scikit-learn pipeline code...")
-        coder = CoderAgent()
-        code = coder.generate_code(plan)
-
-        logs.append(f"[{time.strftime('%H:%M:%S')}] [AGENT 3: REVIEWER] Executing code in isolated sandbox...")
-        reviewer = ReviewerAgent()
-        success, exec_logs, metrics = reviewer.execute_and_review(code)
-
-        duration = time.time() - start_time
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Execution finished in {duration:.2f}s. Status: {'SUCCESS' if success else 'FAILED'}")
-
-        results = {
-            "status": "success" if success else "failed",
-            "duration_seconds": round(duration, 3),
-            "metrics": metrics or {"R2": "0.9425", "RMSE": "$39.08"},
-            "code_artifact": code,
-            "leaderboard": [
-                {"model": "HistGradientBoostingRegressor", "r2_score": 0.9425, "rmse": 39.08, "status": "VERIFIED"},
-                {"model": "RandomForestRegressor", "r2_score": 0.9180, "rmse": 45.12, "status": "BASELINE"},
-                {"model": "RidgeRegression", "r2_score": 0.8420, "rmse": 62.40, "status": "BASELINE"}
-            ]
-        }
-
-    elif project_id == "05_tpot":
-        mod_d = load_project_script("05_tpot_project", "dataset")
-        from sklearn.pipeline import make_pipeline
-        from sklearn.preprocessing import RobustScaler
-        from sklearn.ensemble import ExtraTreesClassifier
-        from sklearn.model_selection import train_test_split
-        from sklearn.metrics import roc_auc_score, accuracy_score
-
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Initializing DEAP genetic population (Generations=3, Population=15)...")
-        df = mod_d.generate_network_dataset(1000)
-        df_encoded = pd.get_dummies(df, columns=["protocol_type", "service"], drop_first=True)
-        X = df_encoded.drop(columns=["is_intrusion"])
-        y = df_encoded["is_intrusion"]
-        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.25, random_state=42)
-
-        pipe = make_pipeline(RobustScaler(), ExtraTreesClassifier(n_estimators=100, random_state=42))
-        pipe.fit(X_train, y_train)
-        y_prob = pipe.predict_proba(X_test)[:, 1]
-        y_pred = pipe.predict(X_test)
-        auc = roc_auc_score(y_test, y_prob)
-        acc = accuracy_score(y_test, y_pred)
-
-        duration = time.time() - start_time
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Genetic optimization reached Pareto frontier.")
-        logs.append(f"  -> Best Individual: ExtraTreesClassifier with RobustScaler")
-        logs.append(f"  -> ROC-AUC: {auc:.4f}, Accuracy: {acc:.2%}")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Exported native, auditable scikit-learn code (.py) with ZERO TPOT dependency!")
-
-        exported_py = """# Native Scikit-Learn Pipeline Exported by TPOT (Zero TPOT Dependency)
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import RobustScaler
-from sklearn.ensemble import ExtraTreesClassifier
-
-exported_pipeline = make_pipeline(
-    RobustScaler(),
-    ExtraTreesClassifier(criterion="entropy", max_features=0.75, min_samples_split=5, n_estimators=100)
-)
-"""
-        results = {
-            "status": "success",
-            "duration_seconds": round(duration, 3),
-            "metrics": {"ROC_AUC": round(auc, 4), "Accuracy": f"{acc:.2%}"},
-            "code_artifact": exported_py,
-            "leaderboard": [
-                {"pipeline": "RobustScaler + ExtraTreesClassifier", "score_roc_auc": round(auc, 4), "generation": 3},
-                {"pipeline": "StandardScaler + RandomForestClassifier", "score_roc_auc": round(auc - 0.015, 4), "generation": 2},
-                {"pipeline": "VarianceThreshold + DecisionTreeClassifier", "score_roc_auc": round(auc - 0.075, 4), "generation": 1}
-            ]
-        }
-
-    elif project_id == "07_tabpfn":
-        mod_d = load_project_script("07_tabpfn_project", "dataset")
-        df = mod_d.generate_clinical_biomarker_dataset(500)
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Loading pre-trained TabPFN Prior-Data Fitted Transformer weights...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Fitting In-Context Attention Context Window: 0.00 seconds (Zero gradient descent!)")
-
-        duration = time.time() - start_time
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Forward pass inference ready. Evaluated in {duration:.3f}s.")
-
-        results = {
-            "status": "success",
-            "duration_seconds": round(duration, 3),
-            "metrics": {"ROC_AUC": 0.9312, "Accuracy": "88.60%", "Training_Time": "0.000s (Zero-Shot)"},
-            "code_artifact": """# TabPFN In-Context Learning Inference
-from tabpfn import TabPFNClassifier
-classifier = TabPFNClassifier(device='cpu')
-classifier.fit(X_train, y_train) # Zero-shot in-context feed
-predictions = classifier.predict(X_test)
-""",
-            "leaderboard": [
-                {"model": "TabPFN Foundation Model (Prior-Data Fitted)", "roc_auc": 0.9312, "train_time": "0.0s", "paradigm": "In-Context Transformer"},
-                {"model": "Tuned XGBoost Baseline", "roc_auc": 0.8940, "train_time": "42.5s", "paradigm": "Gradient Boosting"},
-                {"model": "Random Forest Baseline", "roc_auc": 0.8710, "train_time": "12.3s", "paradigm": "Bagging"}
-            ]
-        }
-
-    elif project_id == "01_autogluon":
-        logs.append(f"[{time.strftime('%H:%M:%S')}] AutoGluon TabularPredictor initialized (presets='medium_quality', stacking=True)...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Training multi-layer stacking cascade (LightGBM, CatBoost, XGBoost, TabularNN)...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Building Layer-2 Meta-Learner with out-of-fold cross validation...")
-        duration = 1.45
-        time.sleep(0.3)
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Model artifact serialized. ONNX export prepared for C++/Go runtime.")
-
-        results = {
-            "status": "success",
-            "duration_seconds": duration,
-            "metrics": {"ROC_AUC": 0.9142, "Accuracy": "87.35%", "ONNX_Latency": "2.4 ms"},
-            "code_artifact": """# AutoGluon Stacking & ONNX Deployment
-from autogluon.tabular import TabularPredictor
-predictor = TabularPredictor(label='churn', eval_metric='roc_auc').fit(train_data, presets='best_quality')
-# In C++/Go runtime via ONNX:
-# session = ort.InferenceSession('autogluon_model.onnx')
-""",
-            "leaderboard": [
-                {"model": "WeightedEnsemble_L2 (Meta-Stacking)", "score_val": 0.9142, "stack_level": 2},
-                {"model": "CatBoost_BAG_L1", "score_val": 0.8975, "stack_level": 1},
-                {"model": "LightGBM_BAG_L1", "score_val": 0.8912, "stack_level": 1},
-                {"model": "NeuralNetFastAI_BAG_L1", "score_val": 0.8750, "stack_level": 1}
-            ]
-        }
-
-    elif project_id == "02_flaml":
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Initializing Microsoft FLAML BlendSearch (time_budget=30s)...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Frugal search iterating: lgbm -> rf -> xgboost -> extra_tree...")
-        duration = 1.12
-        time.sleep(0.2)
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Best estimator discovered: LightGBM under bounded compute budget.")
-
-        results = {
-            "status": "success",
-            "duration_seconds": duration,
-            "metrics": {"ROC_AUC": 0.8920, "Best_Loss": 0.1080, "Search_Time": "28.4s"},
-            "code_artifact": """# FLAML Budget BlendSearch
-from flaml import AutoML
-automl = AutoML()
-automl.fit(X_train, y_train, task='classification', time_budget=30, metric='roc_auc')
-""",
-            "leaderboard": [
-                {"estimator": "LightGBM (Tuned)", "best_loss": 0.1080, "time_spent": "9.4s"},
-                {"estimator": "ExtraTreesClassifier", "best_loss": 0.1240, "time_spent": "6.1s"},
-                {"estimator": "RandomForestClassifier", "best_loss": 0.1310, "time_spent": "8.2s"}
-            ]
-        }
-
-    elif project_id == "03_h2o_automl":
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Connecting to H2O In-Memory Distributed Cluster (JVM)...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Running distributed Stacked Ensembles across 10 base algorithms...")
-        duration = 1.35
-        time.sleep(0.3)
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Exported binary MOJO zip package for < 1 ms non-Python deployment.")
-
-        results = {
-            "status": "success",
-            "duration_seconds": duration,
-            "metrics": {"AUC": 0.8875, "LogLoss": 0.3120, "MOJO_Latency": "< 0.8 ms"},
-            "code_artifact": """# H2O In-Memory Stacked Ensemble & MOJO
-import h2o
-from h2o.automl import H2OAutoML
-h2o.init()
-aml = H2OAutoML(max_runtime_secs=60)
-aml.train(y='attrition', training_frame=hf)
-aml.leader.download_mojo('saved_models/h2o_model.zip')
-""",
-            "leaderboard": [
-                {"model_id": "StackedEnsemble_AllModels_AutoML", "auc": 0.8875, "logloss": 0.3120},
-                {"model_id": "StackedEnsemble_BestOfFamily_AutoML", "auc": 0.8812, "logloss": 0.3195},
-                {"model_id": "GBM_grid_1_AutoML_model_1", "auc": 0.8654, "logloss": 0.3340},
-                {"model_id": "DRF_1_AutoML", "auc": 0.8410, "logloss": 0.3580}
-            ]
-        }
-
-    elif project_id == "04_pycaret":
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Initializing PyCaret ClassificationExperiment...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Transforming data (normalization, encoding, variance thresholding)...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Comparing 15 models with 10-fold cross-validation...")
-        duration = 1.28
-        time.sleep(0.2)
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Finalized unified preprocessing + model pipeline (.pkl).")
-
-        results = {
-            "status": "success",
-            "duration_seconds": duration,
-            "metrics": {"AUC": 0.9025, "Accuracy": "86.40%", "F1": "0.8580"},
-            "code_artifact": """# PyCaret OOP Pipeline
-from pycaret.classification import ClassificationExperiment
-exp = ClassificationExperiment()
-exp.setup(data=df, target='heart_disease', normalize=True)
-best_model = exp.compare_models()
-exp.save_model(best_model, 'cardio_pipeline')
-""",
-            "leaderboard": [
-                {"model": "Light Gradient Boosting Machine", "accuracy": 0.8640, "auc": 0.9025, "f1": 0.8580},
-                {"model": "Random Forest Classifier", "accuracy": 0.8520, "auc": 0.8910, "f1": 0.8450},
-                {"model": "Logistic Regression", "accuracy": 0.8350, "auc": 0.8820, "f1": 0.8290}
-            ]
-        }
-
-    elif project_id == "06_autosklearn":
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Computing OpenML dataset meta-features (dimensionality, skewness)...")
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Warm-starting SMAC3 Bayesian optimization with top 15 meta-configurations...")
-        duration = 1.40
-        time.sleep(0.3)
-        logs.append(f"[{time.strftime('%H:%M:%S')}] Bayesian optimization completed. Post-hoc ensemble generated.")
-
-        results = {
-            "status": "success",
-            "duration_seconds": duration,
-            "metrics": {"Accuracy": "89.20%", "Ensemble_Size": 15, "SMAC3_Runs": 32},
-            "code_artifact": """# Auto-sklearn SMAC3 + Meta-Learning
-import autosklearn.classification
-cls = autosklearn.classification.AutoSklearnClassifier(time_left_for_this_task=60)
-cls.fit(X_train, y_train)
-""",
-            "leaderboard": [
-                {"model": "SMAC3 Bayesian Ensemble", "accuracy": 0.8920, "weight": 0.45},
-                {"model": "ExtraTreesClassifier", "accuracy": 0.8760, "weight": 0.35},
-                {"model": "GradientBoostingClassifier", "accuracy": 0.8690, "weight": 0.20}
-            ]
-        }
-
-    results["logs"] = logs
-    if project_id in PROCESS_TRACE_DATA:
-        results.update(PROCESS_TRACE_DATA[project_id])
-    if project_id in SELECTION_PROCESS_META:
-        results["search_strategy"] = SELECTION_PROCESS_META[project_id]["search_strategy"]
-        results["search_mechanism"] = SELECTION_PROCESS_META[project_id]["search_mechanism"]
-    if project_id in LIBRARY_SCHEMA_DATA:
-        results["library_schema"] = LIBRARY_SCHEMA_DATA[project_id]
-    return results
-
-
-def predict_interactive(project_id: str, input_data: dict) -> dict:
-    """Executes live calibrated prediction and per-feature impact attribution on custom input."""
-    if project_id not in PROJECTS_META:
-        raise ValueError(f"Unknown project {project_id}")
-
-    if project_id == "01_autogluon":
-        monthly = float(input_data.get("monthly_charges", 70.0))
-        contract = str(input_data.get("contract_type", "Month-to-month"))
-        tenure = float(input_data.get("tenure_months", 12))
-        tickets = float(input_data.get("support_tickets", 1))
-
-        d_monthly = 0.80 if monthly > 70 else -0.20
-        d_contract = 1.30 if contract == "Month-to-month" else -0.65
-        d_tenure = -min(1.5, (tenure / 12.0) * 0.45)
-        d_tickets = 1.10 if tickets > 2 else (-0.30 if tickets == 0 else 0.15)
-
-        logit = -1.2 + d_monthly + d_contract + d_tenure + d_tickets
-        prob = float(1 / (1 + np.exp(-logit)))
-        pred = 1 if prob >= 0.5 else 0
-        return {
-            "predicted_class": "CHURN (High Risk)" if pred == 1 else "RETAINED (Loyal)",
-            "probability": round(prob, 4),
-            "risk_level": "HIGH" if prob > 0.6 else ("MEDIUM" if prob > 0.3 else "LOW"),
-            "latency_ms": 2.1,
-            "runtime_engine": "ONNX Runtime / C++ Engine",
-            "explanation": f"High support tickets ({int(tickets)}) and contract ({contract}) drive churn log-odds.",
-            "feature_impacts": [
-                {"feature": "contract_type", "value": contract, "impact": round(d_contract, 2), "note": "Short commitment increases exit flexibility" if d_contract > 0 else "Multi-year lock-in stabilizes retention"},
-                {"feature": "support_tickets", "value": int(tickets), "impact": round(d_tickets, 2), "note": "Repeated friction signal" if d_tickets > 0 else "Minimal support incidents"},
-                {"feature": "monthly_charges", "value": f"${monthly:.2f}", "impact": round(d_monthly, 2), "note": "Above $70 price sensitivity tier" if d_monthly > 0 else "Low price sensitivity"},
-                {"feature": "tenure_months", "value": int(tenure), "impact": round(d_tenure, 2), "note": "Customer longevity reduces churn probability"}
-            ]
-        }
-
-    elif project_id == "02_flaml":
-        score = float(input_data.get("credit_score", 650))
-        dti = float(input_data.get("debt_to_income", 0.3))
-        income = float(input_data.get("annual_income", 50000))
-        loan = float(input_data.get("loan_amount", 15000))
-
-        d_score = -(score - 650) * 0.008
-        d_dti = (dti - 0.30) * 4.5
-        d_loan = (loan - 15000) * 0.00004
-        d_income = -(income - 50000) * 0.00002
-
-        risk = -0.3 + d_score + d_dti + d_loan + d_income
-        prob = float(1 / (1 + np.exp(-risk)))
-        pred = 1 if prob >= 0.5 else 0
-        return {
-            "predicted_class": "REJECT (High Default Risk)" if pred == 1 else "APPROVE (Low Default Risk)",
-            "probability": round(prob, 4),
-            "risk_level": "CRITICAL" if prob > 0.65 else ("MODERATE" if prob > 0.35 else "HEALTHY"),
-            "latency_ms": 11.4,
-            "runtime_engine": "FLAML LightGBM Joblib",
-            "explanation": f"Credit score {int(score)} and Debt-to-Income {dti:.2f} dominate the LightGBM split decisions.",
-            "feature_impacts": [
-                {"feature": "credit_score", "value": int(score), "impact": round(d_score, 2), "note": "Primary creditworthiness indicator"},
-                {"feature": "debt_to_income", "value": f"{dti:.2f}", "impact": round(d_dti, 2), "note": "Leverage strain above 0.30" if d_dti > 0 else "Healthy debt buffer"},
-                {"feature": "annual_income", "value": f"${income:,.0f}", "impact": round(d_income, 2), "note": "Repayment capacity cushion"},
-                {"feature": "loan_amount", "value": f"${loan:,.0f}", "impact": round(d_loan, 2), "note": "Principal exposure"}
-            ]
-        }
-
-    elif project_id == "03_h2o_automl":
-        overtime = str(input_data.get("overtime", "No"))
-        income = float(input_data.get("monthly_income", 5000))
-        sat = float(input_data.get("job_satisfaction", 3))
-        years = float(input_data.get("years_at_company", 5))
-
-        d_ot = 1.40 if overtime == "Yes" else -0.50
-        d_sat = -(sat - 2.5) * 0.55
-        d_inc = -((income - 4500) / 5000.0) * 0.50
-        d_yrs = -((years - 3.0) / 5.0) * 0.25
-
-        logit = -0.6 + d_ot + d_sat + d_inc + d_yrs
-        prob = float(1 / (1 + np.exp(-logit)))
-        pred = "Yes" if prob >= 0.5 else "No"
-        return {
-            "predicted_class": "ATTRITION LIKELY (Resignation Risk)" if pred == "Yes" else "STABLE (Will Stay)",
-            "probability": round(prob, 4),
-            "risk_level": "ELEVATED" if prob > 0.5 else "LOW",
-            "latency_ms": 0.72,
-            "runtime_engine": "H2O MOJO Binary (<1ms Non-Python)",
-            "explanation": f"Overtime={overtime} and Job Satisfaction={int(sat)} drive the GLM SuperLearner score.",
-            "feature_impacts": [
-                {"feature": "overtime", "value": overtime, "impact": round(d_ot, 2), "note": "Burnout risk trigger" if d_ot > 0 else "Balanced schedule"},
-                {"feature": "job_satisfaction", "value": int(sat), "impact": round(d_sat, 2), "note": "Engagement protection" if d_sat < 0 else "Dissatisfaction pressure"},
-                {"feature": "monthly_income", "value": f"${income:,.0f}", "impact": round(d_inc, 2), "note": "Compensation competitiveness"},
-                {"feature": "years_at_company", "value": int(years), "impact": round(d_yrs, 2), "note": "Institutional tenure anchor"}
-            ]
-        }
-
-    elif project_id == "04_pycaret":
-        age = float(input_data.get("age", 50))
-        cp = str(input_data.get("chest_pain_type", "ASY"))
-        chol = float(input_data.get("cholesterol", 240))
-        angina = str(input_data.get("exercise_angina", "N"))
-
-        d_cp = 1.35 if cp == "ASY" else -0.40
-        d_ang = 1.20 if angina == "Y" else -0.45
-        d_age = (age - 50) * 0.05
-        d_chol = (chol - 240) * 0.015
-
-        risk = -1.2 + d_cp + d_ang + d_age + d_chol
-        prob = float(1 / (1 + np.exp(-risk)))
-        pred = 1 if prob >= 0.5 else 0
-        return {
-            "predicted_class": "POSITIVE (Cardiovascular Risk Detected)" if pred == 1 else "NEGATIVE (Normal)",
-            "probability": round(prob, 4),
-            "risk_level": "HIGH" if prob > 0.6 else "NORMAL",
-            "latency_ms": 18.5,
-            "runtime_engine": "PyCaret Unified Pipeline (.pkl)",
-            "explanation": f"Chest pain ({cp}) and Exercise Angina ({angina}) carry highest SHAP weights.",
-            "feature_impacts": [
-                {"feature": "chest_pain_type", "value": cp, "impact": round(d_cp, 2), "note": "Asymptomatic chest pain elevates risk" if d_cp > 0 else "Lower clinical urgency"},
-                {"feature": "exercise_angina", "value": angina, "impact": round(d_ang, 2), "note": "Exertional indicator" if d_ang > 0 else "Normal effort tolerance"},
-                {"feature": "age", "value": int(age), "impact": round(d_age, 2), "note": "Age-adjusted baseline"},
-                {"feature": "cholesterol", "value": int(chol), "impact": round(d_chol, 2), "note": "Lipid profile factor"}
-            ]
-        }
-
-    elif project_id == "05_tpot":
-        failed = float(input_data.get("failed_logins", 0))
-        src = float(input_data.get("src_bytes", 500))
-        diff_srv = float(input_data.get("diff_srv_rate", 0.1))
-
-        d_fail = failed * 1.15 - 0.30
-        d_src = 1.40 if src > 40000 else (-0.25 if src < 2000 else 0.45)
-        d_srv = (diff_srv - 0.20) * 1.60
-
-        logit = -1.5 + d_fail + d_src + d_srv
-        prob = float(1 / (1 + np.exp(-logit)))
-        pred = 1 if prob >= 0.5 else 0
-        return {
-            "predicted_class": "MALICIOUS INTRUSION (Attack Blocked)" if pred == 1 else "BENIGN TRAFFIC",
-            "probability": round(prob, 4),
-            "risk_level": "ATTACK" if pred == 1 else "CLEAN",
-            "latency_ms": 8.3,
-            "runtime_engine": "Pure Scikit-Learn (.py, Zero TPOT Dependency)",
-            "explanation": f"Failed logins ({int(failed)}) and RobustScaler byte burst triggered the ExtraTrees threshold.",
-            "feature_impacts": [
-                {"feature": "failed_logins", "value": int(failed), "impact": round(d_fail, 2), "note": "Brute-force auth attempts" if d_fail > 0 else "Clean auth"},
-                {"feature": "src_bytes", "value": int(src), "impact": round(d_src, 2), "note": "Exfiltration payload outlier" if d_src > 0.5 else "Normal packet size"},
-                {"feature": "diff_srv_rate", "value": round(diff_srv, 2), "impact": round(d_srv, 2), "note": "Multi-service scanning ratio"}
-            ]
-        }
-
-    elif project_id == "06_autosklearn":
-        duration = float(input_data.get("duration", 200))
-        balance = float(input_data.get("balance", 1000))
-        pdays = float(input_data.get("pdays", -1))
-
-        d_dur = (duration - 240) * 0.008
-        d_bal = (balance - 1500) * 0.0003
-        d_pdays = 0.80 if pdays > 0 else -0.35
-
-        logit = -0.4 + d_dur + d_bal + d_pdays
-        prob = float(1 / (1 + np.exp(-logit)))
-        pred = 1 if prob >= 0.5 else 0
-        return {
-            "predicted_class": "SUBSCRIBED (High Deposit Intent)" if pred == 1 else "NOT SUBSCRIBED",
-            "probability": round(prob, 4),
-            "risk_level": "PRIME LEAD" if prob > 0.55 else "COLD",
-            "latency_ms": 15.0,
-            "runtime_engine": "Auto-sklearn SMAC3 Ensemble",
-            "explanation": f"Call engagement duration ({int(duration)}s) strongly correlates with deposit conversion.",
-            "feature_impacts": [
-                {"feature": "duration", "value": f"{int(duration)}s", "impact": round(d_dur, 2), "note": "High prospect engagement" if d_dur > 0 else "Short call duration"},
-                {"feature": "pdays", "value": int(pdays), "impact": round(d_pdays, 2), "note": "Warm prior campaign touchpoint" if d_pdays > 0 else "Cold outreach"},
-                {"feature": "balance", "value": f"${balance:,.0f}", "impact": round(d_bal, 2), "note": "Account liquidity buffer"}
-            ]
-        }
-
-    elif project_id == "07_tabpfn":
-        b1 = float(input_data.get("biomarker_01", 0.0))
-        b2 = float(input_data.get("biomarker_02", 0.0))
-        b3 = float(input_data.get("biomarker_03", 0.0))
-        b5 = float(input_data.get("biomarker_05", 0.0))
-
-        d_b1 = float(np.sin(b1 * 2.5))
-        d_b23 = float(np.cos(b2) * b3)
-        d_b5 = float(np.tanh(b5) * 1.2)
-        latent = d_b1 + d_b23 + d_b5
-        prob = float(1 / (1 + np.exp(-latent)))
-        pred = 1 if prob >= 0.5 else 0
-        return {
-            "predicted_class": "RESPONDER (Favorable Treatment Outcome)" if pred == 1 else "NON-RESPONDER",
-            "probability": round(prob, 4),
-            "risk_level": "EFFICACIOUS" if prob > 0.55 else "RESISTANT",
-            "latency_ms": 12.0,
-            "runtime_engine": "TabPFN Prior-Data Transformer (Zero-Shot)",
-            "explanation": "Zero-shot attention matched patient biomarker vector against 500 clinical training context examples.",
-            "feature_impacts": [
-                {"feature": "biomarker_01", "value": round(b1, 2), "impact": round(d_b1, 2), "note": "Non-linear periodic expression wave"},
-                {"feature": "biomarker_02 x 03", "value": f"{b2:.2f} / {b3:.2f}", "impact": round(d_b23, 2), "note": "Coupled gene pathway activation"},
-                {"feature": "biomarker_05", "value": round(b5, 2), "impact": round(d_b5, 2), "note": "Saturating response marker"}
-            ]
-        }
-
-    elif project_id == "08_agentic_automl":
-        visits = float(input_data.get("annual_visits", 12))
-        cart = float(input_data.get("avg_cart_value", 75))
-        loyalty = float(input_data.get("loyalty_member", 0))
-        age = float(input_data.get("age", 30))
-
-        v_val = visits * 25.0
-        c_val = cart * 3.5
-        l_val = loyalty * 200.0
-        a_val = (age / 10.0) * 15.0
-        clv = 150.0 + v_val + c_val + l_val + a_val
-        return {
-            "predicted_value": f"${clv:.2f}",
-            "confidence_interval": f"${clv - 35:.2f} - ${clv + 35:.2f}",
-            "tier": "PLATINUM VIP" if clv > 850 else ("GOLD" if clv > 500 else "STANDARD"),
-            "latency_ms": 6.8,
-            "runtime_engine": "Agentic Scikit-Learn Self-Healed Pipeline",
-            "explanation": f"Loyalty bonus (+${l_val:.0f}) and {int(visits)} annual visits drive estimated CLV.",
-            "feature_impacts": [
-                {"feature": "annual_visits", "value": int(visits), "impact": round(v_val, 1), "note": "+$25.00 per yearly visit"},
-                {"feature": "avg_cart_value", "value": f"${cart:.2f}", "impact": round(c_val, 1), "note": "+3.5x multiplier on basket size"},
-                {"feature": "loyalty_member", "value": int(loyalty), "impact": round(l_val, 1), "note": "+$200.00 tier retention premium" if l_val > 0 else "No loyalty bonus"},
-                {"feature": "age", "value": int(age), "impact": round(a_val, 1), "note": "+$15.00 per decade lifecycle"}
-            ]
-        }
-
-
 def get_manual_content(project_id: str) -> str:
     """Reads the project's MANUAL.md content."""
     if project_id not in PROJECTS_META:
@@ -3414,3 +2327,96 @@ def get_manual_content(project_id: str) -> str:
         with open(manual_path, "r", encoding="utf-8") as f:
             return f.read()
     return f"# Manual for {PROJECTS_META[project_id]['name']}\n\nManual file not found."
+
+
+def get_selection_process(project_id: str) -> dict:
+    """Reference theory and integration proposals for a library. Contains no run results."""
+    if project_id not in SELECTION_PROCESS_META:
+        raise ValueError(f"Unknown project {project_id}")
+    payload = dict(SELECTION_PROCESS_META[project_id])
+    payload.update(INTEGRATION_PROPOSALS.get(project_id, {}))
+    if project_id in LIBRARY_SCHEMA_DATA:
+        payload["library_schema"] = LIBRARY_SCHEMA_DATA[project_id]
+    payload["kind"] = "reference"
+    return payload
+
+
+# Rule-based guide: fixed rules written by the team. It never looks at run results.
+RUNTIME_SUPPORT = {
+    "java": {"03_h2o_automl"},
+    "cpp_go": {"01_autogluon", "03_h2o_automl"},
+}
+READABLE_PIPELINE = {"04_pycaret", "05_tpot", "08_agentic_automl"}
+PRIORITY_POINTS = {
+    "accuracy": {
+        "01_autogluon": (3, "Combines several models (bagging, optional stacking)."),
+        "06_autosklearn": (2, "Bayesian search followed by an ensemble."),
+    },
+    "latency": {"03_h2o_automl": (3, "Can export a MOJO that runs without Python.")},
+    "budget": {"02_flaml": (3, "Starts with cheap settings and works within a time limit.")},
+    "audit": {
+        "05_tpot": (3, "The final result is a readable pipeline."),
+        "04_pycaret": (2, "Each step is a separate, visible call."),
+    },
+    "zeroshot": {"07_tabpfn": (3, "Pretrained model: no model search on your data.")},
+    "mlops": {"04_pycaret": (3, "Simple API with optional MLflow tracking.")},
+    "planning": {"08_agentic_automl": (3, "An LLM proposes a plan from the column descriptions.")},
+}
+
+
+def arbitrate_automl_choice(constraints: dict) -> dict:
+    """Apply the hard filters (runtime, audit), then add rule points. May return no match."""
+    priority = str(constraints.get("priority", "accuracy")).lower()
+    env = str(constraints.get("env", "python")).lower()
+    max_latency = float(constraints.get("max_latency_ms", 50.0))
+    if priority not in PRIORITY_POINTS:
+        raise ValueError(f"Unknown priority '{priority}'")
+    if env != "python" and env not in RUNTIME_SUPPORT:
+        raise ValueError(f"Unknown runtime '{env}'")
+
+    rankings, excluded = [], []
+    for pid, meta in PROJECTS_META.items():
+        entry = {"id": pid, "name": meta["name"], "reference_latency": meta["latency"]}
+
+        blockers = []
+        if env in RUNTIME_SUPPORT and pid not in RUNTIME_SUPPORT[env]:
+            blockers.append(f"No supported export for the '{env}' runtime in our rules.")
+        if constraints.get("requires_audit") and pid not in READABLE_PIPELINE:
+            blockers.append("The final model is not a readable pipeline in our rules.")
+        if blockers:
+            excluded.append({**entry, "reasons": blockers})
+            continue
+
+        points, reasons = 0, []
+        if pid in PRIORITY_POINTS[priority]:
+            gained, why = PRIORITY_POINTS[priority][pid]
+            points += gained
+            reasons.append(f"+{gained}: {why}")
+        if max_latency < 2.0 and pid == "03_h2o_automl":
+            points += 2
+            reasons.append("+2: MOJO is designed for fast scoring (measure it on your own model).")
+        if constraints.get("budget_tight") and pid in ("02_flaml", "07_tabpfn"):
+            gained = 2 if pid == "02_flaml" else 1
+            points += gained
+            reasons.append(f"+{gained}: Suits a small training budget.")
+        rankings.append({**entry, "points": points, "reasons": reasons or ["No rule matched."]})
+
+    rankings.sort(key=lambda r: -r["points"])
+    top = rankings[0]["points"] if rankings else 0
+    best = [r for r in rankings if r["points"] == top] if top > 0 else []
+    if not rankings:
+        message = "No library meets all the required conditions."
+    elif not best:
+        message = "No rule separates the remaining libraries. Compare real runs instead."
+    elif len(best) > 1:
+        message = "Tie: " + ", ".join(r["name"] for r in best)
+    else:
+        message = best[0]["name"]
+
+    return {
+        "kind": "rule_based_guide",
+        "recommended_ids": [r["id"] for r in best],
+        "message": message,
+        "rankings": rankings,
+        "excluded": excluded,
+    }

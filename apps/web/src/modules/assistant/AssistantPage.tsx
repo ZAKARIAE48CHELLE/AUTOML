@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Wand2 } from 'lucide-react'
 import type { PlanProposal } from '@contracts/src'
 import { assistantApi } from '@/api/assistant'
+import { isMocked } from '@/api/client'
 import { dataApi } from '@/api/data'
 import { useSession } from '@/lib/session'
 import { Button, Card, ErrorBanner, Note, PageHeader, SimBadge } from '@/components/ui'
@@ -23,7 +24,7 @@ export function AssistantPage() {
       <PageHeader title="Assistant" subtitle="Décrivez un objectif : l'assistant le structure puis prépare un plan de workflow que vous relisez avant toute exécution." actions={<><Link to="/assistant/settings"><Button variant="secondary">Mode & politique</Button></Link><Link to="/assistant/audit" data-auto-target="assistant.audit"><Button variant="secondary">Journal</Button></Link></>} />
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="space-y-4">
-          <Card title={<span className="flex items-center gap-2">Du besoin au plan <SimBadge /></span>}>
+          <Card title={<span className="flex items-center gap-2">Du besoin au plan {(isMocked('assistant') || parse.data?.simulated) && <SimBadge />}</span>}>
             <ErrorBanner error={parse.error ?? propose.error} />
             <label className="label" htmlFor="ag-ds">Dataset</label>
             <select id="ag-ds" className="input mb-3" value={dsId} onChange={(e) => setDsId(e.target.value)}>{ds.data?.filter((d) => d.status === 'ready').map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>

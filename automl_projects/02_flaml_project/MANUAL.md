@@ -1,5 +1,40 @@
 # FLAML Project Manual: Fast & Lightweight AutoML (Microsoft Research)
 
+<!-- lab-guide -->
+> **How to use this manual:** the **Understand it** section explains the real lab. The numbered sections
+> after it are reference text from the original study. Their commands, speeds and scores **weren't
+> measured in this lab**, and some describe older scripts. Use the dashboard (http://localhost:8600)
+> or `python train.py --settings` instead.
+>
+> **Testing status:** **tested** with `tests/full_test.py`. This means the lab works with this library. It doesn't mean its models are good.
+
+## Understand it
+
+### How it works
+1. FLAML starts with **cheap settings**, such as small models.
+2. It shares the time between model types based on their results and training cost so far.
+3. **CFO** searches near good settings. **BlendSearch** combines this with global search. **Random search** picks settings at random.
+4. The trial with the lowest validation loss wins. Optional stacking can combine the best models.
+
+### What you can see
+Every trial recorded in FLAML's log: the model, settings, validation loss, time and number of training rows. You can also see FLAML's chosen trial, and the models it never tried.
+
+### What you can't see
+Why FLAML chose the next settings, and the score for each cross-validation fold.
+
+### 3 experiments
+Use the **same split** for all the runs in an experiment, and change **one setting at a time**. The questions
+below don't have a guaranteed answer. Repeat each experiment with other seeds where possible, because small
+differences can be due to chance.
+
+| # | Change | Look at | Question |
+|---|---|---|---|
+| 1 | `time_limit_s` 10, then 60 | Number of trials and best validation loss | When do extra trials stop helping? |
+| 2 | Allow only `lgbm`, then all the default models | Trials for each model | Is it better to focus on one model or try several? |
+| 3 | With the same `max_trials`: `search_method` `cfo`, then `random` | How the best loss changes over time | Does CFO find a better result in the same number of trials? Make sure both runs reach the trial limit. |
+
+---
+
 ## 1. Overview & Paradigm
 **FLAML** (Fast and Lightweight AutoML) is developed by Microsoft Research. It is engineered for scenarios where computational resources, memory, or execution time are strictly capped.
 

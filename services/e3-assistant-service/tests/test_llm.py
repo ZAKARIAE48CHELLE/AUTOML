@@ -100,3 +100,32 @@ def test_ollama_missing_model_is_an_explicit_error():
 def test_ollama_health_reports_missing_model():
     h = _ollama(lambda r: httpx.Response(200, json={"models": [{"name": "other:1b", "model": "other:1b"}]})).health()
     assert h["status"] == "unavailable" and "ollama pull" in h["error"]
+
+
+def _ndjson(*chunks) -> bytes:
+    return "".join(json.dumps(c) + "\n" for c in chunks).encode()
+
+
+def test_ollama_streams_when_the_turn_can_be_stopped():
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(req.content))
+        return httpx.Response(200, content=_ndjson({"message": {"content": '{"a":'}}, {"message": {"content": "1}"}},
+                                                   {"message": {"content": ""}, "done": True, "model": "qwen3.5:4b",
+                                                    "prompt_eval_count": 50, "eval_count": 4}))
+    res = _ollama(handler).complete(LLMRequest(messages=MSGS, should_stop=lambda: False))
+    assert seen["stream"] is True
+    assert res.text == '{"a":1}' and (res.prompt_tokens, res.completion_tokens) == (50, 4)
+
+
+def test_ollama_stop_interrupts_generation():
+    from app.llm import LLMCancelled
+    polls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=_ndjson(*[{"message": {"content": "x"}}] * 50, {"done": True}))
+    stop_after_two_chunks = lambda: polls.append(1) or len(polls) > 2
+    with pytest.raises(LLMCancelled):
+        _ollama(handler).complete(LLMRequest(messages=MSGS, should_stop=stop_after_two_chunks))
+    assert len(polls) == 3   # the remaining chunks were never read

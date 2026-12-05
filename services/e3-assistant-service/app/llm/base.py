@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import abc
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 
 class LLMError(Exception):
@@ -29,6 +29,11 @@ class LLMOutputInvalid(LLMError):
         self.attempts = attempts
 
 
+class LLMCancelled(LLMError):
+    """The user stopped the turn while the model was generating."""
+    code = "LLM_CANCELLED"
+
+
 class LLMBudgetExceeded(LLMError):
     """A per-turn cap on calls or tokens was reached (protects against agentic loops)."""
     code = "LLM_BUDGET_EXCEEDED"
@@ -41,6 +46,7 @@ class LLMRequest:
     temperature: Optional[float] = None            # None = provider default from settings
     max_tokens: Optional[int] = None
     purpose: str = "chat"                          # label for audit/eval (route, answer, repair…)
+    should_stop: Optional[Callable[[], bool]] = None  # polled during generation; True aborts with LLMCancelled
 
 
 @dataclass

@@ -1,0 +1,41 @@
+{
+  "title": "FLAML",
+  "tasks": ["binary", "multiclass", "regression"],
+  "notes": [
+    "FLAML's search can't be paused midway, but you can watch it live and cancel it.",
+    "With a time limit, the number of trials depends on how busy your PC is. Results can change even with the same seed."
+  ],
+  "controls": [
+    {"name": "time_limit_s", "label": "Search time (seconds)", "type": "int", "default": 60, "min": 5, "max": 1800,
+     "help": "How long FLAML can search. More time allows more trials and larger models, but doesn't guarantee a better test score."},
+    {"name": "max_trials", "label": "Maximum trials (0 = no limit)", "type": "int", "default": 0, "min": 0, "max": 2000,
+     "help": "Stops after this many trials. For a more repeatable experiment, set this low enough to be reached before the time limit."},
+    {"name": "estimators", "label": "Models to try", "type": "multi", "default": ["lgbm", "xgboost", "rf", "extra_tree"],
+     "options": ["lgbm", "xgboost", "rf", "extra_tree", "lrl1"],
+     "option_labels": {"lgbm": "LightGBM", "xgboost": "XGBoost", "rf": "Random forest", "extra_tree": "Extra trees", "lrl1": "Logistic regression (L1)"},
+     "option_tasks": {"lrl1": ["binary", "multiclass"]},
+     "help": "FLAML shares its time between these models. With fewer models, each one can get more trials."},
+    {"name": "search_method", "label": "Search method", "type": "choice", "default": "cfo", "options": ["cfo", "bs", "random"],
+     "option_labels": {"cfo": "CFO (local search, starts cheap)", "bs": "BlendSearch (global + local search)", "random": "Random search"},
+     "help": "How FLAML chooses the next settings. CFO starts with cheap settings and moves in directions that lower the loss. BlendSearch combines global search with several local searches. Random search is a useful comparison."},
+    {"name": "metric", "label": "Metric used during search", "type": "choice", "default": "auto",
+     "options": ["auto", "roc_auc", "accuracy", "log_loss", "macro_f1", "rmse", "mae", "r2"],
+     "option_labels": {"auto": "Automatic (main test metric)"},
+     "option_tasks": {"roc_auc": ["binary"], "accuracy": ["binary", "multiclass"], "log_loss": ["binary", "multiclass"],
+                      "macro_f1": ["binary", "multiclass"], "rmse": ["regression"], "mae": ["regression"], "r2": ["regression"]},
+     "help": "FLAML minimizes a loss. For roc_auc, accuracy, macro_f1 and r2, the loss is 1 - score."},
+    {"name": "eval_method", "label": "Validation method", "type": "choice", "default": "cv", "options": ["cv", "holdout"],
+     "option_labels": {"cv": "Cross-validation", "holdout": "One holdout set"},
+     "help": "How FLAML scores each trial using only the training data. Cross-validation is usually more reliable but slower."},
+    {"name": "n_splits", "label": "Cross-validation folds", "type": "int", "default": 5, "min": 2, "max": 10,
+     "help": "Only used with cross-validation. More folds means more training for each trial."},
+    {"name": "ensemble", "label": "Combine models after the search (stacking)", "type": "bool", "default": false,
+     "help": "Tries to combine the best models found. It takes extra time, may run past the search time, and makes the final model harder to explain."},
+    {"name": "seed", "label": "Random seed", "type": "int", "default": 42, "min": 0, "max": 999999,
+     "help": "Sets the starting point for random choices. Change it to see how much results vary."},
+    {"name": "threads", "label": "CPU threads", "type": "int", "default": 2, "min": 1, "max": 3,
+     "help": "How many CPU threads each model can use."},
+    {"name": "hard_timeout_s", "label": "Hard limit (seconds)", "type": "int", "default": 600, "min": 30, "max": 3600,
+     "help": "The whole run is stopped after this time, including testing and explanations. Set it well above the search time."}
+  ]
+}

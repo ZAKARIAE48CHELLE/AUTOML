@@ -1,0 +1,3 @@
+# Tree models only: the neural networks would add several GB of PyTorch.
+autogluon.tabular[lightgbm,catboost,xgboost]
+xgboost-cpu>=2.1

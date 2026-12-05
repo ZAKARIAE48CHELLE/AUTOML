@@ -12,6 +12,7 @@ class ConversationModel(Base):
 
     id = Column(String(64), primary_key=True, index=True)
     project_id = Column(String(64), index=True, nullable=False)
+    user_email = Column(String(255), index=True, nullable=True)
     title = Column(String(255), nullable=False)
     created_at = Column(DateTime, default=_utcnow)
 

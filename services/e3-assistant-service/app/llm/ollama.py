@@ -1,13 +1,14 @@
 """Ollama provider (local inference). Uses /api/chat with `format=<JSON Schema>` for structured outputs."""
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Dict
 
 import httpx
 
 from ..config import LLMSettings
-from .base import LLMClient, LLMRequest, LLMResult, LLMUnavailable
+from .base import LLMCancelled, LLMClient, LLMRequest, LLMResult, LLMUnavailable
 
 
 class OllamaClient(LLMClient):
@@ -34,12 +35,42 @@ class OllamaClient(LLMClient):
         }
         if req.json_schema is not None:
             body["format"] = req.json_schema
+        if req.should_stop is not None:
+            return self._stream(body, req.should_stop)
         t0 = time.perf_counter()
         try:
             r = self._http.post("/api/chat", json=body)
         except httpx.HTTPError as e:
             raise LLMUnavailable(f"Ollama injoignable à {self.s.base_url} : {e.__class__.__name__}: {e}") from e
-        latency = (time.perf_counter() - t0) * 1000
+        self._check_status(r)
+        return self._result(r.json(), (r.json().get("message") or {}).get("content", ""), (time.perf_counter() - t0) * 1000)
+
+    def _stream(self, body: Dict[str, Any], should_stop) -> LLMResult:
+        """Streamed generation, so a stop request can interrupt it: closing the stream makes Ollama stop."""
+        t0 = time.perf_counter()
+        parts, last = [], {}
+        try:
+            with self._http.stream("POST", "/api/chat", json={**body, "stream": True}) as r:
+                if r.status_code >= 400:
+                    r.read()
+                    self._check_status(r)
+                for line in r.iter_lines():
+                    if should_stop():
+                        raise LLMCancelled("Réponse arrêtée par l'utilisateur.")
+                    if not line:
+                        continue
+                    d = json.loads(line)
+                    if d.get("error"):
+                        raise LLMUnavailable(f"Ollama : {str(d['error'])[:300]}")
+                    parts.append((d.get("message") or {}).get("content", ""))
+                    if d.get("done"):
+                        last = d
+                        break
+        except httpx.HTTPError as e:
+            raise LLMUnavailable(f"Ollama injoignable à {self.s.base_url} : {e.__class__.__name__}: {e}") from e
+        return self._result(last, "".join(parts), (time.perf_counter() - t0) * 1000)
+
+    def _check_status(self, r: httpx.Response) -> None:
         if r.status_code == 404:
             raise LLMUnavailable(f"Modèle « {self.model} » absent d'Ollama (ollama pull {self.model}).")
         if r.status_code >= 400:
@@ -48,9 +79,10 @@ class OllamaClient(LLMClient):
             except ValueError:
                 msg = r.text
             raise LLMUnavailable(f"Ollama a répondu {r.status_code} : {str(msg)[:300]}")
-        d = r.json()
+
+    def _result(self, d: Dict[str, Any], text: str, latency: float) -> LLMResult:
         return LLMResult(
-            text=(d.get("message") or {}).get("content", ""),
+            text=text,
             model=d.get("model", self.model),
             provider=self.provider,
             prompt_tokens=int(d.get("prompt_eval_count") or 0),

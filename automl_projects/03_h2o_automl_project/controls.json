@@ -1,0 +1,26 @@
+{
+  "title": "H2O AutoML",
+  "tasks": ["binary", "multiclass", "regression"],
+  "notes": [
+    "H2O runs in a local Java process with up to 2 GB of memory. The lab stops it when the job ends.",
+    "With a time limit, results can change even with the same seed. Deep learning models can also vary between runs."
+  ],
+  "controls": [
+    {"name": "time_limit_s", "label": "Time limit (seconds)", "type": "int", "default": 60, "min": 10, "max": 1800,
+     "help": "How long H2O can spend building models. Starting Java takes extra time."},
+    {"name": "max_models", "label": "Maximum models (0 = no limit)", "type": "int", "default": 10, "min": 0, "max": 100,
+     "help": "The most individual models to build. Stacked ensembles aren't counted."},
+    {"name": "algorithms", "label": "Algorithms", "type": "multi", "default": ["GLM", "DRF", "GBM", "StackedEnsemble"],
+     "options": ["GLM", "DRF", "GBM", "XGBoost", "DeepLearning", "StackedEnsemble"],
+     "option_labels": {"GLM": "Linear model (GLM)", "DRF": "Random forest (DRF)", "GBM": "Gradient boosting (GBM)", "DeepLearning": "Neural network", "StackedEnsemble": "Stacked ensembles"},
+     "help": "The model types H2O can build. Stacked ensembles combine the other models."},
+    {"name": "n_splits", "label": "Cross-validation folds", "type": "int", "default": 5, "min": 3, "max": 10,
+     "help": "Used to score and stack models. More folds take longer."},
+    {"name": "seed", "label": "Random seed", "type": "int", "default": 42, "min": 0, "max": 999999,
+     "help": "Sets the starting point for random choices."},
+    {"name": "threads", "label": "CPU threads", "type": "int", "default": 2, "min": 1, "max": 3,
+     "help": "How many threads H2O can use."},
+    {"name": "hard_timeout_s", "label": "Hard limit (seconds)", "type": "int", "default": 900, "min": 60, "max": 3600,
+     "help": "The whole run is stopped after this time, including Java startup, testing and explanations."}
+  ]
+}

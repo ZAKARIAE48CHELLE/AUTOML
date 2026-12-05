@@ -1,0 +1,6 @@
+scikit-learn>=1.6,<1.8
+pandas>=2.2,<3
+numpy>=2,<2.3
+joblib
+pydantic>=2.9,<3
+httpx

@@ -1,0 +1,29 @@
+# AutoML lab. Separate from the main ai-studio project: its own name, image, network and port.
+# Start:  docker compose up -d --build     (from this folder)
+# Stop:   docker compose stop
+name: automl-lab
+
+services:
+  lab:
+    image: automl-lab:latest
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    init: true
+    ports:
+      - "127.0.0.1:8600:8600"   # only reachable from this PC
+    volumes:
+      - ./:/app:ro              # code is read-only inside the container
+      - ./runs:/app/runs        # datasets, splits, logs and models
+    environment:
+      - LAB_RUNS_DIR=/app/runs
+      - HOME=/tmp
+      - LAB_OLLAMA_URL=http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cpus: 3
+    mem_limit: 5g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

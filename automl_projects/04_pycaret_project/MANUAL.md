@@ -1,5 +1,40 @@
 # PyCaret Project Manual: Low-Code Object-Oriented MLOps
 
+<!-- lab-guide -->
+> **How to use this manual:** the **Understand it** section explains the real lab. The numbered sections
+> after it are reference text from the original study. Their commands, speeds and scores **weren't
+> measured in this lab**, and some describe older scripts. Use the dashboard (http://localhost:8600)
+> or `python train.py --settings` instead.
+>
+> **Testing status:** **tested** with `tests/full_test.py`. This means the lab works with this library. It doesn't mean its models are good.
+
+## Understand it
+
+### How it works
+1. **setup** prepares the data and keeps 20% of the training rows aside for PyCaret's own checks.
+2. **compare_models** cross-validates each model with its default settings.
+3. **tune_model** tries other settings for the best model, and keeps the original if tuning doesn't help.
+4. **finalize_model** retrains the final pipeline on all the training rows, never on the lab's test rows.
+
+### What you can see
+The comparison table, tuning scores for each fold, and the final pipeline.
+
+### What you can't see
+Every set of tuning settings (PyCaret's table only shows fold scores), or reasons beyond the scores.
+
+### 3 experiments
+Use the **same split** for all the runs in an experiment, and change **one setting at a time**. The questions
+below don't have a guaranteed answer. Repeat each experiment with other seeds where possible, because small
+differences can be due to chance.
+
+| # | Change | Look at | Question |
+|---|---|---|---|
+| 1 | `tuning_trials` 0, then 20 | Tuning table and test score | Does tuning help, or are the default settings good enough? |
+| 2 | `normalize` off, then on, with only `linear` and `knn` | Comparison table | Which models are affected by the scale of the numbers? |
+| 3 | `n_splits` 3, then 10 | Model ranking and training time | Does the ranking change when you use more folds? |
+
+---
+
 ## 1. Overview & Paradigm
 **PyCaret** is an open-source, low-code machine learning library written in Python that wraps existing machine learning frameworks (scikit-learn, XGBoost, LightGBM, CatBoost) inside an intuitive, Object-Oriented MLOps architecture.
 

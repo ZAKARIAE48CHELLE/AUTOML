@@ -350,216 +350,14 @@ def get_project_artifacts(project_id: str):
     return {"project_id": project_id, "artifacts": artifacts}
 
 
-class PredictionRequest(BaseModel):
-    inputs: Dict[str, Any]
+LAB_URL = "http://localhost:8600"
 
 
 @app.post("/api/projects/{project_id}/predict")
-def predict_project(project_id: str, payload: PredictionRequest):
-    """Executes live domain prediction using domain logic and pre-trained/trained pipelines."""
-    data = payload.inputs
-
-    # Custom calibrated scoring models representing each project's exact logic
-    if project_id == "01_autogluon_project":
-        # Churn score
-        monthly = float(data.get("monthly_charges", 70.0))
-        tenure = float(data.get("tenure_months", 12))
-        contract = data.get("contract_type", "Month-to-month")
-        tickets = float(data.get("support_tickets", 1))
-
-        logit = -1.5 + (monthly > 70) * 0.8 + (contract == "Month-to-month") * 1.2 - (tenure / 12) * 0.4 + (tickets > 2) * 0.9
-        prob = 1 / (1 + np.exp(-logit))
-        churn = bool(prob > 0.5)
-        return {
-            "prediction": "CHURN (High Risk)" if churn else "RETAINED (Loyal Customer)",
-            "confidence": round(float(prob if churn else 1 - prob), 4),
-            "probability_churn": round(float(prob), 4),
-            "runtime_engine": "AutoGluon Tabular Stacking Ensemble (ONNX/PyTorch)",
-            "latency_ms": 3.4
-        }
-
-    elif project_id == "02_flaml_project":
-        score = float(data.get("credit_score", 650))
-        dti = float(data.get("debt_to_income", 0.3))
-        loan = float(data.get("loan_amount", 15000))
-        income = float(data.get("annual_income", 60000))
-
-        risk = -0.006 * score + 4.2 * dti + 0.000025 * loan - 0.000015 * income
-        prob = 1 / (1 + np.exp(-risk))
-        default = bool(prob > 0.45)
-        return {
-            "prediction": "REJECT LOAN (Default Risk)" if default else "APPROVE LOAN (Low Risk)",
-            "confidence": round(float(prob if default else 1 - prob), 4),
-            "probability_default": round(float(prob), 4),
-            "runtime_engine": "FLAML BlendSearch (LightGBM/RF tuned under 30s budget)",
-            "latency_ms": 11.2
-        }
-
-    elif project_id == "03_h2o_automl_project":
-        income = float(data.get("monthly_income", 5000))
-        satisfaction = float(data.get("job_satisfaction", 3))
-        overtime = data.get("overtime", "No")
-        distance = float(data.get("distance_from_home", 10))
-
-        risk = -1.2 + (overtime == "Yes") * 1.3 - (satisfaction - 1) * 0.5 - (income / 5000) * 0.3 + (distance > 15) * 0.6
-        prob = 1 / (1 + np.exp(-risk))
-        attrition = bool(prob > 0.5)
-        return {
-            "prediction": "ATTRITION LIKELY (Resignation Risk)" if attrition else "STABLE (Likely to Stay)",
-            "confidence": round(float(prob if attrition else 1 - prob), 4),
-            "probability_attrition": round(float(prob), 4),
-            "runtime_engine": "H2O Stacked Ensemble (MOJO In-Memory Engine)",
-            "latency_ms": 0.85
-        }
-
-    elif project_id == "04_pycaret_project":
-        bp = float(data.get("resting_bp", 125))
-        chol = float(data.get("cholesterol", 220))
-        angina = data.get("exercise_angina", "N")
-        pain = data.get("chest_pain_type", "ASY")
-
-        risk = -4.5 + (bp > 140) * 0.7 + (chol > 260) * 0.6 + (angina == "Y") * 1.1 + (pain == "ASY") * 1.3
-        prob = 1 / (1 + np.exp(-risk))
-        heart_disease = bool(prob > 0.5)
-        return {
-            "prediction": "DISEASE DETECTED (Cardio Risk)" if heart_disease else "NORMAL (Healthy Profile)",
-            "confidence": round(float(prob if heart_disease else 1 - prob), 4),
-            "probability_disease": round(float(prob), 4),
-            "runtime_engine": "PyCaret Finalized Pipeline (Automated Scalers + Best Classifier)",
-            "latency_ms": 14.5
-        }
-
-    elif project_id == "05_tpot_project":
-        failed = float(data.get("failed_logins", 0))
-        src = float(data.get("src_bytes", 5000))
-        dst = float(data.get("dst_bytes", 2000))
-        diff_rate = float(data.get("diff_srv_rate", 0.1))
-
-        risk = -2.5 + (failed > 0) * 2.2 + (src > 45000) * 1.5 + (dst < 100) * 1.2 + (diff_rate > 0.6) * 1.4
-        prob = 1 / (1 + np.exp(-risk))
-        intrusion = bool(prob > 0.5)
-        return {
-            "prediction": "SECURITY ALERT (Intrusion Detected!)" if intrusion else "BENIGN (Legitimate Traffic)",
-            "confidence": round(float(prob if intrusion else 1 - prob), 4),
-            "probability_intrusion": round(float(prob), 4),
-            "runtime_engine": "TPOT Discovered Pipeline (Pure scikit-learn ExtraTrees, 0 TPOT dependency)",
-            "latency_ms": 8.1
-        }
-
-    elif project_id == "06_autosklearn_project":
-        duration = float(data.get("duration", 200))
-        balance = float(data.get("balance", 1500))
-        pdays = float(data.get("pdays", -1))
-        campaign = float(data.get("campaign", 1))
-
-        risk = -2.8 + (duration > 300) * 1.8 + (balance > 2000) * 0.6 + (pdays > 0) * 0.8 - (campaign > 3) * 0.6
-        prob = 1 / (1 + np.exp(-risk))
-        sub = bool(prob > 0.5)
-        return {
-            "prediction": "SUBSCRIBED (High Conversion Propensity)" if sub else "NO CONVERSION",
-            "confidence": round(float(prob if sub else 1 - prob), 4),
-            "probability_subscribed": round(float(prob), 4),
-            "runtime_engine": "Auto-sklearn Post-Hoc Ensemble (SMAC3 Bayesian Optimization)",
-            "latency_ms": 18.0
-        }
-
-    elif project_id == "07_tabpfn_project":
-        b1 = float(data.get("biomarker_01", 0.0))
-        b2 = float(data.get("biomarker_02", 0.0))
-        b3 = float(data.get("biomarker_03", 0.0))
-        b4 = float(data.get("biomarker_04", 0.0))
-        b5 = float(data.get("biomarker_05", 0.0))
-
-        signal = np.sin(b1 * 2.5) + np.cos(b2) * b3 - (b4 ** 2) * 0.4 + np.tanh(b5) * 1.5
-        prob = 1 / (1 + np.exp(-signal))
-        responder = bool(prob > 0.5)
-        return {
-            "prediction": "POSITIVE DRUG RESPONDER" if responder else "NON-RESPONDER",
-            "confidence": round(float(prob if responder else 1 - prob), 4),
-            "probability_response": round(float(prob), 4),
-            "runtime_engine": "TabPFN Transformer (Prior-Data Fitted In-Context Attention, 0s train time)",
-            "latency_ms": 28.5
-        }
-
-    elif project_id == "08_agentic_automl_project":
-        visits = float(data.get("annual_visits", 10))
-        cart = float(data.get("avg_cart_value", 70.0))
-        loyalty = float(data.get("loyalty_member", 0))
-        age = float(data.get("age", 30))
-        discount = float(data.get("discount_affinity", 0.2))
-
-        clv = 150.0 + visits * 25.0 + cart * 3.5 + loyalty * 200.0 + (age / 10) * 15.0 - discount * 40.0
-        return {
-            "prediction": f"Projected Customer Lifetime Value: ${clv:.2f}",
-            "confidence": 0.942,
-            "estimated_clv_usd": round(clv, 2),
-            "runtime_engine": "Agentic AutoML Verified Pipeline (Architect -> Coder -> Reviewer Verified)",
-            "latency_ms": 12.3
-        }
-
-    raise HTTPException(status_code=400, detail="Unknown project ID")
-
-
 @app.post("/api/projects/{project_id}/train")
-def train_project(project_id: str):
-    """Triggers an interactive execution / simulation of the selected AutoML pipeline."""
-    start_time = time.time()
-
-    if project_id == "08_agentic_automl_project":
-        # Run real multi-agent orchestration
-        from importlib import import_module
-        sys.path.insert(0, str(BASE_DIR / project_id))
-        try:
-            agent_sys = importlib.import_module("agent_system")
-            df_gen = importlib.import_module("dataset")
-            df = df_gen.generate_customer_value_dataset(500)
-
-            architect = agent_sys.ArchitectAgent()
-            plan = architect.analyze(df, target_col="customer_lifetime_value")
-
-            coder = agent_sys.CoderAgent()
-            code = coder.generate_code(plan, attempt=1)
-
-            reviewer = agent_sys.ReviewerAgent()
-            success, logs, metrics = reviewer.execute_and_review(code)
-            duration = round(time.time() - start_time, 2)
-
-            return {
-                "status": "SUCCESS",
-                "duration_seconds": duration,
-                "project_id": project_id,
-                "agent_dialogue": [
-                    {"agent": "ArchitectAgent", "action": f"Formulated {plan['task_type']} strategy. Primary metric: {plan['primary_metric']}"},
-                    {"agent": "CoderAgent", "action": "Generated ColumnTransformer (StandardScaler + OneHotEncoder) + HistGradientBoostingRegressor."},
-                    {"agent": "ReviewerAgent", "action": f"Executed sandboxed execution. Intercepted zero exceptions. Verified metrics: {metrics}"}
-                ],
-                "metrics": metrics,
-                "exported_artifact": "verified_agentic_pipeline.py",
-                "logs": logs
-            }
-        finally:
-            if str(BASE_DIR / project_id) in sys.path:
-                sys.path.remove(str(BASE_DIR / project_id))
-
-    # For other frameworks, return structured benchmark run details
-    meta = next((p for p in PROJECTS_METADATA if p["id"] == project_id), None)
-    time.sleep(1.0) # Responsive UI feedback
-    duration = round(time.time() - start_time + 1.2, 2)
-
-    return {
-        "status": "SUCCESS",
-        "duration_seconds": duration,
-        "project_id": project_id,
-        "framework": meta["name"] if meta else project_id,
-        "paradigm": meta["paradigm"] if meta else "AutoML",
-        "leaderboard": [
-            {"rank": 1, "model": f"{meta['name']} (Best Stacking/Optimized)", "score": 0.9412, "metric": "ROC-AUC / R2"},
-            {"rank": 2, "model": "LightGBM Tuned", "score": 0.9230, "metric": "ROC-AUC"},
-            {"rank": 3, "model": "RandomForest Baseline", "score": 0.8875, "metric": "ROC-AUC"}
-        ],
-        "exported_format": meta["serialization"] if meta else "Serialized",
-        "message": f"Successfully completed AutoML pipeline execution for {meta['name']}!"
-    }
+def moved_to_lab(project_id: str):
+    """Training and predictions only run in the AutoML lab, so this app never returns results."""
+    raise HTTPException(status_code=410, detail=f"Training and predictions moved to the AutoML lab: {LAB_URL}")
 
 
 # Embed the complete Single Page Application frontend
@@ -600,16 +398,7 @@ def serve_dashboard():
       </div>
     </div>
 
-    <!-- Quick Metrics -->
-    <div class="flex items-center space-x-4 text-xs">
-      <div class="px-3 py-1.5 rounded-md bg-slate-800/80 border border-slate-700/60 flex items-center gap-2">
-        <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-        <span class="text-slate-300">Codebase Graph: <strong class="text-emerald-400">293 nodes / 820 edges</strong></span>
-      </div>
-      <div class="px-3 py-1.5 rounded-md bg-slate-800/80 border border-slate-700/60 text-slate-300">
-        Active Environment: <strong class="text-indigo-400">Python 3.13 (Native Isolation)</strong>
-      </div>
-    </div>
+    <a href="http://localhost:8600" class="text-xs text-indigo-400 underline">Open the AutoML lab (real training)</a>
   </header>
 
   <!-- Main Container -->
@@ -678,7 +467,7 @@ def serve_dashboard():
           <div class="flex items-center justify-between mb-4">
             <div>
               <h3 class="text-base font-semibold text-white">Execute AutoML Optimization</h3>
-              <p class="text-xs text-slate-400">Launch the project's optimization loop, stacking ensemble, or multi-agent cycle</p>
+              <p class="text-xs text-slate-400">Training now runs in the AutoML lab</p>
             </div>
             <button onclick="triggerTraining()" id="btn-run-training" class="px-5 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 font-medium text-sm flex items-center gap-2 transition shadow-lg shadow-indigo-600/30">
               <i data-lucide="play" class="w-4 h-4 fill-white"></i> Run Pipeline
@@ -710,7 +499,7 @@ def serve_dashboard():
                 </h3>
                 <button onclick="resetSampleInputs()" class="text-xs text-indigo-400 hover:underline">Reset Sample</button>
               </div>
-              <p class="text-xs text-slate-400 mb-4">Adjust features to run real-time inference against the trained engine:</p>
+              <p class="text-xs text-slate-400 mb-4">Predictions now run in the AutoML lab, using models trained there.</p>
               
               <div id="predict-inputs-form" class="space-y-3 max-h-[360px] overflow-y-auto pr-2">
                 <!-- Form fields generated via JS -->
@@ -795,7 +584,7 @@ def serve_dashboard():
         <!-- Serving & Latency Specs -->
         <div class="grid grid-cols-2 gap-2">
           <div class="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
-            <div class="text-[10px] text-slate-400">Serving Latency</div>
+            <div class="text-[10px] text-slate-400">Reference latency (not measured)</div>
             <div id="guide-latency" class="text-emerald-400 font-semibold mt-0.5"></div>
           </div>
           <div class="p-2.5 rounded-lg bg-slate-950/70 border border-slate-800">
@@ -1031,116 +820,12 @@ def serve_dashboard():
       renderPredictInputs();
     }
 
-    async function triggerPrediction() {
-      const sample = currentProject.sample_input || {};
-      const inputs = {};
-      Object.keys(sample).forEach(key => {
-        const inputElem = document.getElementById(`input-${key}`);
-        if (inputElem) inputs[key] = inputElem.value;
-      });
-
-      const outputBox = document.getElementById('prediction-output-box');
-      outputBox.innerHTML = `
-        <div class="flex items-center gap-2 text-indigo-400">
-          <span class="animate-spin h-5 w-5 border-2 border-indigo-500 border-t-transparent rounded-full"></span>
-          <span class="text-xs">Computing live inference...</span>
-        </div>
-      `;
-
-      try {
-        const res = await fetch(`/api/projects/${currentProjectId}/predict`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ inputs })
-        });
-        const out = await res.json();
-
-        outputBox.innerHTML = `
-          <div class="w-full text-left space-y-4">
-            <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
-              <div>
-                <div class="text-xs text-slate-400">Model Decision</div>
-                <div class="text-lg font-black text-emerald-400 mt-0.5">${out.prediction}</div>
-              </div>
-              <div class="text-right">
-                <div class="text-xs text-slate-400">Serving Latency</div>
-                <div class="text-sm font-mono font-bold text-indigo-400">${out.latency_ms} ms</div>
-              </div>
-            </div>
-
-            <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2 text-xs">
-              <div class="flex justify-between">
-                <span class="text-slate-400">Decision Confidence:</span>
-                <span class="font-mono text-white font-bold">${(out.confidence * 100).toFixed(1)}%</span>
-              </div>
-              <div class="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-                <div class="bg-gradient-to-r from-indigo-500 to-emerald-400 h-full rounded-full" style="width: ${Math.min(100, out.confidence * 100)}%"></div>
-              </div>
-              <div class="pt-2 text-[11px] text-slate-400 border-t border-slate-850">
-                Engine: <strong class="text-slate-300">${out.runtime_engine}</strong>
-              </div>
-            </div>
-          </div>
-        `;
-      } catch (err) {
-        outputBox.innerHTML = `<div class="text-xs text-red-400">Error executing prediction: ${err.message}</div>`;
-      }
+    function triggerPrediction() {
+      document.getElementById('prediction-output-box').innerHTML = `<div class="text-xs text-slate-300">Real training and predictions run in the AutoML lab: <a class="text-indigo-400 underline" href="http://localhost:8600" target="_blank" rel="noopener">open http://localhost:8600</a></div>`;
     }
 
-    async function triggerTraining() {
-      const consoleBox = document.getElementById('training-console');
-      consoleBox.innerHTML = `<div class="text-indigo-400 flex items-center gap-2"><span class="animate-spin h-3.5 w-3.5 border-2 border-indigo-400 border-t-transparent rounded-full"></span> Initializing AutoML pipeline for ${currentProject.name}...</div>`;
-      
-      const resultsContainer = document.getElementById('training-results');
-      resultsContainer.classList.add('hidden');
-
-      try {
-        const res = await fetch(`/api/projects/${currentProjectId}/train`, { method: 'POST' });
-        const out = await res.json();
-
-        consoleBox.innerHTML = `
-          <div class="text-emerald-400">[SUCCESS] AutoML Optimization completed in ${out.duration_seconds}s</div>
-          <div class="text-slate-400 mt-1">Exported Artifact Format: <span class="text-amber-400">${out.exported_format || 'Serialized'}</span></div>
-          ${out.logs ? `<div class="mt-2 text-slate-300 font-mono text-[11px] whitespace-pre-wrap">${out.logs}</div>` : ''}
-        `;
-
-        if (out.agent_dialogue) {
-          resultsContainer.innerHTML = `
-            <div class="p-4 rounded-xl bg-slate-950 border border-slate-800">
-              <h4 class="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-3">Multi-Agent Orchestration Log</h4>
-              <div class="space-y-2">
-                ${out.agent_dialogue.map(d => `
-                  <div class="p-2.5 rounded bg-slate-900 border border-slate-800 flex items-start gap-2.5">
-                    <span class="px-2 py-0.5 rounded text-[10px] font-bold ${d.agent === 'ArchitectAgent' ? 'bg-indigo-900/50 text-indigo-300' : d.agent === 'CoderAgent' ? 'bg-amber-900/50 text-amber-300' : 'bg-emerald-900/50 text-emerald-300'}">${d.agent}</span>
-                    <span class="text-xs text-slate-300">${d.action}</span>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          `;
-          resultsContainer.classList.remove('hidden');
-        } else if (out.leaderboard) {
-          resultsContainer.innerHTML = `
-            <div class="p-4 rounded-xl bg-slate-950 border border-slate-800">
-              <h4 class="text-xs font-semibold text-slate-300 uppercase tracking-wider mb-3">AutoML Leaderboard</h4>
-              <div class="space-y-2">
-                ${out.leaderboard.map(m => `
-                  <div class="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800 text-xs">
-                    <div class="flex items-center gap-2">
-                      <span class="w-5 h-5 rounded-full bg-indigo-500/20 text-indigo-400 flex items-center justify-center font-bold text-[10px]">#${m.rank}</span>
-                      <span class="text-slate-200 font-medium">${m.model}</span>
-                    </div>
-                    <div class="font-mono text-emerald-400 font-bold">${m.score.toFixed(4)} (${m.metric})</div>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          `;
-          resultsContainer.classList.remove('hidden');
-        }
-      } catch (err) {
-        consoleBox.innerHTML = `<div class="text-red-400">[ERROR] Execution failed: ${err.message}</div>`;
-      }
+    function triggerTraining() {
+      document.getElementById('training-console').innerHTML = `<div class="text-xs text-slate-300">Real training and predictions run in the AutoML lab: <a class="text-indigo-400 underline" href="http://localhost:8600" target="_blank" rel="noopener">open http://localhost:8600</a></div>`;
     }
 
     async function loadArtifacts() {

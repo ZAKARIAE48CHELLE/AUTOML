@@ -1,0 +1,29 @@
+{
+  "title": "PyCaret",
+  "tasks": ["binary", "multiclass", "regression"],
+  "notes": [
+    "PyCaret 3.3.2 runs on Python 3.11 with older packages, so its environment is separate.",
+    "Comparing and tuning are separate steps, so you can check each one."
+  ],
+  "controls": [
+    {"name": "time_limit_s", "label": "Comparison time limit (seconds)", "type": "int", "default": 120, "min": 10, "max": 1800,
+     "help": "PyCaret's time limit for comparing models. It may go over while finishing a model, and tuning takes extra time."},
+    {"name": "models", "label": "Models to compare", "type": "multi", "default": ["linear", "random_forest", "extra_trees", "lightgbm"],
+     "options": ["linear", "ridge", "knn", "tree", "random_forest", "extra_trees", "boosting", "lightgbm"],
+     "option_labels": {"linear": "Linear / logistic regression", "ridge": "Ridge", "knn": "Nearest neighbours", "tree": "Decision tree", "random_forest": "Random forest", "extra_trees": "Extra trees", "boosting": "Gradient boosting", "lightgbm": "LightGBM"},
+     "option_tasks": {"ridge": ["regression"]},
+     "help": "Each model is cross-validated with its default settings, then ranked."},
+    {"name": "tuning_trials", "label": "Tuning trials (0 = off)", "type": "int", "default": 5, "min": 0, "max": 50,
+     "help": "How many sets of settings to try on the best model. The original model is kept if tuning doesn't improve it."},
+    {"name": "n_splits", "label": "Cross-validation folds", "type": "int", "default": 5, "min": 2, "max": 10,
+     "help": "Used for both comparing and tuning. More folds take longer."},
+    {"name": "normalize", "label": "Put numeric columns on the same scale", "type": "bool", "default": true,
+     "help": "Often helps linear and nearest-neighbour models. Usually matters less for tree models."},
+    {"name": "seed", "label": "Random seed", "type": "int", "default": 42, "min": 0, "max": 999999,
+     "help": "Sets the starting point for PyCaret's random choices (session_id)."},
+    {"name": "threads", "label": "CPU threads", "type": "int", "default": 2, "min": 1, "max": 3,
+     "help": "How many threads PyCaret can use."},
+    {"name": "hard_timeout_s", "label": "Hard limit (seconds)", "type": "int", "default": 900, "min": 60, "max": 3600,
+     "help": "The whole run is stopped after this time, including tuning, testing and explanations."}
+  ]
+}

@@ -42,6 +42,7 @@ export interface PredictResult { predictions: (string | number)[]; probabilities
 
 export interface GoalSpec { id: string; task: Task; target?: string; objective: { primary_metric: string; direction: 'maximize' | 'minimize' }; constraints: string[]; ambiguities: string[] }
 export interface PlanProposal { id: string; goal_id: string; workflow_id: string; workflow_version_id: string; rationale: Record<string, string>; assumptions: string[]; warnings: string[]; evidence_refs: EvidenceRef[]; required_approvals: { operation_class: OpClass; node_ids: string[]; individual: boolean }[]; validation_report_ref?: string; simulated?: boolean }
+export interface ConversationSummary { id: string; project_id: string; user_email?: string | null; title: string; created_at: string; message_count: number; last_message?: ChatMessage | null }
 export interface ChatMessage { id: string; role: 'user' | 'assistant'; text: string; ts: string; evidence_refs?: EvidenceRef[]; proposed_actions?: ProposedAction[]; simulated?: boolean }
 export interface ProposedAction { kind: 'create_proposal' | 'open_proposal' | 'open_workflow' | 'open_dataset' | 'run_profile'; label: string; ref: string }
 export interface Explanation { subject_ref: string; text: string; evidence_refs: EvidenceRef[]; simulated?: boolean }

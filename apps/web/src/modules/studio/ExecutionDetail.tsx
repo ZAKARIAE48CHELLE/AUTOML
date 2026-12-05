@@ -6,6 +6,8 @@ import type { ExecutionEvent, NodeStatus } from '@contracts/src'
 import { NODE_TYPE_BY_ID } from '@contracts/src'
 import { studioApi } from '@/api/studio'
 import { assistantApi } from '@/api/assistant'
+import { useSession } from '@/lib/session'
+import { Markdown } from '@/modules/assistant/AssistantMarkdown'
 import { openExecutionEvents } from '@/api/events'
 import { Button, Card, ErrorBanner, JobProgress, Modal, PageHeader, SimBadge, Spinner, StatusBadge, Table } from '@/components/ui'
 import { celebrate, toast } from '@/components/Feedback'
@@ -17,7 +19,7 @@ const TERMINAL = ['succeeded', 'failed', 'cancelled']
 const refHref = (k: string, id: string, job?: string) => k === 'run' ? `/training/experiments/${id}` : k === 'model_version' ? '/studio/registry' : k === 'split' || k === 'dataset_version' ? '/data' : k === 'study' ? `/training/jobs/${job}?study=${id}` : null
 
 export function ExecutionDetail() {
-  const { executionId } = useParams(); const nav = useNavigate(); const qc = useQueryClient()
+  const { executionId } = useParams(); const nav = useNavigate(); const qc = useQueryClient(); const { projectId } = useSession()
   const q = useQuery({ queryKey: ['execution', executionId], queryFn: () => studioApi.execution(executionId!), refetchInterval: (s) => (TERMINAL.includes(s.state.data?.status ?? '') ? false : 2500) })
   const e = q.data
   const prev = useRef<string>()
@@ -26,7 +28,7 @@ export function ExecutionDetail() {
   const [events, setEvents] = useState<ExecutionEvent[]>([])
   useEffect(() => { if (!executionId) return; setEvents([]); return openExecutionEvents(executionId, (ev) => { setEvents((s) => [...s.slice(-49), ev]); qc.invalidateQueries({ queryKey: ['execution', executionId] }); if (ev.type === 'execution_status') { qc.invalidateQueries({ queryKey: ['runs'] }); qc.invalidateQueries({ queryKey: ['jobs'] }) } }) }, [executionId, qc])
   const cancel = useMutation({ meta: { toast: { title: 'Exécution annulée', tone: 'info' } }, mutationFn: () => studioApi.cancel(executionId!), onSuccess: () => qc.invalidateQueries({ queryKey: ['execution', executionId] }) })
-  const ex = useMutation({ mutationFn: () => assistantApi.explain(`execution:${executionId}`) })
+  const ex = useMutation({ mutationFn: () => assistantApi.explain(`execution:${executionId}`, projectId!) })
   const [expOpen, setExpOpen] = useState(false); const [inclData, setInclData] = useState(false)
   const exp = useMutation({ meta: { toast: 'Export prêt' }, mutationFn: async () => { let ap: string | undefined; if (inclData) ap = (await studioApi.approve({ workflow_version_id: e!.workflow_version_id, operation_classes: ['L3'], node_ids: ['export'], method: 'explicit_click' })).approval_id; return studioApi.createExport(executionId!, inclData, ap) }, onSuccess: (r) => nav(`/studio/exports/${r.export_id}`) })
   if (q.isLoading) return <Spinner shape="detail" />
@@ -43,7 +45,7 @@ export function ExecutionDetail() {
           {e.status === 'succeeded' && <Button onClick={() => setExpOpen(true)}><Download className="h-4 w-4" />Exporter</Button>}
           <Button variant="secondary" loading={ex.isPending} onClick={() => ex.mutate()}><Sparkles className="h-4 w-4" />Expliquer</Button></>} />
       <ErrorBanner error={cancel.error ?? ex.error} />
-      {ex.data && <Card className="mb-4" title={<span className="flex items-center gap-2">Explication de l'assistant <SimBadge /></span>}><p className="text-sm">{ex.data.text}</p><EvidenceList items={ex.data.evidence_refs} /></Card>}
+      {ex.data && <Card className="mb-4" title={<span className="flex items-center gap-2">Explication de l'assistant {ex.data.simulated && <SimBadge />}</span>}><Markdown text={ex.data.text} className="text-sm" /><EvidenceList items={ex.data.evidence_refs} /></Card>}
       {spec && <div className="mb-4"><WorkflowCanvas spec={spec} readOnly status={status} height={340} /></div>}
       <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
         <Table head={['Nœud', 'Statut', 'Progression', 'Résultats', 'Erreur']}>{e.node_runs.map((n) => (
