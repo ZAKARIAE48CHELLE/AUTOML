@@ -118,3 +118,25 @@ def test_cancel_before_start_skips_training_and_restart_fails_lost_jobs(tmp_path
     with TestClient(svc.app) as c:  # restart: the queued job died with the old process
         lost = c.get("/training/jobs/job_lost").json()
         assert lost["status"] == "failed" and lost["error_code"] == "INTERRUPTED"
+
+
+def test_old_timestamp_created_at_column_is_served_as_text(tmp_path, monkeypatch):
+    db = tmp_path / "old_ts.db"
+    old = sa.create_engine(f"sqlite:///{db.as_posix()}")
+    with old.begin() as conn:  # an older E2 created training_jobs.created_at as TIMESTAMP
+        conn.execute(sa.text("CREATE TABLE training_jobs (id VARCHAR(64) PRIMARY KEY, project_id VARCHAR(64) NOT NULL, "
+                             "model_id VARCHAR(64), status VARCHAR(64), progress FLOAT, created_at TIMESTAMP)"))
+    old.dispose()
+    svc = load_service("e2-training-service", db, monkeypatch)
+    real = svc._to_training_job
+
+    def as_old_db(j):  # Postgres hands back a datetime for a TIMESTAMP column
+        if isinstance(j.created_at, str):
+            j.created_at = svc.datetime.datetime.fromisoformat(j.created_at)
+        return real(j)
+
+    monkeypatch.setattr(svc, "_to_training_job", as_old_db)
+    with TestClient(svc.app) as c:
+        r = c.post("/training/jobs", json=JOB)
+        assert r.status_code == 200, r.text
+        assert isinstance(r.json()["created_at"], str)

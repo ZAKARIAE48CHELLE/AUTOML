@@ -328,7 +328,8 @@ def _to_training_job(j: TrainingJobModel) -> TrainingJob:
         error_code=j.error_code,
         message=j.message,
         model_id=j.model_id,
-        created_at=j.created_at,
+        # databases created by an older E2 still have a timestamp column here (repair_schema only adds columns)
+        created_at=j.created_at.isoformat() if isinstance(j.created_at, datetime.datetime) else j.created_at,
     )
 
 
