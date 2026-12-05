@@ -15,7 +15,7 @@ except (ImportError, ValueError):
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
 # Standard metrics that should be minimized
-MINIMIZE_METRICS = {"loss", "log_loss", "rmse", "mae", "mse"}
+MINIMIZE_METRICS = {"loss", "log_loss", "brier_score", "rmse", "mae", "mse", "mape", "smape", "davies_bouldin"}
 
 
 def sample_parameters_from_schema(trial: optuna.Trial, params_schema: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,23 +1,36 @@
 import hashlib
+import importlib.util
 import logging
 import os
 from pathlib import Path
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import joblib
 import numpy as np
+from sklearn.cluster import AgglomerativeClustering, DBSCAN, KMeans
 from sklearn.ensemble import (
     GradientBoostingClassifier,
     GradientBoostingRegressor,
+    IsolationForest,
     RandomForestClassifier,
     RandomForestRegressor,
 )
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
-from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
+from sklearn.metrics import confusion_matrix
+from sklearn.mixture import GaussianMixture
+from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.naive_bayes import GaussianNB
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor, LocalOutlierFactor
+from sklearn.svm import LinearSVR, OneClassSVM, SVC
 
 try:
-    from .metrics import compute_classification_metrics, compute_regression_metrics
+    from .metrics import (
+        compute_anomaly_metrics,
+        compute_classification_metrics,
+        compute_clustering_metrics,
+        compute_regression_metrics,
+    )
     from .dl_models import (
         PyTorchMLPClassifier,
         PyTorchMLPRegressor,
@@ -25,7 +38,12 @@ try:
         export_model_to_onnx,
     )
 except (ImportError, ValueError):
-    from engine.metrics import compute_classification_metrics, compute_regression_metrics
+    from engine.metrics import (
+        compute_anomaly_metrics,
+        compute_classification_metrics,
+        compute_clustering_metrics,
+        compute_regression_metrics,
+    )
     from engine.dl_models import (
         PyTorchMLPClassifier,
         PyTorchMLPRegressor,
@@ -39,13 +57,51 @@ logger = logging.getLogger(__name__)
 ARTIFACTS_DIR = Path(os.getenv("ARTIFACTS_DIR", Path(__file__).resolve().parents[2] / "artifacts"))
 ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
 
+_OPTIONAL_PKG_MODELS: Dict[str, str] = {
+    "xgboost": "xgboost",
+    "lightgbm": "lightgbm",
+    "catboost": "catboost",
+    "tabnet": "pytorch_tabnet",
+    "autogluon_tabular": "autogluon.tabular",
+}
+
+SUPPORTED_CORE_MODELS = {
+    "logistic_regression",
+    "random_forest",
+    "gradient_boosting",
+    "knn",
+    "linear_regression",
+    "ridge",
+    "linear_svm",
+    "naive_bayes",
+    "mlp",
+    "tabpfn",
+    "kmeans",
+    "gaussian_mixture",
+    "dbscan",
+    "agglomerative",
+    "isolation_forest",
+    "local_outlier_factor",
+    "one_class_svm",
+}
+
+
+def is_model_available(model_id: str) -> bool:
+    """Returns True if model_id is wired in trainer.py and its dependencies are installed."""
+    if model_id in SUPPORTED_CORE_MODELS:
+        return True
+    pkg = _OPTIONAL_PKG_MODELS.get(model_id)
+    if pkg is not None:
+        return importlib.util.find_spec(pkg.split(".")[0]) is not None
+    return False
+
 
 def get_estimator(model_id: str, task: str = "classification", params: Optional[Dict[str, Any]] = None, seed: int = 42) -> Any:
-    """Instantiates a scikit-learn / gradient boosting estimator with given params."""
+    """Instantiates an ML/DL estimator for the requested model_id and task."""
     params = params.copy() if params else {}
+    params.pop("cv_folds", None)
 
-    # Strip seed if already in params or set it for deterministic runs
-    is_classification = (task == "classification")
+    is_classification = task in ("classification", "text_classification")
 
     if model_id == "logistic_regression":
         params.setdefault("random_state", seed)
@@ -73,26 +129,55 @@ def get_estimator(model_id: str, task: str = "classification", params: Optional[
         params.setdefault("random_state", seed)
         return Ridge(**params)
 
-    # Optional XGBoost integration if available
+    elif model_id == "linear_svm":
+        if is_classification:
+            params.setdefault("kernel", "linear")
+            params.setdefault("probability", True)
+            params.setdefault("random_state", seed)
+            return SVC(**params)
+        params.setdefault("random_state", seed)
+        return LinearSVR(**params)
+
+    elif model_id == "naive_bayes":
+        return GaussianNB(**params)
+
     elif model_id == "xgboost":
         try:
             import xgboost as xgb
-            params.setdefault("random_state", seed)
-            return xgb.XGBClassifier(**params) if is_classification else xgb.XGBRegressor(**params)
-        except ImportError:
-            # Fallback to GradientBoosting
-            return GradientBoostingClassifier(**params) if is_classification else GradientBoostingRegressor(**params)
+        except ImportError as exc:
+            raise ValueError("Le package 'xgboost' n'est pas installé.") from exc
+        params.setdefault("random_state", seed)
+        return xgb.XGBClassifier(**params) if is_classification else xgb.XGBRegressor(**params)
 
-    # Optional LightGBM integration if available
     elif model_id == "lightgbm":
         try:
             import lightgbm as lgb
-            params.setdefault("random_state", seed)
-            params.setdefault("verbose", -1)
-            return lgb.LGBMClassifier(**params) if is_classification else lgb.LGBMRegressor(**params)
-        except ImportError:
-            # Fallback to GradientBoosting
-            return GradientBoostingClassifier(**params) if is_classification else GradientBoostingRegressor(**params)
+        except ImportError as exc:
+            raise ValueError("Le package 'lightgbm' n'est pas installé.") from exc
+        params.setdefault("random_state", seed)
+        params.setdefault("verbose", -1)
+        return lgb.LGBMClassifier(**params) if is_classification else lgb.LGBMRegressor(**params)
+
+    elif model_id == "catboost":
+        try:
+            from catboost import CatBoostClassifier, CatBoostRegressor
+        except ImportError as exc:
+            raise ValueError("Le package 'catboost' n'est pas installé.") from exc
+        params.setdefault("random_seed", seed)
+        params.setdefault("verbose", 0)
+        return CatBoostClassifier(**params) if is_classification else CatBoostRegressor(**params)
+
+    elif model_id == "tabnet":
+        try:
+            from pytorch_tabnet.tab_model import TabNetClassifier, TabNetRegressor
+        except ImportError as exc:
+            raise ValueError("Le package 'pytorch_tabnet' n'est pas installé.") from exc
+        params.setdefault("seed", seed)
+        params.setdefault("verbose", 0)
+        return TabNetClassifier(**params) if is_classification else TabNetRegressor(**params)
+
+    elif model_id == "autogluon_tabular":
+        raise ValueError("autogluon_tabular requiert l'installation optionnelle d'autogluon.tabular.")
 
     # PyTorch Tabular Deep Learning MLP (Gate G-DL)
     elif model_id == "mlp":
@@ -119,8 +204,89 @@ def get_estimator(model_id: str, task: str = "classification", params: Optional[
     elif model_id == "tabpfn":
         return TabPFNTabularEstimator(seed=seed)
 
-    # Default fallback: RandomForest
-    return RandomForestClassifier(random_state=seed, **params) if is_classification else RandomForestRegressor(random_state=seed, **params)
+    # Clustering models
+    elif model_id == "kmeans":
+        params.setdefault("n_clusters", 3)
+        params.setdefault("random_state", seed)
+        params.setdefault("n_init", "auto")
+        return KMeans(**params)
+
+    elif model_id == "gaussian_mixture":
+        params.setdefault("n_components", 3)
+        params.setdefault("random_state", seed)
+        return GaussianMixture(**params)
+
+    elif model_id == "dbscan":
+        params.setdefault("eps", 0.5)
+        params.setdefault("min_samples", 5)
+        return DBSCAN(**params)
+
+    elif model_id == "agglomerative":
+        params.setdefault("n_clusters", 3)
+        return AgglomerativeClustering(**params)
+
+    # Anomaly detection models
+    elif model_id == "isolation_forest":
+        params.setdefault("random_state", seed)
+        return IsolationForest(**params)
+
+    elif model_id == "local_outlier_factor":
+        params.setdefault("novelty", True)
+        return LocalOutlierFactor(**params)
+
+    elif model_id == "one_class_svm":
+        return OneClassSVM(**params)
+
+    raise ValueError(f"Unsupported model_id: {model_id}")
+
+
+def _evaluate_supervised(
+    estimator: Any,
+    X: np.ndarray,
+    y: np.ndarray,
+    task: str,
+) -> Dict[str, float]:
+    preds = estimator.predict(X)
+    if task in ("classification", "text_classification"):
+        probs = None
+        if hasattr(estimator, "predict_proba"):
+            try:
+                probs = estimator.predict_proba(X)
+            except Exception:
+                probs = None
+        return compute_classification_metrics(y, preds, probs)
+    return compute_regression_metrics(y, preds)
+
+
+def _run_cross_validation(
+    model_id: str,
+    X: np.ndarray,
+    y: np.ndarray,
+    task: str,
+    params: Optional[Dict[str, Any]],
+    seed: int,
+    cv_folds: int,
+) -> Optional[Dict[str, float]]:
+    if cv_folds <= 1 or task not in ("classification", "regression"):
+        return None
+    if len(X) < cv_folds:
+        return None
+
+    splitter = (
+        StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=seed)
+        if task == "classification"
+        else KFold(n_splits=cv_folds, shuffle=True, random_state=seed)
+    )
+
+    fold_scores: Dict[str, List[float]] = {}
+    for tr_idx, va_idx in splitter.split(X, y):
+        est = get_estimator(model_id=model_id, task=task, params=params, seed=seed)
+        est.fit(X[tr_idx], y[tr_idx])
+        m = _evaluate_supervised(est, X[va_idx], y[va_idx], task)
+        for k, v in m.items():
+            fold_scores.setdefault(k, []).append(float(v))
+
+    return {k: round(float(np.std(vals)), 4) for k, vals in fold_scores.items() if vals}
 
 
 def train_model(
@@ -132,40 +298,64 @@ def train_model(
     task: str = "classification",
     params: Optional[Dict[str, Any]] = None,
     seed: int = 42,
-    run_id: str = "run_default"
+    run_id: str = "run_default",
+    cv_folds: int = 1,
 ) -> Dict[str, Any]:
     """Trains a model on training data, validates on validation data, and serializes artifact."""
     start_time = time.time()
+    effective_cv = int((params or {}).get("cv_folds", cv_folds))
 
     estimator = get_estimator(model_id=model_id, task=task, params=params, seed=seed)
-    estimator.fit(X_train, y_train)
+    diagnostics: Dict[str, Any] = {}
+    metrics_std: Optional[Dict[str, float]] = None
 
-    train_pred = estimator.predict(X_train)
-    val_pred = estimator.predict(X_val)
+    if task == "clustering":
+        if hasattr(estimator, "predict"):
+            estimator.fit(X_train)
+            train_labels = estimator.predict(X_train)
+            val_labels = estimator.predict(X_val)
+        else:
+            train_labels = estimator.fit_predict(X_train)
+            val_labels = estimator.fit_predict(X_val)
+        val_metrics = compute_clustering_metrics(X_val, val_labels)
+        train_metrics = compute_clustering_metrics(X_train, train_labels)
+        diagnostics["n_clusters_val"] = int(len(set(val_labels) - {-1}))
 
-    # Check for probability prediction support
-    val_prob = None
-    if task == "classification" and hasattr(estimator, "predict_proba"):
-        try:
-            val_prob = estimator.predict_proba(X_val)
-        except Exception:
-            val_prob = None
+    elif task == "anomaly_detection":
+        estimator.fit(X_train)
+        train_labels = estimator.predict(X_train)
+        val_labels = estimator.predict(X_val)
+        train_scores = estimator.decision_function(X_train) if hasattr(estimator, "decision_function") else None
+        val_scores = estimator.decision_function(X_val) if hasattr(estimator, "decision_function") else None
+        val_metrics = compute_anomaly_metrics(X_val, val_labels, val_scores)
+        train_metrics = compute_anomaly_metrics(X_train, train_labels, train_scores)
 
-    if task == "classification":
-        val_metrics = compute_classification_metrics(y_val, val_pred, val_prob)
-        train_metrics = compute_classification_metrics(y_train, train_pred)
     else:
-        val_metrics = compute_regression_metrics(y_val, val_pred)
-        train_metrics = compute_regression_metrics(y_train, train_pred)
+        estimator.fit(X_train, y_train)
+        train_pred = estimator.predict(X_train)
+        val_pred = estimator.predict(X_val)
+        val_metrics = _evaluate_supervised(estimator, X_val, y_val, task)
+        train_metrics = (
+            compute_classification_metrics(y_train, train_pred)
+            if task in ("classification", "text_classification")
+            else compute_regression_metrics(y_train, train_pred)
+        )
+        metrics_std = _run_cross_validation(model_id, X_train, y_train, task, params, seed, effective_cv)
+        if task in ("classification", "text_classification"):
+            try:
+                diagnostics["confusion_matrix"] = confusion_matrix(y_val, val_pred).tolist()
+            except Exception:
+                pass
+
+    if hasattr(estimator, "feature_importances_"):
+        diagnostics["feature_importances"] = [round(float(v), 4) for v in estimator.feature_importances_]
 
     duration_s = round(time.time() - start_time, 3)
 
-    # Save artifact to disk
     artifact_filename = f"{run_id}_{model_id}.joblib"
     artifact_path = ARTIFACTS_DIR / artifact_filename
     joblib.dump(estimator, artifact_path)
 
-    # Optional ONNX export for sub-millisecond neural inference
     onnx_path = None
     if hasattr(estimator, "network_") and estimator.network_ is not None:
         try:
@@ -174,18 +364,19 @@ def train_model(
         except Exception as e:
             logger.warning(f"Could not export ONNX companion for {model_id}: {e}")
 
-    # Calculate artifact checksum
     with open(artifact_path, "rb") as f:
         checksum = f"sha256:{hashlib.sha256(f.read()).hexdigest()}"
 
-    res = {
+    res: Dict[str, Any] = {
         "estimator": estimator,
         "metrics": val_metrics,
         "train_metrics": train_metrics,
+        "metrics_std": metrics_std,
+        "diagnostics": diagnostics,
         "duration_s": duration_s,
         "artifact_path": str(artifact_path),
         "artifact_filename": artifact_filename,
-        "checksum": checksum
+        "checksum": checksum,
     }
     if onnx_path:
         res["onnx_path"] = onnx_path

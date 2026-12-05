@@ -108,10 +108,10 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
              "model_id": p.get("model_id"), "primary_metric": p.get("primary_metric"), "seed": p.get("seed")}
     if t == "train.model":
         r = post("E2", "/training/jobs", {**train, "params": p.get("params") or {}})
-        return _job("E2", "/training/jobs", r["job_id"], "run")
+        return _job("E2", "/training/jobs", r.get("job_id") or r["id"], "run")
     if t == "train.tune":
         r = post("E2", "/tuning/studies", {**train, "search_space": p.get("search_space") or {}, "budget": p.get("budget") or {}})
-        return _job("E2", "/tuning/studies", r["study_id"], "run")
+        return _job("E2", "/tuning/studies", r.get("study_id") or r["id"], "run")
     if t == "eval.compare":
         r = post("E2", "/experiments/compare", {"run_ids": inputs.get("runs", []), "min_succeeded": p.get("min_succeeded", 1)})
         # Real E2 returns a Leaderboard (entries ranked best-first, no id); the mock adds leaderboard_id/best_run_id.

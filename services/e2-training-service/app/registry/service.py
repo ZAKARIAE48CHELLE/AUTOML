@@ -1,8 +1,11 @@
 import datetime
 import logging
+import os
+from pathlib import Path
 import platform
 import uuid
-from typing import List
+from typing import Any, Dict, List, Optional
+import joblib
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -27,6 +30,72 @@ def get_current_environment() -> List[str]:
         except ImportError:
             pass
     return env
+
+
+def _infer_input_schema_from_run(run: ExperimentRunModel, artifact_ref: str) -> Optional[List[Dict[str, Any]]]:
+    """Infers input_schema from run metadata or serialized artifact when not explicitly provided."""
+    # 1. Check if run params carry explicit feature column metadata
+    if isinstance(run.params, dict) and isinstance(run.params.get("input_schema"), list):
+        return run.params["input_schema"]
+
+    # 2. Locate artifact on disk to inspect fitted feature names / dimensions
+    clean_name = artifact_ref.split("/")[-1].split("\\")[-1]
+    candidate_dirs = [
+        Path(os.getenv("ARTIFACTS_DIR", Path(__file__).resolve().parents[2] / "artifacts")),
+        Path(__file__).resolve().parents[1] / "engine" / "artifacts",
+        Path(__file__).resolve().parents[2] / "artifacts",
+        Path.cwd() / "artifacts",
+    ]
+    artifact_path: Optional[Path] = None
+    for d in candidate_dirs:
+        for p in (d / run.id / clean_name, d / clean_name):
+            if p.is_file():
+                artifact_path = p
+                break
+        if artifact_path is not None:
+            break
+
+    if artifact_path is None or artifact_path.suffix != ".joblib":
+        return None
+
+    try:
+        loaded = joblib.load(artifact_path)
+    except Exception as exc:
+        logger.debug(f"Could not inspect artifact {artifact_path} for input_schema: {exc}")
+        return None
+
+    if isinstance(loaded, dict):
+        if isinstance(loaded.get("input_schema"), list):
+            return loaded["input_schema"]
+        loaded = loaded.get("pipeline") or loaded.get("estimator") or loaded
+
+    feature_names = getattr(loaded, "feature_names_in_", None)
+    if feature_names is not None:
+        dtypes_map: Dict[str, str] = {}
+        # Try extracting column dtypes from a ColumnTransformer if present
+        named_steps = getattr(loaded, "named_steps", None)
+        if isinstance(named_steps, dict):
+            for step in named_steps.values():
+                transformers = getattr(step, "transformers_", None)
+                if transformers:
+                    for name, _, cols in transformers:
+                        if isinstance(cols, (list, tuple)):
+                            inferred_dtype = "category" if "cat" in str(name).lower() else "float"
+                            for c in cols:
+                                dtypes_map[str(c)] = inferred_dtype
+        return [
+            {"name": str(col), "dtype": dtypes_map.get(str(col), "float"), "nullable": True}
+            for col in feature_names
+        ]
+
+    n_features = getattr(loaded, "n_features_in_", None) or getattr(loaded, "input_dim_", None)
+    if isinstance(n_features, int) and n_features > 0:
+        return [
+            {"name": f"f{i}", "dtype": "float", "nullable": False}
+            for i in range(n_features)
+        ]
+
+    return None
 
 
 def register_model_version(db: Session, req: ModelRegisterRequest) -> ModelRegistryModel:
@@ -57,10 +126,12 @@ def register_model_version(db: Session, req: ModelRegisterRequest) -> ModelRegis
     clean_name = req.name.lower().replace(" ", "_").replace("-", "_")[:20]
     model_version_id = f"mv_{clean_name}_v{next_version}_{uuid.uuid4().hex[:6]}"
 
-    # 5. Extract input schema if provided, or fallback to sensible defaults
+    # 5. Extract input schema if provided, or infer automatically from run/artifact
     input_schema_data = None
     if req.input_schema:
         input_schema_data = [col.model_dump() for col in req.input_schema]
+    else:
+        input_schema_data = _infer_input_schema_from_run(run, artifact_ref)
 
     now_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
 

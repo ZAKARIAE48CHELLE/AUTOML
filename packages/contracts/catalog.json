@@ -535,8 +535,38 @@
       "direction": "maximize"
     },
     {
+      "id": "f1_macro",
+      "label": "F1 (Macro)",
+      "direction": "maximize"
+    },
+    {
+      "id": "balanced_accuracy",
+      "label": "Exactitude équilibrée",
+      "direction": "maximize"
+    },
+    {
+      "id": "pr_auc",
+      "label": "PR-AUC",
+      "direction": "maximize"
+    },
+    {
+      "id": "log_loss",
+      "label": "Log-Loss",
+      "direction": "minimize"
+    },
+    {
+      "id": "brier_score",
+      "label": "Score de Brier",
+      "direction": "minimize"
+    },
+    {
       "id": "rmse",
       "label": "RMSE",
+      "direction": "minimize"
+    },
+    {
+      "id": "mse",
+      "label": "MSE",
       "direction": "minimize"
     },
     {
@@ -1176,10 +1206,15 @@
       "default_split": "stratified",
       "metrics": [
         "f1",
+        "f1_macro",
         "accuracy",
+        "balanced_accuracy",
         "roc_auc",
+        "pr_auc",
         "precision",
-        "recall"
+        "recall",
+        "log_loss",
+        "brier_score"
       ],
       "default_metric": "f1",
       "step_types": [
@@ -1267,7 +1302,9 @@
       "metrics": [
         "rmse",
         "mae",
-        "r2"
+        "mse",
+        "r2",
+        "mape"
       ],
       "default_metric": "rmse",
       "step_types": [

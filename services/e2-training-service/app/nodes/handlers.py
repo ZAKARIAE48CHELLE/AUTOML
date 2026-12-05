@@ -107,6 +107,7 @@ def handle_train_model(db: Session, req: NodeExecutionRequest) -> NodeExecutionR
             primary_metric=primary_metric,
             params=hyperparams,
             metrics=result["metrics"],
+            metrics_std=result.get("metrics_std"),
             test_evaluated=False,
             artifacts=[{"name": result["artifact_filename"], "kind": "joblib", "checksum": result["checksum"]}],
             mlflow_run_id=mlflow_run_id,
@@ -286,6 +287,14 @@ def handle_eval_compare(db: Session, req: NodeExecutionRequest) -> NodeExecution
     runs_db = db.query(ExperimentRunModel).filter(ExperimentRunModel.id.in_(run_ids)).all()
     if not runs_db:
         return NodeExecutionResult(node_id=req.node_id, status="failed", error="Aucun run trouvé pour la comparaison.")
+
+    protocol_hashes = {r.protocol_hash for r in runs_db}
+    if len(protocol_hashes) > 1:
+        return NodeExecutionResult(
+            node_id=req.node_id,
+            status="failed",
+            error="PROTOCOL_MISMATCH: Les runs ne partagent pas le même protocol_hash.",
+        )
 
     metric = runs_db[0].primary_metric
     direction = "minimize" if metric in MINIMIZE_METRICS else "maximize"

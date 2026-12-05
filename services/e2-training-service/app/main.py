@@ -30,19 +30,11 @@ try:
     from .engine import (
         calculate_config_hash,
         calculate_protocol_hash,
+        is_model_available,
         run_optuna_study,
         train_model,
     )
-    from .tracking import check_mlflow_health, log_training_run
-    from .registry import register_model_version, update_model_alias
     from .inference import run_inference
-    from .nodes import (
-        handle_train_model,
-        handle_train_tune,
-        handle_eval_compare,
-        handle_eval_final_test,
-        handle_model_register,
-    )
     from .models import (
         ExperimentRunModel,
         ModelRegistryModel,
@@ -50,6 +42,14 @@ try:
         TrainingJobModel,
         TuningStudyModel,
     )
+    from .nodes import (
+        handle_eval_compare,
+        handle_eval_final_test,
+        handle_model_register,
+        handle_train_model,
+        handle_train_tune,
+    )
+    from .registry import register_model_version, update_model_alias
     from .schemas import (
         CompareRequest,
         ExperimentRun,
@@ -75,25 +75,18 @@ try:
         ValidationLayer,
         ValidationReport,
     )
+    from .tracking import check_mlflow_health, log_training_run
 except (ImportError, ValueError):
     from contracts import contracts
     from database import check_db_health, get_db, init_db
     from engine import (
         calculate_config_hash,
         calculate_protocol_hash,
+        is_model_available,
         run_optuna_study,
         train_model,
     )
-    from tracking import check_mlflow_health, log_training_run
-    from registry import register_model_version, update_model_alias
     from inference import run_inference
-    from nodes import (
-        handle_train_model,
-        handle_train_tune,
-        handle_eval_compare,
-        handle_eval_final_test,
-        handle_model_register,
-    )
     from models import (
         ExperimentRunModel,
         ModelRegistryModel,
@@ -101,6 +94,14 @@ except (ImportError, ValueError):
         TrainingJobModel,
         TuningStudyModel,
     )
+    from nodes import (
+        handle_eval_compare,
+        handle_eval_final_test,
+        handle_model_register,
+        handle_train_model,
+        handle_train_tune,
+    )
+    from registry import register_model_version, update_model_alias
     from schemas import (
         CompareRequest,
         ExperimentRun,
@@ -126,6 +127,7 @@ except (ImportError, ValueError):
         ValidationLayer,
         ValidationReport,
     )
+    from tracking import check_mlflow_health, log_training_run
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -231,8 +233,10 @@ def get_catalog(task: str | None = None, modality: str | None = None):
         if modality and m.get("modality") != modality:
             continue
         item = dict(m)
-        if item.get("deep_learning"):
-            item["disabled"] = not gate_open
+        disabled = not is_model_available(item["id"])
+        if item.get("deep_learning") and not gate_open:
+            disabled = True
+        item["disabled"] = disabled
         res.append(ModelSpec(**item))
     return res
 
@@ -244,8 +248,8 @@ def get_resources():
         import torch
         if torch.cuda.is_available():
             gpu_count = torch.cuda.device_count()
-    except Exception:
-        pass
+    except (ImportError, RuntimeError, AttributeError) as exc:
+        logger.debug("GPU detection skipped: %s", exc)
     return TrainingResources(
         cpu=cpu_count,
         gpu=gpu_count,
@@ -365,9 +369,13 @@ def _to_model_version(m: ModelRegistryModel) -> ModelVersion:
 
 def _generate_synthetic_dataset(task: str, seed: int) -> tuple[Any, Any]:
     """Generates a synthetic dataset for training and HPO tuning jobs."""
-    if task == "classification":
+    if task in ("classification", "text_classification"):
         from sklearn.datasets import make_classification
         raw = make_classification(n_samples=200, n_features=6, n_informative=4, random_state=seed)
+    elif task in ("clustering", "anomaly_detection"):
+        from sklearn.datasets import make_blobs
+        centers = 3 if task == "clustering" else 1
+        raw = make_blobs(n_samples=200, n_features=6, centers=centers, random_state=seed)
     else:
         from sklearn.datasets import make_regression
         raw = make_regression(n_samples=200, n_features=6, n_informative=4, random_state=seed)
@@ -377,8 +385,11 @@ def _generate_synthetic_dataset(task: str, seed: int) -> tuple[Any, Any]:
 # -------------------------------------------------------------
 # Jobs & Tuning Studies
 # -------------------------------------------------------------
+DB_DEP = Depends(get_db)
+
+
 @app.post("/training/jobs", response_model=TrainingJob, tags=["Training"])
-def create_training_job(req: TrainModelRequest, db: Session = Depends(get_db)):
+def create_training_job(req: TrainModelRequest, db: Session = DB_DEP):
     """Executes a real model training job with dataset ingestion, metrics computation, and artifact serialization."""
     m = contracts.MODEL_BY_ID.get(req.model_id)
     if m is None:
@@ -446,6 +457,7 @@ def create_training_job(req: TrainModelRequest, db: Session = Depends(get_db)):
             primary_metric=req.primary_metric,
             params=req.params,
             metrics=result["metrics"],
+            metrics_std=result.get("metrics_std"),
             test_evaluated=False,
             artifacts=[{"name": result["artifact_filename"], "kind": "joblib", "checksum": result["checksum"]}],
             mlflow_run_id=mlflow_run_id,
@@ -473,21 +485,21 @@ def create_training_job(req: TrainModelRequest, db: Session = Depends(get_db)):
         raise api_error(500, "TRAINING_ERROR", f"L'entraînement a échoué: {e}")
 
 @app.get("/training/jobs", response_model=list[TrainingJob], tags=["Training"])
-def list_training_jobs(project_id: str | None = None, db: Session = Depends(get_db)):
+def list_training_jobs(project_id: str | None = None, db: Session = DB_DEP):
     q = db.query(TrainingJobModel)
     if project_id:
         q = q.filter(TrainingJobModel.project_id == project_id)
     return [_to_training_job(j) for j in q.all()]
 
 @app.get("/training/jobs/{id}", response_model=TrainingJob, tags=["Training"])
-def get_training_job(id: str, db: Session = Depends(get_db)):
+def get_training_job(id: str, db: Session = DB_DEP):
     j = db.query(TrainingJobModel).filter(TrainingJobModel.id == id).first()
     if not j:
         raise api_error(404, "NOT_FOUND", f"Job introuvable : {id}")
     return _to_training_job(j)
 
 @app.post("/tuning/studies", response_model=Study, tags=["Tuning"])
-def create_tuning_study(req: TuneModelRequest, db: Session = Depends(get_db)):
+def create_tuning_study(req: TuneModelRequest, db: Session = DB_DEP):
     """Launches an Optuna Bayesian hyperparameter optimization study."""
     m = contracts.MODEL_BY_ID.get(req.model_id)
     if m is None:
@@ -636,7 +648,7 @@ def create_tuning_study(req: TuneModelRequest, db: Session = Depends(get_db)):
         raise api_error(500, "TUNING_ERROR", f"L'optimisation a échoué: {e}")
 
 @app.get("/tuning/studies/{id}", response_model=Study, tags=["Tuning"])
-def get_study(id: str, db: Session = Depends(get_db)):
+def get_study(id: str, db: Session = DB_DEP):
     s = db.query(TuningStudyModel).filter(TuningStudyModel.id == id).first()
     if not s:
         raise api_error(404, "NOT_FOUND", f"Étude introuvable : {id}")
@@ -663,7 +675,7 @@ def list_experiments(
     project_id: str | None = None,
     model_id: str | None = None,
     execution_id: str | None = None,
-    db: Session = Depends(get_db)
+    db: Session = DB_DEP
 ):
     q = db.query(ExperimentRunModel)
     if project_id:
@@ -675,14 +687,14 @@ def list_experiments(
     return [_to_experiment_run(r) for r in q.all()]
 
 @app.get("/experiments/{id}", response_model=ExperimentRun, tags=["Experiments"])
-def get_experiment_run(id: str, db: Session = Depends(get_db)):
+def get_experiment_run(id: str, db: Session = DB_DEP):
     r = db.query(ExperimentRunModel).filter(ExperimentRunModel.id == id).first()
     if not r:
         raise api_error(404, "NOT_FOUND", f"Run introuvable : {id}")
     return _to_experiment_run(r)
 
 @app.post("/experiments/{id}/final-evaluation", response_model=ExperimentRun, tags=["Experiments"])
-def evaluate_final_test(id: str, db: Session = Depends(get_db)):
+def evaluate_final_test(id: str, db: Session = DB_DEP):
     """L3 sensitive evaluation on the sealed test partition for run id."""
     r = db.query(ExperimentRunModel).filter(ExperimentRunModel.id == id).first()
     if not r:
@@ -701,7 +713,7 @@ def evaluate_final_test(id: str, db: Session = Depends(get_db)):
     return _to_experiment_run(r)
 
 @app.post("/experiments/compare", response_model=Leaderboard, tags=["Experiments"])
-def compare_experiments(req: CompareRequest, db: Session = Depends(get_db)):
+def compare_experiments(req: CompareRequest, db: Session = DB_DEP):
     if not req.run_ids:
         raise api_error(400, "VALIDATION", "Au moins un run est requis.")
 
@@ -734,7 +746,7 @@ def compare_experiments(req: CompareRequest, db: Session = Depends(get_db)):
 # Model Registry & Inference
 # -------------------------------------------------------------
 @app.get("/models/registry", response_model=list[ModelVersion], tags=["Registry"])
-def list_registry(project_id: str | None = None, db: Session = Depends(get_db)):
+def list_registry(project_id: str | None = None, db: Session = DB_DEP):
     q = db.query(ModelRegistryModel)
     if project_id:
         q = q.filter(ModelRegistryModel.project_id == project_id)
@@ -742,25 +754,25 @@ def list_registry(project_id: str | None = None, db: Session = Depends(get_db)):
 
 @app.post("/models/register", response_model=ModelVersion, tags=["Registry"])
 @app.post("/models/registry", response_model=ModelVersion, tags=["Registry"])
-def register_model(req: ModelRegisterRequest, db: Session = Depends(get_db)):
+def register_model(req: ModelRegisterRequest, db: Session = DB_DEP):
     """Registers a validated experiment run into the Model Registry with an assigned version."""
     try:
         model_ver = register_model_version(db, req)
         return _to_model_version(model_ver)
-    except ValueError as e:
+    except (ValueError, FileNotFoundError) as e:
         raise api_error(404, "NOT_FOUND", str(e))
 
 @app.patch("/models/registry/{id}/alias", response_model=ModelVersion, tags=["Registry"])
-def update_alias(id: str, req: ModelAliasUpdateRequest, db: Session = Depends(get_db)):
+def update_alias(id: str, req: ModelAliasUpdateRequest, db: Session = DB_DEP):
     """Updates the deployment alias (candidate, staging, production) of a registered model version."""
     try:
         model_ver = update_model_alias(db, id, req.alias)
         return _to_model_version(model_ver)
-    except ValueError as e:
+    except (ValueError, FileNotFoundError) as e:
         raise api_error(404, "NOT_FOUND", str(e))
 
 @app.get("/models/registry/{id}", response_model=ModelDetail, tags=["Registry"])
-def get_registry_model(id: str, db: Session = Depends(get_db)):
+def get_registry_model(id: str, db: Session = DB_DEP):
     m = db.query(ModelRegistryModel).filter(ModelRegistryModel.id == id).first()
     if not m:
         raise api_error(404, "NOT_FOUND", f"Modèle introuvable dans le registre : {id}")
@@ -770,40 +782,46 @@ def get_registry_model(id: str, db: Session = Depends(get_db)):
     return ModelDetail(**_to_model_version(m).model_dump(), run=_to_experiment_run(run))
 
 @app.post("/inference/predict", response_model=PredictResult, tags=["Inference"])
-def predict(req: PredictRequest, db: Session = Depends(get_db)):
+def predict(req: PredictRequest, db: Session = DB_DEP):
     """Executes real-time or batch inference using the loaded model from registry."""
-    return run_inference(db, req)
+    try:
+        return run_inference(db, req)
+    except (ValueError, FileNotFoundError) as e:
+        msg = str(e)
+        if "introuvable" in msg.lower():
+            raise api_error(404, "NOT_FOUND", msg)
+        raise api_error(422, "INFERENCE_ERROR", msg)
 
 
 # -------------------------------------------------------------
 # Internal DAG Nodes (E4 Orchestrator Handlers)
 # -------------------------------------------------------------
 @app.post("/internal/nodes/train-model", response_model=NodeExecutionResult, tags=["Internal Nodes"])
-def node_train_model(req: NodeExecutionRequest, db: Session = Depends(get_db)):
+def node_train_model(req: NodeExecutionRequest, db: Session = DB_DEP):
     """Executes the 'train.model' DAG node for E4 Orchestrator."""
     return handle_train_model(db, req)
 
 
 @app.post("/internal/nodes/train-tune", response_model=NodeExecutionResult, tags=["Internal Nodes"])
-def node_train_tune(req: NodeExecutionRequest, db: Session = Depends(get_db)):
+def node_train_tune(req: NodeExecutionRequest, db: Session = DB_DEP):
     """Executes the 'train.tune' DAG node for E4 Orchestrator."""
     return handle_train_tune(db, req)
 
 
 @app.post("/internal/nodes/eval-compare", response_model=NodeExecutionResult, tags=["Internal Nodes"])
-def node_eval_compare(req: NodeExecutionRequest, db: Session = Depends(get_db)):
+def node_eval_compare(req: NodeExecutionRequest, db: Session = DB_DEP):
     """Executes the 'eval.compare' DAG node for E4 Orchestrator."""
     return handle_eval_compare(db, req)
 
 
 @app.post("/internal/nodes/eval-final-test", response_model=NodeExecutionResult, tags=["Internal Nodes"])
-def node_eval_final_test(req: NodeExecutionRequest, db: Session = Depends(get_db)):
+def node_eval_final_test(req: NodeExecutionRequest, db: Session = DB_DEP):
     """Executes the 'eval.final_test' DAG node for E4 Orchestrator."""
     return handle_eval_final_test(db, req)
 
 
 @app.post("/internal/nodes/model-register", response_model=NodeExecutionResult, tags=["Internal Nodes"])
-def node_model_register(req: NodeExecutionRequest, db: Session = Depends(get_db)):
+def node_model_register(req: NodeExecutionRequest, db: Session = DB_DEP):
     """Executes the 'model.register' DAG node for E4 Orchestrator."""
     return handle_model_register(db, req)
 

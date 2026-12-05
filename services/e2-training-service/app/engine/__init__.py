@@ -1,7 +1,7 @@
 try:
     from .hashes import calculate_config_hash, calculate_protocol_hash
     from .metrics import compute_classification_metrics, compute_regression_metrics
-    from .trainer import train_model, get_estimator, ARTIFACTS_DIR
+    from .trainer import train_model, get_estimator, is_model_available, ARTIFACTS_DIR
     from .hpo import run_optuna_study
     from .dl_models import (
         PyTorchMLPClassifier,
@@ -13,7 +13,7 @@ try:
 except (ImportError, ValueError):
     from engine.hashes import calculate_config_hash, calculate_protocol_hash
     from engine.metrics import compute_classification_metrics, compute_regression_metrics
-    from engine.trainer import train_model, get_estimator, ARTIFACTS_DIR
+    from engine.trainer import train_model, get_estimator, is_model_available, ARTIFACTS_DIR
     from engine.hpo import run_optuna_study
     from engine.dl_models import (
         PyTorchMLPClassifier,
@@ -30,6 +30,7 @@ __all__ = [
     "compute_regression_metrics",
     "train_model",
     "get_estimator",
+    "is_model_available",
     "ARTIFACTS_DIR",
     "run_optuna_study",
     "PyTorchMLPClassifier",
