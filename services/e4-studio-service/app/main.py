@@ -695,6 +695,7 @@ def _create_execution(req: ExecutionCreateRequest) -> Dict[str, Any]:
         "id": exec_id,
         "workflow_id": ver["workflow_id"],
         "workflow_version_id": ver["id"],
+        "project_id": project_of_version(ver),
         "content_hash": ver["content_hash"],
         "approval_ids": req.approval_ids,
         "status": "queued",

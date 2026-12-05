@@ -33,6 +33,7 @@ MEMORY_BYTES = int(os.getenv("SANDBOX_MEMORY_MB", "512")) * 1024 * 1024
 MAX_OUTPUT = 64_000
 MAX_CONCURRENT = int(os.getenv("SANDBOX_CONCURRENCY", "2"))
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
+SLOT_WAIT_S = float(os.getenv("SANDBOX_SLOT_WAIT_S", "30"))
 
 HARNESS = r'''
 import json, runpy, sys
@@ -92,13 +93,19 @@ def run_code(req: RunRequest) -> Dict[str, Any]:
         env = {"PATH": os.defpath, "HOME": tmp, "TMPDIR": tmp, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}
         if os.name == "nt":
             env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
-        p = subprocess.Popen([sys.executable, "-I", "harness.py"], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, preexec_fn=_limits(timeout))  # noqa: PLW1509
-        try:
-            out, err = p.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill(p)
-            out, err = p.communicate()
+        # Output goes to files, not pipes: RLIMIT_FSIZE then caps it, so a print loop cannot fill this server's memory.
+        with open(d / "stdout.txt", "wb") as fo, open(d / "stderr.txt", "wb") as fe:
+            p = subprocess.Popen([sys.executable, "-I", "harness.py"], cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=fo, stderr=fe, preexec_fn=_limits(timeout))  # noqa: PLW1509
+            try:
+                p.wait(timeout=timeout)
+                timed_out = False
+            except subprocess.TimeoutExpired:
+                _kill(p)
+                p.wait()
+                timed_out = True
+        out, err = _tail(d / "stdout.txt"), _tail(d / "stderr.txt")
+        if timed_out:
             return _result("timeout", None, out, err, started, f"Temps dépassé ({timeout:g} s).")
         if p.returncode != 0:
             lines = err.decode("utf-8", "replace").strip().splitlines()
@@ -108,6 +115,12 @@ def run_code(req: RunRequest) -> Dict[str, Any]:
         except (OSError, ValueError) as e:
             return _result("failed", None, out, err, started, f"Sortie illisible : {e}")
         return _result("succeeded", outputs, out, err, started, None)
+
+
+def _tail(path: Path) -> bytes:
+    with open(path, "rb") as f:
+        f.seek(max(0, path.stat().st_size - MAX_OUTPUT))
+        return f.read()
 
 
 def _result(st: str, outputs: Optional[dict], out: bytes, err: bytes, started: float, error: Optional[str]) -> Dict[str, Any]:
@@ -126,7 +139,7 @@ def run(req: RunRequest, authorization: Optional[str] = Header(None)):
         raise HTTPException(503, {"code": "SANDBOX_TOKEN_MISSING", "message": "SANDBOX_TOKEN n'est pas configuré : exécution désactivée."})
     if not hmac.compare_digest(authorization or "", f"Bearer {TOKEN}"):
         raise HTTPException(401, {"code": "UNAUTHORIZED", "message": "Jeton du bac à sable requis."})
-    if not _slots.acquire(blocking=False):
+    if not _slots.acquire(timeout=SLOT_WAIT_S):  # wait for a free slot; 429 only if the sandbox stays full
         return JSONResponse(status_code=429, content={"code": "SANDBOX_BUSY", "message": "Bac à sable occupé, réessayez."})
     try:
         return run_code(req)

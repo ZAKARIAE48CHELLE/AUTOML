@@ -160,6 +160,8 @@ class Executor:
         if not self._mutate(exec_id, start_exec):
             return
         nodes, keys = {n["id"]: n for n in spec["nodes"]}, node_keys(spec)
+        meta = spec.get("metadata") or {}
+        ctx = {"project_id": self.store[exec_id].get("project_id"), "task": meta.get("task"), "target": meta.get("target")}
         for nid in topo_order(spec):
             e = self.store[exec_id]
             if e["status"] in TERMINAL:
@@ -183,15 +185,16 @@ class Executor:
                 self._set_node(exec_id, nid, status="succeeded", cached=True, progress=1.0, result_refs=prev["result_refs"],
                                job_ref=prev.get("job_ref"), started_at=now, finished_at=now)
                 continue
-            self._run_node(exec_id, node, inputs, limits)
+            self._run_node(exec_id, node, inputs, limits, ctx)
         self._finish(exec_id)
 
-    def _run_node(self, exec_id: str, node: Dict[str, Any], inputs: Dict[str, List[str]], limits: Dict[str, Any]) -> None:
+    def _run_node(self, exec_id: str, node: Dict[str, Any], inputs: Dict[str, List[str]], limits: Dict[str, Any],
+                  ctx: Optional[Dict[str, Any]] = None) -> None:
         nid = node["id"]
         if not self._set_node(exec_id, nid, status="running", started_at=self.now(), progress=0.0):
             return
         try:
-            res = adapters.start(node, inputs, {"execution_id": exec_id, "node_id": nid, "attempt": 1})
+            res = adapters.start(node, inputs, {"execution_id": exec_id, "node_id": nid, "attempt": 1}, ctx)
             if "job" in res:
                 if not self._set_node(exec_id, nid, job_ref=res["job"]["id"], job=res["job"]):
                     adapters.cancel(res["job"])  # cancelled while the job was being created
@@ -202,6 +205,11 @@ class Executor:
                 outputs = res["outputs"]
         except AdapterError as err:
             self._set_node(exec_id, nid, status="failed", finished_at=self.now(), error=err.as_dict())
+            return
+        except (KeyError, TypeError, ValueError) as err:  # upstream answered in a shape we did not expect: fail this node, not the run
+            logger.exception("Unexpected upstream response for node %s", nid)
+            self._set_node(exec_id, nid, status="failed", finished_at=self.now(),
+                           error={"code": "UPSTREAM_BAD_RESPONSE", "message": f"Réponse inattendue du service amont ({type(err).__name__}: {err}).", "diagnostic": ""})
             return
         if outputs is not None:
             self._set_node(exec_id, nid, status="succeeded", progress=1.0, finished_at=self.now(),

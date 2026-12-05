@@ -120,6 +120,8 @@ def test_sandbox_runs_isolated_and_reports_failures(sandbox):
     assert slow["status"] == "timeout"
     env = c.post("/run", headers=auth, json={"code": "import os\ndef run(i, p):\n    return {'env': sorted(os.environ)}\n"}).json()
     assert "SANDBOX_TOKEN" not in env["outputs"]["env"]  # the runner's secrets are not visible to the code
+    noisy = c.post("/run", headers=auth, json={"code": "def run(i, p):\n    print('x' * 500_000)\n    return {'out': 'ok'}\n"}).json()
+    assert noisy["status"] == "succeeded" and len(noisy["stdout"]) <= sandbox.MAX_OUTPUT  # only the tail is kept
 
 
 def test_e4_uses_admin_components_and_metrics(admin, sandbox, e4, monkeypatch):

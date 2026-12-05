@@ -21,6 +21,8 @@ URLS = {"E1": os.getenv("E1_SERVICE_URL", ""), "E2": os.getenv("E2_SERVICE_URL",
 SANDBOX_URL = os.getenv("SANDBOX_URL", "")
 SANDBOX_TOKEN = os.getenv("SANDBOX_TOKEN", "")
 SANDBOX_TIMEOUT_S = float(os.getenv("SANDBOX_TIMEOUT_S", "30"))
+# E2 trains inside POST /training/jobs and /tuning/studies (synchronous), so its calls need a long timeout.
+TIMEOUTS = {"E2": float(os.getenv("E2_TIMEOUT_S", "300"))}
 # Tests swap these for TestClient instances of services/e-mocks.
 _clients: Dict[str, httpx.Client] = {}
 
@@ -38,7 +40,7 @@ def _client(owner: str) -> httpx.Client:
     if owner not in _clients:
         if not URLS.get(owner):
             raise AdapterError("UPSTREAM_NOT_CONFIGURED", f"{owner}_SERVICE_URL n'est pas défini : impossible d'exécuter ce nœud.")
-        _clients[owner] = httpx.Client(base_url=URLS[owner], timeout=10.0)
+        _clients[owner] = httpx.Client(base_url=URLS[owner], timeout=TIMEOUTS.get(owner, 10.0))
     return _clients[owner]
 
 
@@ -80,7 +82,7 @@ def _job(owner: str, base: str, job_id: str, port: str) -> Dict[str, Any]:
     return {"job": {"id": job_id, "owner": owner, "poll": p, "cancel": f"{p}/cancel", "port": port}}
 
 
-def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any]) -> Dict[str, Any]:
+def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any], ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Starts a node. Returns {"outputs": {port: ref}} when done at once, or {"job": {...}} to poll."""
     t, p = node["type"], node.get("params") or {}
     idem = f"{ref['execution_id']}:{ref['node_id']}:{ref['attempt']}"
@@ -105,12 +107,16 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
         r = post("E1", "/preprocessing/specs", {"dataset_version_id": split["dataset_version_id"], "spec": {"steps": p.get("steps") or []}})
         return {"outputs": {"spec": r.get("spec_id") or r["id"]}}
     train = {"split_id": one("split") if "split" in inputs else None, "preprocess_spec_id": one("spec") if "spec" in inputs else None,
-             "model_id": p.get("model_id"), "primary_metric": p.get("primary_metric"), "seed": p.get("seed")}
+             "model_id": p.get("model_id"), "primary_metric": p.get("primary_metric"), "seed": p.get("seed"),
+             # E2 falls back to its own defaults (project p_churn, classification) when these are missing.
+             **{k: v for k, v in (ctx or {}).items() if k in ("project_id", "task", "target") and v}}
     if t == "train.model":
         r = post("E2", "/training/jobs", {**train, "params": p.get("params") or {}})
         return _job("E2", "/training/jobs", r.get("job_id") or r["id"], "run")
     if t == "train.tune":
-        r = post("E2", "/tuning/studies", {**train, "search_space": p.get("search_space") or {}, "budget": p.get("budget") or {}})
+        budget = p.get("budget") or {}
+        r = post("E2", "/tuning/studies", {**train, "search_space": p.get("search_space") or {}, "budget": budget,
+                                           **{k: budget[b] for k, b in (("n_trials", "trials"), ("max_minutes", "max_minutes")) if b in budget}})
         return _job("E2", "/tuning/studies", r.get("study_id") or r["id"], "run")
     if t == "eval.compare":
         r = post("E2", "/experiments/compare", {"run_ids": inputs.get("runs", []), "min_succeeded": p.get("min_succeeded", 1)})
@@ -124,8 +130,9 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
         r = post("E2", f"/experiments/{quote(one('run'), safe='')}/final-evaluation", {})
         return {"outputs": {"run": r.get("run_id") or one("run")}}
     if t == "model.register":
-        r = post("E2", "/models/registry", {"run_id": one("run"), "name": p.get("name")})
-        return {"outputs": {"version": r["model_version_id"]}}
+        r = post("E2", "/models/registry", {"run_id": one("run"), "name": p.get("name") or node["id"],
+                                            **({"project_id": ctx["project_id"]} if (ctx or {}).get("project_id") else {})})
+        return {"outputs": {"version": r.get("model_version_id") or r["id"]}}
     raise AdapterError("NO_ADAPTER", f"Aucun adaptateur pour le type {t}.")
 
 
@@ -158,7 +165,7 @@ def run_custom(node: Dict[str, Any], inputs: Dict[str, List[str]]) -> Dict[str, 
 
 def poll(job: Dict[str, Any]) -> Dict[str, Any]:
     r = _call(job["owner"], "GET", job["poll"])
-    err = r.get("error") or {}
+    err = r.get("error") or ({"code": r["error_code"], "message": r.get("message")} if r.get("error_code") else {})  # mock | real E2
     return {"status": r.get("status"), "progress": r.get("progress"), "usage": r.get("usage") or {},
             "outputs": {job["port"]: r.get("run_id")}, "error": err if isinstance(err, dict) else {"message": str(err)}}
 

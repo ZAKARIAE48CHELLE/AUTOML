@@ -87,8 +87,8 @@ def sync(catalog: Dict[str, Dict[str, Any]], force: bool = False) -> None:
             return
         data = _fetch()
         _state["at"] = time.monotonic()
-        if data is None:
-            return
+        if data is None or (data == _state["data"] and not force):
+            return  # unchanged: don't remove and re-add entries that other request threads may be reading
         _state["data"] = data
         _apply_components(catalog, data.get("components") or [])
         _apply_metrics(catalog, data.get("metrics") or [])
