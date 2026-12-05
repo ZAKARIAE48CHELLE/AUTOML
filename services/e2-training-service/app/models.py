@@ -104,3 +104,13 @@ class ModelRegistryModel(Base):
     test_evaluated = Column(Boolean, default=False, nullable=False)
     workflow_version_id = Column(String(64), index=True, nullable=True)
     created_at = Column(String(64), nullable=False)
+
+
+class IdempotencyKeyModel(Base):
+    """Response of a POST already served for an Idempotency-Key, replayed when the caller (E4) retries."""
+    __tablename__ = "idempotency_keys"
+
+    key = Column(String(200), primary_key=True)
+    kind = Column(String(32), nullable=False)
+    response = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=_utcnow)

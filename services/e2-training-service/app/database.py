@@ -1,7 +1,7 @@
 import os
 import logging
 from typing import Generator, Dict, Any
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
@@ -195,6 +195,41 @@ def ensure_database_exists() -> None:
         admin.dispose()
 
 
+def _backfill(col):
+    if col.nullable:
+        return None
+    if col.default is not None and col.default.is_scalar:
+        return col.default.arg
+    return {"VARCHAR": "", "STRING": "", "TEXT": "", "INTEGER": 0, "FLOAT": 0.0, "BOOLEAN": False}.get(
+        type(col.type).__name__.upper())
+
+
+def repair_schema() -> None:
+    """create_all never alters an existing table, so a database created by an older E2 keeps its old columns and every
+    insert fails ("column model_id does not exist"). Adds the missing columns (nullable, existing rows stay valid) and,
+    on PostgreSQL, drops NOT NULL on old columns the models no longer write. Never drops a table, column or row.
+    shortcut: not real migrations; move to Alembic once a change needs to transform data."""
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            existing = {c["name"]: c for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in existing:
+                    logger.warning(f"Schema repair: adding column {table.name}.{col.name}")
+                    conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {col.type.compile(dialect=engine.dialect)}'))
+                    fill = _backfill(col)
+                    if fill is not None:  # old rows get a value so reads that expect a non-null field keep working
+                        conn.execute(text(f'UPDATE "{table.name}" SET "{col.name}" = :v'), {"v": fill})
+            if engine.dialect.name != "postgresql":
+                continue  # SQLite cannot drop NOT NULL; dev databases there are disposable
+            for name, info in existing.items():
+                if name not in table.columns and not info["nullable"]:
+                    logger.warning(f"Schema repair: {table.name}.{name} is no longer written, dropping its NOT NULL")
+                    conn.execute(text(f'ALTER TABLE "{table.name}" ALTER COLUMN "{name}" DROP NOT NULL'))
+
+
 def init_db():
     """Prepare the database. Raises on failure so the container restarts instead of serving 500s."""
     try:
@@ -204,6 +239,7 @@ def init_db():
         except (ImportError, ValueError):
             import models  # noqa: F401
         Base.metadata.create_all(bind=engine)
+        repair_schema()
         with SessionLocal() as session:
             seed_initial_data(session)
         logger.info("Database ready.")

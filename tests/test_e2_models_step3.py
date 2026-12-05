@@ -63,7 +63,7 @@ def test_catalog_enabled_models_smoke_clustering_anomaly_and_cv(tmp_path, monkey
                 "params": params,
             })
             assert res.status_code == 200, f"{model_id} ({task}) failed: {res.text}"
-            job = res.json()
+            job = client.get(f"/training/jobs/{res.json()['id']}").json()
             assert job["status"] == "succeeded"
             assert job["run_id"] is not None
 
@@ -89,7 +89,7 @@ def test_catalog_enabled_models_smoke_clustering_anomaly_and_cv(tmp_path, monkey
             "params": {"cv_folds": 5, "max_iter": 200},
         })
         assert cv_res.status_code == 200, cv_res.text
-        cv_run_id = cv_res.json()["run_id"]
+        cv_run_id = client.get(f"/training/jobs/{cv_res.json()['id']}").json()["run_id"]
         run_detail = client.get(f"/experiments/{cv_run_id}").json()
         assert run_detail["metrics_std"] is not None
         assert "f1" in run_detail["metrics_std"]
@@ -104,7 +104,7 @@ def test_catalog_enabled_models_smoke_clustering_anomaly_and_cv(tmp_path, monkey
             "preprocess_spec_id": "prep_01",
             "seed": 42,
             "params": {},
-        }).json()["run_id"]
+        }).json()["id"]
         r2 = client.post("/training/jobs", json={
             "project_id": "p_cmp",
             "model_id": "random_forest",
@@ -114,7 +114,9 @@ def test_catalog_enabled_models_smoke_clustering_anomaly_and_cv(tmp_path, monkey
             "preprocess_spec_id": "prep_01",
             "seed": 42,
             "params": {"n_estimators": 10},
-        }).json()["run_id"]
+        }).json()["id"]
+
+        r1, r2 = (client.get(f"/training/jobs/{j}").json()["run_id"] for j in (r1, r2))
 
         cmp_res = client.post("/internal/nodes/eval-compare", json={
             "execution_id": "exec_cmp",

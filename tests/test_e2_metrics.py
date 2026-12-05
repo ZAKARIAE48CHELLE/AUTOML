@@ -102,7 +102,7 @@ def test_e2_validate_and_train_with_new_metrics(tmp_path, monkeypatch):
             "params": {"n_estimators": 20},
         })
         assert job_clf.status_code == 200
-        m_clf = job_clf.json()["metrics"]
+        m_clf = client.get(f"/training/jobs/{job_clf.json()['id']}").json()["metrics"]
         assert {"f1_macro", "balanced_accuracy", "pr_auc", "brier_score", "log_loss"} <= set(m_clf)
 
         job_reg = client.post("/training/jobs", json={
@@ -115,5 +115,5 @@ def test_e2_validate_and_train_with_new_metrics(tmp_path, monkeypatch):
             "params": {},
         })
         assert job_reg.status_code == 200
-        m_reg = job_reg.json()["metrics"]
+        m_reg = client.get(f"/training/jobs/{job_reg.json()['id']}").json()["metrics"]
         assert {"mape", "smape", "mse", "rmse", "mae", "r2"} <= set(m_reg)

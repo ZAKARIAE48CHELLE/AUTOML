@@ -109,7 +109,7 @@ def test_gate_dl_opened_and_pytorch_training(tmp_path, monkeypatch):
             "params": {"epochs": 6, "hidden_layers": "64,32"}
         })
         assert job_res.status_code == 200
-        job_data = job_res.json()
+        job_data = client.get(f"/training/jobs/{job_res.json()['id']}").json()  # training runs after the POST returns
         assert job_data["status"] == "succeeded"
         assert "f1" in job_data["metrics"]
         assert job_data["run_id"] is not None

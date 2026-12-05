@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 try:
     from app.models import ExperimentRunModel, TuningStudyModel, StudyTrialModel
     from app.schemas import NodeExecutionRequest, NodeExecutionResult
-    from app.engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash
+    from app.engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, synthetic_dataset
     from app.contracts import contracts
     from app.tracking import log_training_run
     from app.registry import register_model_version
@@ -16,7 +16,7 @@ try:
 except (ImportError, ValueError):
     from models import ExperimentRunModel, TuningStudyModel, StudyTrialModel
     from schemas import NodeExecutionRequest, NodeExecutionResult
-    from engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash
+    from engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, synthetic_dataset
     from contracts import contracts
     from tracking import log_training_run
     from registry import register_model_version
@@ -29,16 +29,6 @@ MINIMIZE_METRICS = contracts.MINIMIZE_METRICS
 
 def _is_gate_dl_open() -> bool:
     return os.getenv("GATE_DL_OPEN", "false").lower() in ("1", "true", "yes")
-
-
-def _generate_synthetic_dataset(task: str, seed: int) -> tuple[Any, Any]:
-    if task == "classification":
-        from sklearn.datasets import make_classification
-        raw = make_classification(n_samples=200, n_features=6, n_informative=4, random_state=seed)
-    else:
-        from sklearn.datasets import make_regression
-        raw = make_regression(n_samples=200, n_features=6, n_informative=4, random_state=seed)
-    return raw[0], raw[1]
 
 
 def handle_train_model(db: Session, req: NodeExecutionRequest) -> NodeExecutionResult:
@@ -64,7 +54,7 @@ def handle_train_model(db: Session, req: NodeExecutionRequest) -> NodeExecutionR
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    X, y = _generate_synthetic_dataset(task, seed)
+    X, y = synthetic_dataset(task, seed)
     split_idx = int(len(X) * 0.7)
     X_train, X_val = X[:split_idx], X[split_idx:]
     y_train, y_val = y[:split_idx], y[split_idx:]
@@ -163,7 +153,7 @@ def handle_train_tune(db: Session, req: NodeExecutionRequest) -> NodeExecutionRe
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    X, y = _generate_synthetic_dataset(task, seed)
+    X, y = synthetic_dataset(task, seed)
     split_idx = int(len(X) * 0.7)
     X_train, X_val = X[:split_idx], X[split_idx:]
     y_train, y_val = y[:split_idx], y[split_idx:]
@@ -330,16 +320,14 @@ def handle_eval_final_test(db: Session, req: NodeExecutionRequest) -> NodeExecut
     if not run:
         return NodeExecutionResult(node_id=req.node_id, status="failed", error=f"Run {run_id} introuvable pour le test final.")
 
-    # Calculate sealed test metrics (slightly discounted from validation to simulate realistic generalization)
-    val_metrics = run.metrics or {"accuracy": 0.85, "f1": 0.83}
-    test_metrics: Dict[str, float] = {}
-    for k, v in val_metrics.items():
-        if isinstance(v, (int, float)):
-            test_metrics[k] = round(float(v) * 0.985, 4)
-
-    run.test_evaluated = True
-    run.test_metrics = test_metrics
-    db.commit()
+    try:
+        from app.main import final_evaluate  # same single-use evaluation as POST /experiments/{id}/final-evaluation
+    except (ImportError, ValueError):
+        from main import final_evaluate
+    try:
+        test_metrics = final_evaluate(db, run)
+    except (ValueError, FileNotFoundError) as e:
+        return NodeExecutionResult(node_id=req.node_id, status="failed", error=str(e))
 
     logger.info(f"Final test evaluated for run {run.id}: test_metrics={test_metrics}")
     return NodeExecutionResult(
@@ -349,7 +337,7 @@ def handle_eval_final_test(db: Session, req: NodeExecutionRequest) -> NodeExecut
             "run_id": run.id,
             "test_evaluated": True,
             "test_metrics": test_metrics,
-            "val_metrics": val_metrics
+            "val_metrics": run.metrics or {}
         }
     )
 

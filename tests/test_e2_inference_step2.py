@@ -181,7 +181,7 @@ def test_dl_mlp_inference_with_records(tmp_path, monkeypatch):
             "params": {"epochs": 5, "hidden_layers": "32,16"},
         })
         assert train_res.status_code == 200, train_res.text
-        run_id = train_res.json()["run_id"]
+        run_id = client.get(f"/training/jobs/{train_res.json()['id']}").json()["run_id"]
 
         reg_res = client.post("/models/register", json={
             "project_id": "p_dl_inf",

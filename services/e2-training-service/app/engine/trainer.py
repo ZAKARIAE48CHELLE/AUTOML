@@ -58,6 +58,7 @@ ARTIFACTS_DIR = Path(os.getenv("ARTIFACTS_DIR", Path(__file__).resolve().parents
 ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
 
 _OPTIONAL_PKG_MODELS: Dict[str, str] = {
+    "mlp": "torch",  # PyTorchMLP*: listed as available only when torch is installed
     "xgboost": "xgboost",
     "lightgbm": "lightgbm",
     "catboost": "catboost",
@@ -74,7 +75,6 @@ SUPPORTED_CORE_MODELS = {
     "ridge",
     "linear_svm",
     "naive_bayes",
-    "mlp",
     "tabpfn",
     "kmeans",
     "gaussian_mixture",
@@ -381,3 +381,35 @@ def train_model(
     if onnx_path:
         res["onnx_path"] = onnx_path
     return res
+
+
+# shortcut: synthetic data until E1 stores full datasets and split partitions; then load the split's rows instead.
+SYNTH_DEV_ROWS, SYNTH_TEST_ROWS = 200, 60
+
+
+def synthetic_dataset(task: str, seed: int, part: str = "dev") -> tuple:
+    """One draw of DEV+TEST rows per (task, seed). 'dev' rows are for training/validation; the 'test' rows are sealed
+    and only ever read by the final evaluation, so the final score is measured on data the model never saw."""
+    n = SYNTH_DEV_ROWS + SYNTH_TEST_ROWS
+    if task in ("classification", "text_classification"):
+        from sklearn.datasets import make_classification
+        X, y = make_classification(n_samples=n, n_features=6, n_informative=4, random_state=seed)
+    elif task in ("clustering", "anomaly_detection"):
+        from sklearn.datasets import make_blobs
+        X, y = make_blobs(n_samples=n, n_features=6, centers=3 if task == "clustering" else 1, random_state=seed)
+    else:
+        from sklearn.datasets import make_regression
+        X, y = make_regression(n_samples=n, n_features=6, n_informative=4, random_state=seed)
+    return (X[:SYNTH_DEV_ROWS], y[:SYNTH_DEV_ROWS]) if part == "dev" else (X[SYNTH_DEV_ROWS:], y[SYNTH_DEV_ROWS:])
+
+
+def evaluate_on_test(estimator: Any, task: str, seed: int) -> Dict[str, float]:
+    """Scores a trained estimator on the sealed test rows of its (task, seed) draw."""
+    X, y = synthetic_dataset(task, seed, part="test")
+    if task == "clustering":
+        labels = estimator.predict(X) if hasattr(estimator, "predict") else estimator.fit_predict(X)
+        return compute_clustering_metrics(X, labels)
+    if task == "anomaly_detection":
+        scores = estimator.decision_function(X) if hasattr(estimator, "decision_function") else None
+        return compute_anomaly_metrics(X, estimator.predict(X), scores)
+    return _evaluate_supervised(estimator, X, y, task)

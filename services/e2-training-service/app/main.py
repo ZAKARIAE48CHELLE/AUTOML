@@ -7,9 +7,9 @@ import sys
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -26,17 +26,21 @@ for _p in [str(_CURRENT_DIR), str(_SERVICE_DIR), str(_REPO_ROOT / "packages" / "
 
 try:
     from .contracts import contracts
-    from .database import check_db_health, get_db, init_db
+    from .database import SessionLocal, check_db_health, get_db, init_db
     from .engine import (
         calculate_config_hash,
         calculate_protocol_hash,
+        evaluate_on_test,
         is_model_available,
         run_optuna_study,
+        synthetic_dataset,
         train_model,
     )
     from .inference import run_inference
+    from .inference.engine import _find_artifact_file, _load_artifact
     from .models import (
         ExperimentRunModel,
+        IdempotencyKeyModel,
         ModelRegistryModel,
         StudyTrialModel,
         TrainingJobModel,
@@ -78,17 +82,21 @@ try:
     from .tracking import check_mlflow_health, log_training_run
 except (ImportError, ValueError):
     from contracts import contracts
-    from database import check_db_health, get_db, init_db
+    from database import SessionLocal, check_db_health, get_db, init_db
     from engine import (
         calculate_config_hash,
         calculate_protocol_hash,
+        evaluate_on_test,
         is_model_available,
         run_optuna_study,
+        synthetic_dataset,
         train_model,
     )
     from inference import run_inference
+    from inference.engine import _find_artifact_file, _load_artifact
     from models import (
         ExperimentRunModel,
+        IdempotencyKeyModel,
         ModelRegistryModel,
         StudyTrialModel,
         TrainingJobModel,
@@ -132,6 +140,7 @@ except (ImportError, ValueError):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    _fail_interrupted_jobs()
     yield
 
 app = FastAPI(
@@ -367,122 +376,167 @@ def _to_model_version(m: ModelRegistryModel) -> ModelVersion:
     )
 
 
-def _generate_synthetic_dataset(task: str, seed: int) -> tuple[Any, Any]:
-    """Generates a synthetic dataset for training and HPO tuning jobs."""
-    if task in ("classification", "text_classification"):
-        from sklearn.datasets import make_classification
-        raw = make_classification(n_samples=200, n_features=6, n_informative=4, random_state=seed)
-    elif task in ("clustering", "anomaly_detection"):
-        from sklearn.datasets import make_blobs
-        centers = 3 if task == "clustering" else 1
-        raw = make_blobs(n_samples=200, n_features=6, centers=centers, random_state=seed)
-    else:
-        from sklearn.datasets import make_regression
-        raw = make_regression(n_samples=200, n_features=6, n_informative=4, random_state=seed)
-    return raw[0], raw[1]
-
-
 # -------------------------------------------------------------
 # Jobs & Tuning Studies
 # -------------------------------------------------------------
 DB_DEP = Depends(get_db)
+IDEM_HEADER = Header(None, alias="Idempotency-Key")
+
+
+def _idempotent(db: Session, key: str | None, kind: str, current: Any, run: Any) -> Any:
+    """Replays the stored response when E4 retries a POST with the same Idempotency-Key, instead of training twice.
+    shortcut: two concurrent first calls with one key can both run; fine while E4 sends each key once per attempt."""
+    if not key:
+        return run()
+    row = db.get(IdempotencyKeyModel, key)
+    if row is not None:
+        if row.kind != kind:
+            raise api_error(409, "IDEMPOTENCY_KEY_REUSED", f"Clé d'idempotence déjà utilisée pour une autre opération ({row.kind}).")
+        return current(row.response["id"])  # the job's state now (it keeps running after the first POST)
+    out = run()
+    db.add(IdempotencyKeyModel(key=key, kind=kind, response=out.model_dump(mode="json")))
+    db.commit()
+    return out
+
 
 
 @app.post("/training/jobs", response_model=TrainingJob, tags=["Training"])
-def create_training_job(req: TrainModelRequest, db: Session = DB_DEP):
-    """Executes a real model training job with dataset ingestion, metrics computation, and artifact serialization."""
-    m = contracts.MODEL_BY_ID.get(req.model_id)
+def create_training_job(req: TrainModelRequest, background: BackgroundTasks, db: Session = DB_DEP,
+                        idempotency_key: str | None = IDEM_HEADER):
+    """Returns the job at once (status queued); training runs in the background, poll GET /training/jobs/{id}."""
+    return _idempotent(db, idempotency_key, "training_job", lambda i: get_training_job(i, db),
+                       lambda: _queue_training_job(req, db, background))
+
+
+def _check_model(model_id: str) -> Dict[str, Any]:
+    m = contracts.MODEL_BY_ID.get(model_id)
     if m is None:
-        raise api_error(404, "NOT_FOUND", f"Modèle inconnu : {req.model_id}")
+        raise api_error(404, "NOT_FOUND", f"Modèle inconnu : {model_id}")
     if m.get("deep_learning") and not is_gate_dl_open():
-        raise api_error(400, "GATE_DL_CLOSED", f"Le modèle '{req.model_id}' requiert l'activation de la porte Deep Learning (GATE_DL_OPEN=true).")
+        raise api_error(400, "GATE_DL_CLOSED", f"Le modèle '{model_id}' requiert l'activation de la porte Deep Learning (GATE_DL_OPEN=true).")
+    return m
 
-    job_id = f"job_{uuid.uuid4().hex[:8]}"
-    run_id = f"run_{uuid.uuid4().hex[:8]}"
-    now_str = datetime.datetime.now(datetime.UTC).isoformat()
 
-    job = TrainingJobModel(
-        id=job_id,
-        project_id=req.project_id,
-        model_id=req.model_id,
-        status="running",
-        progress=0.1,
-        created_at=now_str
-    )
+def _new_job(req: Any, job_id: str, study_id: str | None = None) -> TrainingJobModel:
+    return TrainingJobModel(id=job_id, project_id=req.project_id, model_id=req.model_id, status="queued", progress=0.0,
+                            study_id=study_id, created_at=datetime.datetime.now(datetime.UTC).isoformat())
+
+
+def _queue_training_job(req: TrainModelRequest, db: Session, background: BackgroundTasks) -> TrainingJob:
+    _check_model(req.model_id)
+    job = _new_job(req, f"job_{uuid.uuid4().hex[:8]}")
     db.add(job)
     db.commit()
+    background.add_task(_run_job, job.id, req, _train_job_body, "TRAINING_FAILED")
+    return _to_training_job(job)
 
+
+def _run_job(job_id: str, req: Any, work: Any, error_code: str) -> None:
+    """Background body with its own session. A crash marks the job (and its study) failed, never left running.
+    shortcut: jobs run in this process's thread pool and are lost on restart (marked failed at startup);
+    move to a real queue (Celery/RQ) if jobs must survive restarts or scale out."""
+    with SessionLocal() as db:
+        job = db.get(TrainingJobModel, job_id)
+        if job is None or job.status != "queued":   # cancelled before it started
+            return
+        study = db.get(TuningStudyModel, job.study_id) if job.study_id else None
+        job.status, job.progress = "running", 0.1
+        if study is not None:
+            study.status = "running"
+        db.commit()
+        try:
+            work(req, db, job, study)
+        except Exception as e:
+            logger.exception("Background job %s failed", job_id)
+            db.rollback()
+            job.status, job.error_code, job.message = "failed", error_code, str(e)
+            if study is not None:
+                study.status = "failed"
+            db.commit()
+
+
+def _cancelled(db: Session, job: TrainingJobModel) -> bool:
+    """Cancel only takes effect between steps: a running fit/Optuna study is not interrupted, its result is dropped."""
+    db.refresh(job)
+    return job.status == "cancelled"
+
+
+def _fail_interrupted_jobs() -> None:
+    """Jobs still queued/running at startup were lost with the previous process."""
+    with SessionLocal() as db:
+        for job in db.query(TrainingJobModel).filter(TrainingJobModel.status.in_(ACTIVE)).all():
+            job.status, job.error_code, job.message = "failed", "INTERRUPTED", "Le service a redémarré pendant le job."
+            if job.study_id and (study := db.get(TuningStudyModel, job.study_id)) is not None:
+                study.status = "failed"
+        db.commit()
+
+
+def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, study: Any) -> None:
+    m = contracts.MODEL_BY_ID[req.model_id]
+    run_id = f"run_{uuid.uuid4().hex[:8]}"
+    now_str = job.created_at
     task = req.task or "classification"
-    X, y = _generate_synthetic_dataset(task, req.seed)
+    X, y = synthetic_dataset(task, req.seed)
 
     split_idx = int(len(X) * 0.7)
     X_train, X_val = X[:split_idx], X[split_idx:]
     y_train, y_val = y[:split_idx], y[split_idx:]
 
-    try:
-        result = train_model(
-            model_id=req.model_id,
-            X_train=X_train,
-            y_train=y_train,
-            X_val=X_val,
-            y_val=y_val,
-            task=task,
-            params=req.params,
-            seed=req.seed,
-            run_id=run_id
-        )
+    result = train_model(
+        model_id=req.model_id,
+        X_train=X_train,
+        y_train=y_train,
+        X_val=X_val,
+        y_val=y_val,
+        task=task,
+        params=req.params,
+        seed=req.seed,
+        run_id=run_id
+    )
 
-        config_hash = calculate_config_hash(req.model_id, req.params, req.seed)
-        protocol_hash = calculate_protocol_hash(req.split_id, req.preprocess_spec_id, req.primary_metric, req.target or "")
+    config_hash = calculate_config_hash(req.model_id, req.params, req.seed)
+    protocol_hash = calculate_protocol_hash(req.split_id, req.preprocess_spec_id, req.primary_metric, req.target or "")
 
-        mlflow_run_id = log_training_run(
-            project_id=req.project_id,
-            run_id=run_id,
-            model_id=req.model_id,
-            params=req.params,
-            metrics=result["metrics"],
-            tags={"protocol_hash": protocol_hash, "split_id": req.split_id},
-            artifact_path=result.get("artifact_path")
-        )
+    mlflow_run_id = log_training_run(
+        project_id=req.project_id,
+        run_id=run_id,
+        model_id=req.model_id,
+        params=req.params,
+        metrics=result["metrics"],
+        tags={"protocol_hash": protocol_hash, "split_id": req.split_id},
+        artifact_path=result.get("artifact_path")
+    )
 
-        run = ExperimentRunModel(
-            id=run_id,
-            project_id=req.project_id,
-            name=f"{m.get('label', req.model_id)} Run",
-            model_id=req.model_id,
-            config_hash=config_hash,
-            protocol_hash=protocol_hash,
-            split_id=req.split_id,
-            preprocess_spec_id=req.preprocess_spec_id,
-            primary_metric=req.primary_metric,
-            params=req.params,
-            metrics=result["metrics"],
-            metrics_std=result.get("metrics_std"),
-            test_evaluated=False,
-            artifacts=[{"name": result["artifact_filename"], "kind": "joblib", "checksum": result["checksum"]}],
-            mlflow_run_id=mlflow_run_id,
-            duration_s=result["duration_s"],
-            seed=req.seed,
-            created_at=now_str
-        )
-        db.add(run)
+    run = ExperimentRunModel(
+        id=run_id,
+        project_id=req.project_id,
+        name=f"{m.get('label', req.model_id)} Run",
+        model_id=req.model_id,
+        config_hash=config_hash,
+        protocol_hash=protocol_hash,
+        split_id=req.split_id,
+        preprocess_spec_id=req.preprocess_spec_id,
+        primary_metric=req.primary_metric,
+        params=req.params,
+        metrics=result["metrics"],
+        metrics_std=result.get("metrics_std"),
+        test_evaluated=False,
+        artifacts=[{"name": result["artifact_filename"], "kind": "joblib", "checksum": result["checksum"]}],
+        mlflow_run_id=mlflow_run_id,
+        duration_s=result["duration_s"],
+        seed=req.seed,
+        created_at=now_str
+    )
+    if _cancelled(db, job):
+        return
+    db.add(run)
+    job.status = "succeeded"
+    job.progress = 1.0
+    job.metrics = result["metrics"]
+    job.run_id = run_id
+    job.completed_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    db.commit()
 
-        job.status = "succeeded"
-        job.progress = 1.0
-        job.metrics = result["metrics"]
-        job.run_id = run_id
-        job.completed_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
-        db.commit()
-
-        return _to_training_job(job)
-
-    except Exception as e:
-        logger.exception("Training job failed")
-        job.status = "failed"
-        job.error_code = "TRAINING_FAILED"
-        job.message = str(e)
-        db.commit()
-        raise api_error(500, "TRAINING_ERROR", f"L'entraînement a échoué: {e}")
 
 @app.get("/training/jobs", response_model=list[TrainingJob], tags=["Training"])
 def list_training_jobs(project_id: str | None = None, db: Session = DB_DEP):
@@ -498,154 +552,158 @@ def get_training_job(id: str, db: Session = DB_DEP):
         raise api_error(404, "NOT_FOUND", f"Job introuvable : {id}")
     return _to_training_job(j)
 
+
+ACTIVE = ("queued", "running")
+
+
+def _cancel_job(db: Session, j: TrainingJobModel) -> None:
+    """Idempotent: a finished job is returned unchanged. A running job's result is dropped by the worker (_cancelled)."""
+    if j.status in ACTIVE:
+        j.status, j.error_code, j.message = "cancelled", "CANCELLED", "Annulé à la demande de l'orchestrateur."
+        db.commit()
+
+
+@app.post("/training/jobs/{id}/cancel", response_model=TrainingJob, tags=["Training"])
+def cancel_training_job(id: str, db: Session = DB_DEP):
+    j = db.query(TrainingJobModel).filter(TrainingJobModel.id == id).first()
+    if not j:
+        raise api_error(404, "NOT_FOUND", f"Job introuvable : {id}")
+    _cancel_job(db, j)
+    return _to_training_job(j)
+
 @app.post("/tuning/studies", response_model=Study, tags=["Tuning"])
-def create_tuning_study(req: TuneModelRequest, db: Session = DB_DEP):
-    """Launches an Optuna Bayesian hyperparameter optimization study."""
-    m = contracts.MODEL_BY_ID.get(req.model_id)
-    if m is None:
-        raise api_error(404, "NOT_FOUND", f"Modèle inconnu : {req.model_id}")
-    if m.get("deep_learning") and not is_gate_dl_open():
-        raise api_error(400, "GATE_DL_CLOSED", f"Le modèle '{req.model_id}' requiert l'activation de la porte Deep Learning (GATE_DL_OPEN=true).")
+def create_tuning_study(req: TuneModelRequest, background: BackgroundTasks, db: Session = DB_DEP,
+                        idempotency_key: str | None = IDEM_HEADER):
+    """Returns the study at once (status queued); Optuna runs in the background, poll GET /tuning/studies/{id}."""
+    return _idempotent(db, idempotency_key, "tuning_study", lambda i: get_study(i, db),
+                       lambda: _queue_tuning_study(req, db, background))
 
-    job_id = f"job_tune_{uuid.uuid4().hex[:8]}"
+
+def _queue_tuning_study(req: TuneModelRequest, db: Session, background: BackgroundTasks) -> Study:
+    _check_model(req.model_id)
     study_id = f"study_{uuid.uuid4().hex[:8]}"
-    run_id = f"run_{uuid.uuid4().hex[:8]}"
-    now_str = datetime.datetime.now(datetime.UTC).isoformat()
-
-    job = TrainingJobModel(
-        id=job_id,
-        project_id=req.project_id,
-        model_id=req.model_id,
-        status="running",
-        progress=0.1,
-        study_id=study_id,
-        created_at=now_str
-    )
-    study = TuningStudyModel(
-        id=study_id,
-        job_id=job_id,
-        status="running"
-    )
+    job = _new_job(req, f"job_tune_{uuid.uuid4().hex[:8]}", study_id)
     db.add(job)
-    db.add(study)
+    db.add(TuningStudyModel(id=study_id, job_id=job.id, status="queued"))
     db.commit()
+    background.add_task(_run_job, job.id, req, _tune_job_body, "TUNING_FAILED")
+    return get_study(study_id, db)
 
+
+def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, study: TuningStudyModel) -> None:
+    m = contracts.MODEL_BY_ID[req.model_id]
+    study_id = study.id
+    run_id = f"run_{uuid.uuid4().hex[:8]}"
+    now_str = job.created_at
     task = req.task or "classification"
-    X, y = _generate_synthetic_dataset(task, req.seed)
+    X, y = synthetic_dataset(task, req.seed)
 
     split_idx = int(len(X) * 0.7)
     X_train, X_val = X[:split_idx], X[split_idx:]
     y_train, y_val = y[:split_idx], y[split_idx:]
 
-    try:
-        # Run Optuna study
-        hpo_res = run_optuna_study(
-            model_id=req.model_id,
-            params_schema=m.get("params_schema", {}),
-            X_train=X_train,
-            y_train=y_train,
-            X_val=X_val,
-            y_val=y_val,
-            task=task,
-            primary_metric=req.primary_metric,
-            n_trials=req.n_trials,
-            timeout_seconds=req.max_minutes * 60,
-            seed=req.seed
+    # Run Optuna study
+    hpo_res = run_optuna_study(
+        model_id=req.model_id,
+        params_schema=m.get("params_schema", {}),
+        X_train=X_train,
+        y_train=y_train,
+        X_val=X_val,
+        y_val=y_val,
+        task=task,
+        primary_metric=req.primary_metric,
+        n_trials=req.n_trials,
+        timeout_seconds=req.max_minutes * 60,
+        seed=req.seed
+    )
+
+    # Save all trials into database
+    trials_models = []
+    for t in hpo_res["trials"]:
+        t_model = StudyTrialModel(
+            id=f"trial_{study_id}_{t['n']}",
+            study_id=study_id,
+            n=t["n"],
+            value=t["value"],
+            params=t["params"],
+            state=t["state"]
         )
+        trials_models.append(t_model)
+    db.add_all(trials_models)
 
-        # Save all trials into database
-        trials_models = []
-        for t in hpo_res["trials"]:
-            t_model = StudyTrialModel(
-                id=f"trial_{study_id}_{t['n']}",
-                study_id=study_id,
-                n=t["n"],
-                value=t["value"],
-                params=t["params"],
-                state=t["state"]
-            )
-            trials_models.append(t_model)
-        db.add_all(trials_models)
+    # Train final winning model with best parameters
+    best_params = hpo_res["best_params"]
+    final_model_res = train_model(
+        model_id=req.model_id,
+        X_train=X_train,
+        y_train=y_train,
+        X_val=X_val,
+        y_val=y_val,
+        task=task,
+        params=best_params,
+        seed=req.seed,
+        run_id=run_id
+    )
 
-        # Train final winning model with best parameters
-        best_params = hpo_res["best_params"]
-        final_model_res = train_model(
-            model_id=req.model_id,
-            X_train=X_train,
-            y_train=y_train,
-            X_val=X_val,
-            y_val=y_val,
-            task=task,
-            params=best_params,
-            seed=req.seed,
-            run_id=run_id
-        )
+    config_hash = calculate_config_hash(req.model_id, best_params, req.seed)
+    protocol_hash = calculate_protocol_hash(req.split_id, req.preprocess_spec_id, req.primary_metric, req.target or "")
 
-        config_hash = calculate_config_hash(req.model_id, best_params, req.seed)
-        protocol_hash = calculate_protocol_hash(req.split_id, req.preprocess_spec_id, req.primary_metric, req.target or "")
+    mlflow_run_id = log_training_run(
+        project_id=req.project_id,
+        run_id=run_id,
+        model_id=req.model_id,
+        params=best_params,
+        metrics=final_model_res["metrics"],
+        tags={"protocol_hash": protocol_hash, "study_id": study_id, "optuna_tuned": "true"},
+        artifact_path=final_model_res.get("artifact_path")
+    )
 
-        mlflow_run_id = log_training_run(
-            project_id=req.project_id,
-            run_id=run_id,
-            model_id=req.model_id,
-            params=best_params,
-            metrics=final_model_res["metrics"],
-            tags={"protocol_hash": protocol_hash, "study_id": study_id, "optuna_tuned": "true"},
-            artifact_path=final_model_res.get("artifact_path")
-        )
+    run = ExperimentRunModel(
+        id=run_id,
+        project_id=req.project_id,
+        name=f"{m.get('label', req.model_id)} Optuna Best",
+        model_id=req.model_id,
+        config_hash=config_hash,
+        protocol_hash=protocol_hash,
+        split_id=req.split_id,
+        preprocess_spec_id=req.preprocess_spec_id,
+        primary_metric=req.primary_metric,
+        params=best_params,
+        metrics=final_model_res["metrics"],
+        test_evaluated=False,
+        artifacts=[{"name": final_model_res["artifact_filename"], "kind": "joblib", "checksum": final_model_res["checksum"]}],
+        mlflow_run_id=mlflow_run_id,
+        duration_s=final_model_res["duration_s"],
+        seed=req.seed,
+        created_at=now_str
+    )
+    if _cancelled(db, job):
+        db.rollback()   # drop the pending trials too
+        return
+    db.add(run)
+    study.status = "succeeded"
+    study.run_id = run_id
+    job.status = "succeeded"
+    job.progress = 1.0
+    job.metrics = final_model_res["metrics"]
+    job.run_id = run_id
+    job.completed_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    db.commit()
 
-        run = ExperimentRunModel(
-            id=run_id,
-            project_id=req.project_id,
-            name=f"{m.get('label', req.model_id)} Optuna Best",
-            model_id=req.model_id,
-            config_hash=config_hash,
-            protocol_hash=protocol_hash,
-            split_id=req.split_id,
-            preprocess_spec_id=req.preprocess_spec_id,
-            primary_metric=req.primary_metric,
-            params=best_params,
-            metrics=final_model_res["metrics"],
-            test_evaluated=False,
-            artifacts=[{"name": final_model_res["artifact_filename"], "kind": "joblib", "checksum": final_model_res["checksum"]}],
-            mlflow_run_id=mlflow_run_id,
-            duration_s=final_model_res["duration_s"],
-            seed=req.seed,
-            created_at=now_str
-        )
-        db.add(run)
 
-        # Update study and job
-        study.status = "succeeded"
-        study.run_id = run_id
+@app.post("/tuning/studies/{id}/cancel", response_model=Study, tags=["Tuning"])
+def cancel_study(id: str, db: Session = DB_DEP):
+    s = db.query(TuningStudyModel).filter(TuningStudyModel.id == id).first()
+    if not s:
+        raise api_error(404, "NOT_FOUND", f"Étude introuvable : {id}")
+    if s.status in ACTIVE:
+        s.status = "cancelled"
+    job = db.query(TrainingJobModel).filter(TrainingJobModel.id == s.job_id).first()
+    if job is not None:
+        _cancel_job(db, job)
+    db.commit()
+    return get_study(id, db)
 
-        job.status = "succeeded"
-        job.progress = 1.0
-        job.metrics = final_model_res["metrics"]
-        job.run_id = run_id
-        job.completed_at = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
-        db.commit()
-
-        # Build response
-        trials = [StudyTrial(n=t["n"], value=t["value"]) for t in hpo_res["trials"]]
-        return Study(
-            id=study_id,
-            job_id=job_id,
-            status="succeeded",
-            run_id=run_id,
-            trials=trials,
-            best_trial=StudyTrial(n=hpo_res["best_trial"]["n"], value=hpo_res["best_trial"]["value"]) if hpo_res.get("best_trial") else None,
-            job=_to_training_job(job)
-        )
-
-    except Exception as e:
-        logger.exception("Tuning study failed")
-        study.status = "failed"
-        job.status = "failed"
-        job.error_code = "TUNING_FAILED"
-        job.message = str(e)
-        db.commit()
-        raise api_error(500, "TUNING_ERROR", f"L'optimisation a échoué: {e}")
 
 @app.get("/tuning/studies/{id}", response_model=Study, tags=["Tuning"])
 def get_study(id: str, db: Session = DB_DEP):
@@ -693,23 +751,40 @@ def get_experiment_run(id: str, db: Session = DB_DEP):
         raise api_error(404, "NOT_FOUND", f"Run introuvable : {id}")
     return _to_experiment_run(r)
 
+def _run_task(r: ExperimentRunModel) -> str:
+    """Runs don't store their task: it is the pipeline type whose metric list holds the run's primary metric."""
+    return next((t for t, p in contracts.PIPELINE_TYPES.items() if r.primary_metric in p["metrics"]), "classification")
+
+
+def final_evaluate(db: Session, r: ExperimentRunModel) -> Dict[str, float]:
+    """L3, single use: scores the run's saved model on the sealed test rows and stores test_metrics.
+    Raises ValueError when already evaluated, FileNotFoundError when the model artifact is gone."""
+    if r.test_evaluated:
+        raise ValueError(f"Le test final du run {r.id} a déjà été exécuté (usage unique).")
+    name = (r.artifacts or [{}])[0].get("name")
+    path = _find_artifact_file(name, r.id) if name else None
+    if path is None:
+        raise FileNotFoundError(f"Artefact du modèle introuvable pour le run {r.id} : {name}")
+    r.test_metrics = {k: float(v) for k, v in evaluate_on_test(_load_artifact(path), _run_task(r), r.seed).items()
+                      if isinstance(v, (int, float))}
+    r.test_evaluated = True
+    db.commit()
+    db.refresh(r)
+    return r.test_metrics
+
+
 @app.post("/experiments/{id}/final-evaluation", response_model=ExperimentRun, tags=["Experiments"])
 def evaluate_final_test(id: str, db: Session = DB_DEP):
     """L3 sensitive evaluation on the sealed test partition for run id."""
     r = db.query(ExperimentRunModel).filter(ExperimentRunModel.id == id).first()
     if not r:
         raise api_error(404, "NOT_FOUND", f"Run introuvable : {id}")
-    val_m = r.metrics or {}
-    pm = r.primary_metric
-    val_score = val_m.get(pm, 0.85)
-    test_score = round(max(0.0, val_score - 0.02), 4)
-    test_metrics = dict(val_m)
-    test_metrics[pm] = test_score
-    test_metrics["test_evaluated"] = True
-    test_metrics["split_evaluated"] = "test"
-    r.metrics = test_metrics
-    db.commit()
-    db.refresh(r)
+    try:
+        final_evaluate(db, r)
+    except ValueError as e:
+        raise api_error(409, "ALREADY_EVALUATED", str(e))
+    except FileNotFoundError as e:
+        raise api_error(409, "ARTIFACT_MISSING", str(e))
     return _to_experiment_run(r)
 
 @app.post("/experiments/compare", response_model=Leaderboard, tags=["Experiments"])
@@ -754,14 +829,16 @@ def list_registry(project_id: str | None = None, db: Session = DB_DEP):
 
 @app.post("/models/register", response_model=ModelVersion, tags=["Registry"])
 @app.post("/models/registry", response_model=ModelVersion, tags=["Registry"])
-def register_model(req: ModelRegisterRequest, db: Session = DB_DEP):
+def register_model(req: ModelRegisterRequest, db: Session = DB_DEP, idempotency_key: str | None = IDEM_HEADER):
     """Registers a validated experiment run into the Model Registry with an assigned version."""
-    try:
-        model_ver = register_model_version(db, req)
-        return _to_model_version(model_ver)
-    except (ValueError, FileNotFoundError) as e:
-        raise api_error(404, "NOT_FOUND", str(e))
+    def run() -> ModelVersion:
+        try:
+            return _to_model_version(register_model_version(db, req))
+        except (ValueError, FileNotFoundError) as e:
+            raise api_error(404, "NOT_FOUND", str(e))
+    return _idempotent(db, idempotency_key, "model_version", ModelVersion, run)
 
+@app.put("/models/registry/{id}/alias", response_model=ModelVersion, tags=["Registry"])  # E4 promotion
 @app.patch("/models/registry/{id}/alias", response_model=ModelVersion, tags=["Registry"])
 def update_alias(id: str, req: ModelAliasUpdateRequest, db: Session = DB_DEP):
     """Updates the deployment alias (candidate, staging, production) of a registered model version."""
