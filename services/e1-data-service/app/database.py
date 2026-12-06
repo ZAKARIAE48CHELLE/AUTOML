@@ -66,6 +66,7 @@ def ensure_database_exists() -> None:
 # existing tables, so add them explicitly until Alembic migrations are in place.
 _ADDED_COLUMNS = {
     "dataset_versions": {"preview_rows": "JSON"},
+    "users": {"password_hash": "VARCHAR(255)"},
 }
 
 

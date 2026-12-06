@@ -15,6 +15,7 @@ class UserModel(Base):
     email = Column(String(255), unique=True, index=True, nullable=False)
     name = Column(String(255), nullable=False)
     role = Column(String(64), default="user")
+    password_hash = Column(String(255), nullable=True)  # pbkdf2_sha256$<iterations>$<salt>$<hash>
     created_at = Column(DateTime, default=utcnow)
 
 

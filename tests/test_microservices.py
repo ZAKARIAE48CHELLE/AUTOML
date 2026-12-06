@@ -23,6 +23,7 @@ def load_service(service_name: str, db_path: Path, monkeypatch):
     sys.path[:] = [p for p in sys.path if not any(s in p for s in SERVICES)]
     sys.path.insert(0, str(root_dir / "services" / service_name))
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+    monkeypatch.setenv("E1_DATA_DIR", str(db_path.parent / "e1_data"))  # imported files stay in the test's tmp dir
     monkeypatch.delenv("E2_SERVICE_URL", raising=False)
     monkeypatch.delenv("E3_SERVICE_URL", raising=False)
     module = importlib.import_module("app.main")
@@ -164,11 +165,14 @@ def test_e1_delete_project_cascades(service):
                                        "split_spec": {"target": "plan", "strategy": "stratified", "test_ratio": 0.25, "cv_folds": 1}}).status_code == 201
         assert c.post("/preprocessing/specs", json={"dataset_version_id": v_id,
                                                     "spec": {"steps": [{"type": "drop_columns", "columns": ["customer_id"]}]}}).status_code == 201
-        assert c.delete(f"/projects/{p}").status_code == 204
+        assert_api_error(c.delete(f"/projects/{p}"), 401, "UNAUTHORIZED")  # destructive: signed-in users only
+        token = c.post("/auth/login", json={"email": "owner@test.dev", "password": "pw"}).json()["access_token"]
+        auth = {"Authorization": f"Bearer {token}"}
+        assert c.delete(f"/projects/{p}", headers=auth).status_code == 204
         assert_api_error(c.get(f"/datasets/{ds_id}"), 404)
         assert c.get("/splits", params={"dataset_version_id": v_id}).json() == []
         assert_api_error(c.get(f"/projects/{p}"), 404)
-        assert c.delete(f"/projects/{p}").status_code == 204  # idempotent
+        assert c.delete(f"/projects/{p}", headers=auth).status_code == 204  # idempotent
 
 
 def test_e1_splits(service):

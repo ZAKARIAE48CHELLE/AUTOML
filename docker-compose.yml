@@ -63,9 +63,12 @@ services:
       - "8001:8001"
     volumes:
       - ./packages/contracts:/contracts:ro  # catalogue partagé (types de pipeline, modèles, métriques)
+      - e1_data:/data  # imported CSV files (split partitions are read from them)
     environment:
       - CONTRACTS_DIR=/contracts
       - PORT=8001
+      - E1_DATA_DIR=/data/datasets
+      - JWT_SECRET=${JWT_SECRET:-}  # signs access/refresh tokens; empty = random per start (dev only)
       - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations (GET /admin/catalog)
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e1
     depends_on:
@@ -313,4 +316,5 @@ networks:
 
 volumes:
   postgres_data:
+  e1_data:
   pgadmin_data:

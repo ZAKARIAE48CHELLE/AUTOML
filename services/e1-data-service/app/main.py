@@ -1,19 +1,26 @@
+import csv
 import datetime
 import hashlib
+import io
 import json
 import logging
+import os
+import urllib.parse
+import urllib.request
 import uuid
+from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from . import auth
 from .database import check_db_health, get_db, init_db
 from .models import (DatasetModel, DatasetVersionModel, PreprocessSpecModel, ProjectModel, SplitModel,
                      UserModel, utcnow)
@@ -27,7 +34,8 @@ from .schemas import (
     PreprocessValidateRequest, SpecPreviewRequest, ProfileRequest,
     SplitCreate, SplitVersion,
 )
-from .tabular import CsvError, build_profile, parse_csv, split_counts, target_distribution
+from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, iter_rows, parse_csv,
+                      read_records, split_counts, target_distribution)
 
 logger = logging.getLogger(__name__)
 
@@ -161,30 +169,51 @@ def health_ready():
 
 
 # -------------------------------------------------------------
-# Auth Endpoints (development stub: no password check, tokens are not verified yet)
+# Auth Endpoints
 # -------------------------------------------------------------
+def _tokens(user: UserModel) -> AuthResponse:
+    return AuthResponse(access_token=auth.issue(user.id, user.email, "access"),
+                        refresh_token=auth.issue(user.id, user.email, "refresh"),
+                        user=UserInfo(id=user.id, name=user.name, email=user.email))
+
+
 @app.post("/auth/login", response_model=AuthResponse, tags=["Auth"])
 def login(req: LoginRequest, db: Session = Depends(get_db)):
+    """Signs in, or signs up on the first login with this email. Accounts created before passwords
+    existed (seed data) keep the password given at their first login."""
     email = req.email.strip().lower()
     if not email or "@" not in email or not req.password:
         raise api_error(400, "BAD_REQUEST", "Email et mot de passe requis.")
     user = db.query(UserModel).filter(UserModel.email == email).first()
+    if user and user.password_hash and not auth.verify_password(req.password, user.password_hash):
+        raise api_error(401, "INVALID_CREDENTIALS", "Email ou mot de passe incorrect.")
     if not user:
         user = UserModel(id=f"u_{uuid.uuid4().hex[:8]}", email=email,
                          name=email.split("@")[0].capitalize(), role="owner")
         db.add(user)
-        db.commit()
-        db.refresh(user)
-    return AuthResponse(
-        access_token=f"jwt_access_{uuid.uuid4().hex[:12]}",
-        refresh_token=f"jwt_refresh_{uuid.uuid4().hex[:12]}",
-        user=UserInfo(id=user.id, name=user.name, email=user.email)
-    )
+    if not user.password_hash:
+        user.password_hash = auth.hash_password(req.password)
+    db.commit()
+    db.refresh(user)
+    return _tokens(user)
 
 
 @app.post("/auth/refresh", response_model=RefreshResponse, tags=["Auth"])
 def refresh(req: RefreshRequest):
-    return RefreshResponse(access_token=f"jwt_access_{uuid.uuid4().hex[:12]}")
+    claims = auth.verify(req.refresh_token, "refresh")
+    if claims is None:
+        raise api_error(401, "INVALID_TOKEN", "Jeton de rafraîchissement invalide ou expiré.")
+    return RefreshResponse(access_token=auth.issue(claims["sub"], claims.get("email", ""), "access"))
+
+
+def require_user(authorization: Optional[str]) -> Dict[str, Any]:
+    """Claims of the caller's access token (Authorization: Bearer <token>), else 401."""
+    scheme, _, token = (authorization or "").partition(" ")
+    claims = auth.verify(token, "access") if scheme.lower() == "bearer" else None
+    if claims is None:
+        raise HTTPException(status_code=401, headers={"WWW-Authenticate": "Bearer"},
+                            detail={"code": "UNAUTHORIZED", "message": "Connexion requise.", "details": None})
+    return claims
 
 
 # -------------------------------------------------------------
@@ -222,7 +251,8 @@ def get_project(project_id: str, db: Session = Depends(get_db)):
 
 
 @app.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Projects"])
-def delete_project(project_id: str, db: Session = Depends(get_db)):
+def delete_project(project_id: str, db: Session = Depends(get_db), authorization: Optional[str] = Header(None)):
+    require_user(authorization)  # destructive: signed-in users only
     p = db.get(ProjectModel, project_id)
     if p is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -263,6 +293,40 @@ def list_datasets(project_id: Optional[str] = None, db: Session = Depends(get_db
     return results
 
 
+DATA_DIR = Path(os.getenv("E1_DATA_DIR", "./e1_data")).resolve()
+MAX_UPLOAD_BYTES = int(os.getenv("E1_MAX_UPLOAD_MB", "500")) * 1024 * 1024
+
+
+def store_upload(src) -> Path:
+    """Copies the upload to DATA_DIR/tmp in chunks, refusing files over E1_MAX_UPLOAD_MB."""
+    tmp_dir = DATA_DIR / "tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp = tmp_dir / f"{uuid.uuid4().hex}.csv"
+    size = 0
+    with open(tmp, "wb") as out:
+        while chunk := src.read(1 << 20):
+            size += len(chunk)
+            if size > MAX_UPLOAD_BYTES:
+                out.close()
+                tmp.unlink(missing_ok=True)
+                raise api_error(413, "FILE_TOO_LARGE", f"Fichier trop volumineux (max {MAX_UPLOAD_BYTES // 2**20} Mo).")
+            out.write(chunk)
+    return tmp
+
+
+def _parse_file(path: Path) -> Dict[str, Any]:
+    with open(path, "rb") as fh:
+        return parse_csv(fh)
+
+
+def file_of(v: DatasetVersionModel) -> Optional[Path]:
+    """The stored CSV of a version; None for versions imported before files were kept (seed data)."""
+    if not (v.uri or "").startswith("file:"):
+        return None
+    p = Path(urllib.request.url2pathname(urllib.parse.urlparse(v.uri).path))
+    return p if p.is_file() else None
+
+
 @app.post("/datasets", response_model=DatasetImportResponse, status_code=status.HTTP_202_ACCEPTED, tags=["Datasets"])
 async def import_dataset(file: UploadFile = File(...), project_id: str = Form(...), db: Session = Depends(get_db)):
     if db.get(ProjectModel, project_id) is None:
@@ -270,23 +334,34 @@ async def import_dataset(file: UploadFile = File(...), project_id: str = Form(..
     filename = (file.filename or "").strip()
     if not filename:
         raise api_error(400, "BAD_REQUEST", "Nom de fichier manquant.")
+    tmp = await run_in_threadpool(store_upload, file.file)
     try:
-        parsed = await run_in_threadpool(parse_csv, file.file)
+        parsed = await run_in_threadpool(_parse_file, tmp)
     except CsvError as e:
+        tmp.unlink(missing_ok=True)
         raise api_error(400, "INVALID_CSV", str(e))
     except Exception as e:  # malformed CSV (csv.Error, field too large, ...)
+        tmp.unlink(missing_ok=True)
         raise api_error(400, "INVALID_CSV", f"Fichier CSV illisible : {e}")
+
+    job_id = f"job_{uuid.uuid4().hex[:8]}"
+    same = (db.query(DatasetVersionModel)
+            .filter(DatasetVersionModel.project_id == project_id, DatasetVersionModel.checksum == parsed["checksum"]).first())
+    if same is not None and file_of(same) is not None:  # same file already in this project: reuse it
+        tmp.unlink(missing_ok=True)
+        return DatasetImportResponse(dataset_id=same.dataset_id, version_id=same.id, job_id=job_id)
+    final = DATA_DIR / f"{parsed['checksum'].split(':', 1)[1]}.csv"  # content-addressed: one copy per file
+    os.replace(tmp, final)
 
     ds_id = f"ds_{uuid.uuid4().hex[:8]}"
     v_id = f"dsv_{uuid.uuid4().hex[:8]}"
-    job_id = f"job_{uuid.uuid4().hex[:8]}"
     db.add(DatasetModel(id=ds_id, project_id=project_id, name=filename))
     db.flush()
     db.add(DatasetVersionModel(
         id=v_id, dataset_id=ds_id, project_id=project_id, name=filename, version=1,
         checksum=parsed["checksum"], schema_json=parsed["schema"], preview_rows=parsed["rows"],
         num_rows=parsed["total_rows"], num_columns=len(parsed["schema"]), status="ready",
-        uri=f"s3://datasets/{project_id}/{ds_id}/{filename}",
+        uri=final.as_uri(),
     ))
     db.commit()
     return DatasetImportResponse(dataset_id=ds_id, version_id=v_id, job_id=job_id)
@@ -583,11 +658,20 @@ def create_split(req: SplitCreate, db: Session = Depends(get_db)):
     if spec.strategy == "time" and (not spec.time_column or spec.time_column not in cols):
         raise api_error(400, "SPLIT_INVALID", "La stratégie « time » exige une time_column existante.")
     spec_dict = spec.model_dump(exclude_none=True)
-    counts = split_counts(v.num_rows or 0, spec.test_ratio, spec.cv_folds, spec.val_ratio)
+    path = file_of(v)
+    if path is not None:  # real partitions of the whole file
+        keys, labels = _partition(v, path, spec_dict)
+        test, val = labels.count("test"), labels.count("validation")
+        if spec.cv_folds > 1:  # contract: one CV fold is reported as validation
+            val = round((len(labels) - test) / spec.cv_folds)
+        counts = {"train": len(labels) - test - val, "validation": val, "test": test}
+        dist = distribution(keys, labels, spec.target) if spec.target else []
+    else:  # versions without a stored file (seed data): estimate from the stored sample
+        counts = split_counts(v.num_rows or 0, spec.test_ratio, spec.cv_folds, spec.val_ratio)
+        dist = target_distribution(v.preview_rows or [], spec.target, spec.test_ratio, spec.seed,
+                                   stratified=spec.strategy == "stratified") if spec.target else []
     if counts["train"] <= 0 or counts["test"] <= 0:
         raise api_error(400, "SPLIT_INVALID", "Pas assez de lignes pour ce découpage.", counts)
-    dist = target_distribution(v.preview_rows or [], spec.target, spec.test_ratio, spec.seed,
-                               stratified=spec.strategy == "stratified") if spec.target else []
     checksum = canonical_hash({"dataset_checksum": v.checksum, "split_spec": spec_dict})
     existing = db.query(SplitModel).filter(SplitModel.dataset_version_id == v.id, SplitModel.checksum == checksum).first()
     if existing:
@@ -613,3 +697,45 @@ def get_split(id: str, db: Session = Depends(get_db)):
     if not s:
         raise api_error(404, "NOT_FOUND", f"Split introuvable : {id}")
     return split_to_schema(s)
+
+
+def _partition(v: DatasetVersionModel, path: Path, spec: Dict[str, Any]):
+    """(key columns of every row, partition of every row). Only the columns the strategy needs are kept in memory."""
+    cols = {spec.get(k) for k in ("target", "group_column", "time_column")} - {None}
+    with open(path, "rb") as fh:
+        keys = [{c: r.get(c) for c in cols} for r in iter_rows(fh, v.schema_json or [])]
+    return keys, assign_partitions(keys, spec)
+
+
+@app.get("/splits/{id}/data", tags=["Splits"])
+def get_split_data(id: str, part: str = "train", db: Session = Depends(get_db)):
+    """Rows of one partition (train | validation | test) as CSV, same columns as the imported file.
+    Deterministic: the same split always returns the same rows. With cv_folds > 1, CV folds are cut from train."""
+    if part not in PARTS:
+        raise api_error(400, "BAD_REQUEST", f"part attendu : {', '.join(PARTS)}.")
+    s = db.get(SplitModel, id)
+    if not s:
+        raise api_error(404, "NOT_FOUND", f"Split introuvable : {id}")
+    v = get_version_or_404(db, s.dataset_version_id)
+    path = file_of(v)
+    if path is None:
+        raise api_error(409, "DATA_NOT_STORED", "Le fichier de cette version n'est pas conservé (import antérieur) : réimportez-le.")
+    _, labels = _partition(v, path, s.split_spec or {})
+
+    def rows():
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        with open(path, "rb") as fh:
+            header, records = read_records(fh)
+            w.writerow(header)
+            for label, rec in zip(labels, records):
+                if label == part:
+                    w.writerow(["" if x is None else x for x in rec])
+                if buf.tell() > 1 << 16:
+                    yield buf.getvalue()
+                    buf.seek(0)
+                    buf.truncate()
+        yield buf.getvalue()
+
+    return StreamingResponse(rows(), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{id}_{part}.csv"'})

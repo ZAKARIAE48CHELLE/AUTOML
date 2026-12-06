@@ -87,3 +87,4 @@ llm_cassettes/
 
 # Pytest (E1 workbench)
 .pytest_cache/
+e1_data/
