@@ -165,3 +165,39 @@ def test_e4_uses_admin_components_and_metrics(admin, sandbox, e4, monkeypatch):
             assert text.startswith(COMPONENT_CODE.rstrip("\n")) and 'if __name__ == "__main__":' in text
     finally:
         ac.__exit__(None, None, None)
+
+
+def test_catalog_readers_never_see_a_half_synced_catalog(e4, monkeypatch):
+    """sync removes then re-adds custom.* entries; readers hold admin_catalog.lock so they never see one missing."""
+    import threading
+    import time
+
+    m = e4()
+    custom = dict(next(iter(m.CATALOG.values())), type="custom.race")
+    versions = [{"components": [dict(custom, label=f"v{i}")], "metrics": []} for i in range(2)]
+    calls = iter(range(10**9))
+    monkeypatch.setattr(m.admin_catalog, "_fetch", lambda: versions[next(calls) % 2])  # catalog changes every sync
+    m.admin_catalog.sync(m.CATALOG, force=True)
+    stop, seen_missing, errors = threading.Event(), [], []
+
+    def writer():
+        while not stop.is_set():
+            m.admin_catalog.sync(m.CATALOG, force=True)
+
+    def reader():
+        try:
+            while not stop.is_set():
+                types = {n.type for n in m.get_node_types()["node_types"]}
+                if "custom.race" not in types:
+                    seen_missing.append(1)
+        except Exception as e:  # e.g. "dictionary changed size during iteration"
+            errors.append(e)
+
+    threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(3)]
+    for t in threads:
+        t.start()
+    time.sleep(1.0)
+    stop.set()
+    for t in threads:
+        t.join()
+    assert not errors and not seen_missing

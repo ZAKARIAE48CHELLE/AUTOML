@@ -19,7 +19,8 @@ logger = logging.getLogger(__name__)
 ADMIN_URL = os.getenv("ADMIN_SERVICE_URL", "")
 CACHE_S = 5.0
 _client: Optional[Any] = None  # tests swap in a TestClient of services/admin-service
-_lock = threading.Lock()
+# Re-entrant: request threads hold it while reading CATALOG (and may sync inside), so sync can't change it mid-read.
+lock = threading.RLock()
 _state: Dict[str, Any] = {"at": 0.0, "data": None, "metrics": {}}  # metrics: id -> tasks we added it to
 
 
@@ -82,7 +83,7 @@ def _apply_metrics(catalog: Dict[str, Dict[str, Any]], metrics: List[Dict[str, A
 
 def sync(catalog: Dict[str, Dict[str, Any]], force: bool = False) -> None:
     """Refreshes custom node types and metrics (in place: CATALOG and the contracts lists are shared module state)."""
-    with _lock:
+    with lock:
         if not force and time.monotonic() - _state["at"] < CACHE_S:
             return
         data = _fetch()

@@ -346,7 +346,9 @@ def health_ready():
 @app.get("/catalog/node-types", tags=["Catalog"])
 def get_node_types():
     admin_catalog.sync(CATALOG)  # + custom.* components declared in the admin service
-    return {"catalog_version": contracts.CATALOG_VERSION, "node_types": [NodeType(**n) for n in CATALOG.values()]}
+    with admin_catalog.lock:
+        node_types = [NodeType(**n) for n in CATALOG.values()]
+    return {"catalog_version": contracts.CATALOG_VERSION, "node_types": node_types}
 
 
 @app.get("/catalog/pipeline-types", tags=["Catalog"])
@@ -547,9 +549,11 @@ def build_report(ver: Dict[str, Any], approvals: Optional[List[Dict[str, Any]]] 
     if approvals is None:
         approvals = [a for a in APPROVALS_DB.values() if a["project_id"] == project_id]
     lin = lineage_ids(ver["id"])
-    s_issues = structure_issues(spec, CATALOG, budget_caps())  # V1-V11, same rules as the web client
-    p_issues = policy_issues(spec, mode, approvals, ver["content_hash"],
-                             lambda a: a["workflow_version_id"] in lin, CATALOG)
+    caps = budget_caps()
+    with admin_catalog.lock:  # E1/E2 calls (caps above, validation below) stay outside the lock
+        s_issues = structure_issues(spec, CATALOG, caps)  # V1-V11, same rules as the web client
+        p_issues = policy_issues(spec, mode, approvals, ver["content_hash"],
+                                 lambda a: a["workflow_version_id"] in lin, CATALOG)
     meta = spec.get("metadata") or {}
     needs_target = any(r["role"] == "target" and r["required"] for r in contracts.pipeline_type(meta.get("task"))["roles"])
     t_issues = [] if meta.get("target") or not needs_target else [{"code": "T_NO_TARGET", "severity": "warning",
@@ -674,8 +678,9 @@ def _create_execution(req: ExecutionCreateRequest) -> Dict[str, Any]:
                         report.model_dump())
 
     lin = lineage_ids(ver["id"])
-    missing = missing_requirements(ver["spec"], mode, chosen, ver["content_hash"],
-                                   lambda a: a["workflow_version_id"] in lin, CATALOG)
+    with admin_catalog.lock:
+        missing = missing_requirements(ver["spec"], mode, chosen, ver["content_hash"],
+                                       lambda a: a["workflow_version_id"] in lin, CATALOG)
     if missing:
         raise api_error(403, "APPROVAL_REQUIRED", "Approbations manquantes ou invalides pour ce content_hash.",
                         {"missing": [{"operation_class": m["operation_class"], "node_ids": m["node_ids"], "kind": m["kind"]}
