@@ -95,6 +95,7 @@ services:
     environment:
       - CONTRACTS_DIR=/contracts
       - PORT=8002
+      - E1_SERVICE_URL=http://e1-data-service:8001  # training reads split partitions from E1
       - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations (GET /admin/catalog)
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e2
     depends_on:

@@ -33,7 +33,7 @@ try:
         evaluate_on_test,
         is_model_available,
         run_optuna_study,
-        synthetic_dataset,
+        load_train_val,
         train_model,
     )
     from .inference import run_inference
@@ -89,7 +89,7 @@ except (ImportError, ValueError):
         evaluate_on_test,
         is_model_available,
         run_optuna_study,
-        synthetic_dataset,
+        load_train_val,
         train_model,
     )
     from inference import run_inference
@@ -477,11 +477,7 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
-    X, y = synthetic_dataset(task, req.seed)
-
-    split_idx = int(len(X) * 0.7)
-    X_train, X_val = X[:split_idx], X[split_idx:]
-    y_train, y_val = y[:split_idx], y[split_idx:]
+    X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target)
 
     result = train_model(
         model_id=req.model_id,
@@ -597,11 +593,7 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
-    X, y = synthetic_dataset(task, req.seed)
-
-    split_idx = int(len(X) * 0.7)
-    X_train, X_val = X[:split_idx], X[split_idx:]
-    y_train, y_val = y[:split_idx], y[split_idx:]
+    X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target)
 
     # Run Optuna study
     hpo_res = run_optuna_study(
@@ -766,7 +758,7 @@ def final_evaluate(db: Session, r: ExperimentRunModel) -> Dict[str, float]:
     path = _find_artifact_file(name, r.id) if name else None
     if path is None:
         raise FileNotFoundError(f"Artefact du modèle introuvable pour le run {r.id} : {name}")
-    r.test_metrics = {k: float(v) for k, v in evaluate_on_test(_load_artifact(path), _run_task(r), r.seed).items()
+    r.test_metrics = {k: float(v) for k, v in evaluate_on_test(_load_artifact(path), _run_task(r), r.seed, r.split_id).items()
                       if isinstance(v, (int, float))}
     r.test_evaluated = True
     db.commit()

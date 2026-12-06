@@ -403,9 +403,88 @@ def synthetic_dataset(task: str, seed: int, part: str = "dev") -> tuple:
     return (X[:SYNTH_DEV_ROWS], y[:SYNTH_DEV_ROWS]) if part == "dev" else (X[SYNTH_DEV_ROWS:], y[SYNTH_DEV_ROWS:])
 
 
-def evaluate_on_test(estimator: Any, task: str, seed: int) -> Dict[str, float]:
-    """Scores a trained estimator on the sealed test rows of its (task, seed) draw."""
-    X, y = synthetic_dataset(task, seed, part="test")
+NUMERIC_DTYPES = ("int", "float", "bool")
+BOOL_VALUES = {"true": 1.0, "false": 0.0, "1": 1.0, "0": 0.0, "yes": 1.0, "no": 0.0}
+UNSUPERVISED = ("clustering", "anomaly_detection")
+
+
+def _e1_url() -> str:
+    return os.getenv("E1_SERVICE_URL", "").rstrip("/")
+
+
+def _fetch_split(split_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """E1's split and its dataset schema, or None when E1 isn't configured or doesn't know the split (synthetic data then).
+    Any other E1 failure raises: training on the wrong data silently is worse than a failed job."""
+    import httpx
+    if not _e1_url() or not split_id:
+        return None
+    r = httpx.get(f"{_e1_url()}/splits/{split_id}", timeout=10)
+    if r.status_code == 404:
+        logger.warning("Split %s inconnu de E1 : données synthétiques utilisées.", split_id)
+        return None
+    r.raise_for_status()
+    split = r.json()
+    v = httpx.get(f"{_e1_url()}/dataset-versions/{split['dataset_version_id']}", timeout=10)
+    v.raise_for_status()
+    return {**split, "schema": v.json().get("schema", [])}
+
+
+def _split_part_xy(split: Dict[str, Any], part: str, task: str, target: Optional[str]) -> tuple:
+    """Rows of one partition as (X float matrix, y). Feature columns and class labels come from E1's schema and split
+    metadata, not from the partition, so train, validation and test always line up."""
+    import io
+    import httpx
+    import pandas as pd
+    r = httpx.get(f"{_e1_url()}/splits/{split['id']}/data", params={"part": part}, timeout=120)
+    if r.status_code >= 400:
+        raise RuntimeError(f"E1 /splits/{split['id']}/data?part={part} : {r.status_code} {r.text[:200]}")
+    df = pd.read_csv(io.StringIO(r.text), dtype=str, keep_default_na=False, na_values=[""])
+    target = (split.get("split_spec") or {}).get("target") or target
+    if task not in UNSUPERVISED and (not target or target not in df.columns):
+        raise ValueError(f"Colonne cible introuvable dans le split {split['id']} : {target!r}")
+    dtypes = {c["name"]: c["dtype"] for c in split["schema"]}
+    # shortcut: only int/float/bool columns are features (category/string/text dropped); add encoders when needed.
+    cols = [c for c, t in dtypes.items() if t in NUMERIC_DTYPES and c != target and c in df.columns]
+    if not cols:
+        raise ValueError(f"Aucune colonne numérique exploitable dans le split {split['id']}.")
+    X = pd.DataFrame({c: df[c].str.lower().map(BOOL_VALUES) if dtypes[c] == "bool" else pd.to_numeric(df[c], errors="coerce")
+                      for c in cols})
+    X = X.fillna(X.median()).fillna(0.0)
+    if task in UNSUPERVISED:
+        return X.to_numpy(dtype=float), np.zeros(len(X))
+    if task in ("classification", "text_classification"):
+        labels = sorted(str(d["label"]) for d in split.get("target_distribution") or []) or sorted(df[target].dropna().unique())
+        keep = df[target].isin(labels).to_numpy()
+        return X.to_numpy(dtype=float)[keep], df[target][keep].map({l: i for i, l in enumerate(labels)}).to_numpy(dtype=int)
+    y = pd.to_numeric(df[target], errors="coerce")
+    keep = y.notna().to_numpy()
+    return X.to_numpy(dtype=float)[keep], y.to_numpy(dtype=float)[keep]
+
+
+def load_train_val(split_id: Optional[str], task: str, seed: int, target: Optional[str] = None) -> tuple:
+    """(X_train, y_train, X_val, y_val): E1's train and validation partitions of split_id, or the synthetic draw cut 70/30
+    when E1 has no such split."""
+    split = _fetch_split(split_id)
+    if split is None:
+        X, y = synthetic_dataset(task, seed)
+        cut = int(len(X) * 0.7)
+        return X[:cut], y[:cut], X[cut:], y[cut:]
+    X_train, y_train = _split_part_xy(split, "train", task, target)
+    X_val, y_val = _split_part_xy(split, "validation", task, target)
+    if len(X_val) == 0:  # val_ratio 0: hold out the tail of train so validation metrics still exist
+        cut = max(1, int(len(X_train) * 0.8))
+        X_train, y_train, X_val, y_val = X_train[:cut], y_train[:cut], X_train[cut:], y_train[cut:]
+    return X_train, y_train, X_val, y_val
+
+
+def load_test(split_id: Optional[str], task: str, seed: int) -> tuple:
+    split = _fetch_split(split_id)
+    return synthetic_dataset(task, seed, part="test") if split is None else _split_part_xy(split, "test", task, None)
+
+
+def evaluate_on_test(estimator: Any, task: str, seed: int, split_id: Optional[str] = None) -> Dict[str, float]:
+    """Scores a trained estimator on the sealed test partition of its split (synthetic test rows without E1)."""
+    X, y = load_test(split_id, task, seed)
     if task == "clustering":
         labels = estimator.predict(X) if hasattr(estimator, "predict") else estimator.fit_predict(X)
         return compute_clustering_metrics(X, labels)

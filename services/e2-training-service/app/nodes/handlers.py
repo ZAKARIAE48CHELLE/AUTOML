@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 try:
     from app.models import ExperimentRunModel, TuningStudyModel, StudyTrialModel
     from app.schemas import NodeExecutionRequest, NodeExecutionResult
-    from app.engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, synthetic_dataset
+    from app.engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, load_train_val
     from app.contracts import contracts
     from app.tracking import log_training_run
     from app.registry import register_model_version
@@ -16,7 +16,7 @@ try:
 except (ImportError, ValueError):
     from models import ExperimentRunModel, TuningStudyModel, StudyTrialModel
     from schemas import NodeExecutionRequest, NodeExecutionResult
-    from engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, synthetic_dataset
+    from engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, load_train_val
     from contracts import contracts
     from tracking import log_training_run
     from registry import register_model_version
@@ -54,12 +54,8 @@ def handle_train_model(db: Session, req: NodeExecutionRequest) -> NodeExecutionR
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    X, y = synthetic_dataset(task, seed)
-    split_idx = int(len(X) * 0.7)
-    X_train, X_val = X[:split_idx], X[split_idx:]
-    y_train, y_val = y[:split_idx], y[split_idx:]
-
     try:
+        X_train, y_train, X_val, y_val = load_train_val(split_id, task, seed, target)
         result = train_model(
             model_id=model_id,
             X_train=X_train,
@@ -153,12 +149,8 @@ def handle_train_tune(db: Session, req: NodeExecutionRequest) -> NodeExecutionRe
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
-    X, y = synthetic_dataset(task, seed)
-    split_idx = int(len(X) * 0.7)
-    X_train, X_val = X[:split_idx], X[split_idx:]
-    y_train, y_val = y[:split_idx], y[split_idx:]
-
     try:
+        X_train, y_train, X_val, y_val = load_train_val(split_id, task, seed, target)
         hpo_res = run_optuna_study(
             model_id=model_id,
             params_schema=params_schema,
