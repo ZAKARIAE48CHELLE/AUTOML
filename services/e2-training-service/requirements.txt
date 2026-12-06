@@ -11,3 +11,5 @@ numpy>=1.26.0
 pandas>=2.2.0
 optuna>=3.6.0
 mlflow>=2.14.0
+torch>=2.2.0  # deep learning models; Docker installs the CPU build
+torch>=2.2.0  # deep learning models; Docker installs the CPU build
