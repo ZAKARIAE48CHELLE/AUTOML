@@ -12,7 +12,7 @@ from typing import Any, Dict
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -60,6 +60,7 @@ try:
         Leaderboard,
         LeaderboardEntry,
         ModelAliasUpdateRequest,
+        RunUpdateRequest,
         ModelDetail,
         ModelRegisterRequest,
         ModelSpec,
@@ -116,6 +117,7 @@ except (ImportError, ValueError):
         Leaderboard,
         LeaderboardEntry,
         ModelAliasUpdateRequest,
+        RunUpdateRequest,
         ModelDetail,
         ModelRegisterRequest,
         ModelSpec,
@@ -568,6 +570,22 @@ def cancel_training_job(id: str, db: Session = DB_DEP):
     _cancel_job(db, j)
     return _to_training_job(j)
 
+@app.delete("/training/jobs/{id}", status_code=204, tags=["Training"])
+def delete_training_job(id: str, db: Session = DB_DEP):
+    """Deletes a finished job. The run it produced is kept (delete it from the runs list)."""
+    j = db.query(TrainingJobModel).filter(TrainingJobModel.id == id).first()
+    if j is None:
+        return Response(status_code=204)
+    if j.status in ACTIVE:
+        raise api_error(409, "JOB_ACTIVE", "Ce job est en cours : annulez-le avant de le supprimer.")
+    for st in db.query(TuningStudyModel).filter(TuningStudyModel.job_id == id).all():
+        db.query(StudyTrialModel).filter(StudyTrialModel.study_id == st.id).delete(synchronize_session=False)
+        db.delete(st)
+    db.delete(j)
+    db.commit()
+    return Response(status_code=204)
+
+
 @app.post("/tuning/studies", response_model=Study, tags=["Tuning"])
 def create_tuning_study(req: TuneModelRequest, background: BackgroundTasks, db: Session = DB_DEP,
                         idempotency_key: str | None = IDEM_HEADER):
@@ -726,9 +744,12 @@ def list_experiments(
     project_id: str | None = None,
     model_id: str | None = None,
     execution_id: str | None = None,
+    split_id: str | None = None,
     db: Session = DB_DEP
 ):
     q = db.query(ExperimentRunModel)
+    if split_id:
+        q = q.filter(ExperimentRunModel.split_id == split_id)
     if project_id:
         q = q.filter(ExperimentRunModel.project_id == project_id)
     if model_id:
@@ -764,6 +785,41 @@ def final_evaluate(db: Session, r: ExperimentRunModel) -> Dict[str, float]:
     db.commit()
     db.refresh(r)
     return r.test_metrics
+
+
+@app.patch("/experiments/{id}", response_model=ExperimentRun, tags=["Experiments"])
+def update_experiment_run(id: str, req: RunUpdateRequest, db: Session = DB_DEP):
+    r = db.query(ExperimentRunModel).filter(ExperimentRunModel.id == id).first()
+    if not r:
+        raise api_error(404, "NOT_FOUND", f"Run introuvable : {id}")
+    name = req.name.strip()
+    if not name:
+        raise api_error(400, "BAD_REQUEST", "Le nom ne peut pas être vide.")
+    r.name = name
+    db.commit()
+    return _to_experiment_run(r)
+
+
+@app.delete("/experiments/{id}", status_code=204, tags=["Experiments"])
+def delete_experiment_run(id: str, db: Session = DB_DEP):
+    """Blocked while a registered model version still points at the run."""
+    r = db.query(ExperimentRunModel).filter(ExperimentRunModel.id == id).first()
+    if r is None:
+        return Response(status_code=204)
+    used = [f"{m.name} v{m.version}" for m in db.query(ModelRegistryModel).filter(ModelRegistryModel.run_id == id)]
+    if used:
+        raise api_error(409, "IN_USE", f"Run utilisé par le registre ({', '.join(used)}) : supprimez d'abord ces versions.", {"model_versions": used})
+    for a in r.artifacts or []:
+        path = _find_artifact_file(a.get("name"), r.id) if a.get("name") else None
+        try:
+            if path:
+                Path(path).unlink(missing_ok=True)
+        except OSError:
+            logger.warning("artefact non supprimé : %s", path)
+    db.query(TrainingJobModel).filter(TrainingJobModel.run_id == id).update({TrainingJobModel.run_id: None}, synchronize_session=False)
+    db.delete(r)
+    db.commit()
+    return Response(status_code=204)
 
 
 @app.post("/experiments/{id}/final-evaluation", response_model=ExperimentRun, tags=["Experiments"])
@@ -850,6 +906,19 @@ def get_registry_model(id: str, db: Session = DB_DEP):
     if run is None:
         raise api_error(409, "RUN_MISSING", f"Le run {m.run_id} de ce modèle est introuvable.")
     return ModelDetail(**_to_model_version(m).model_dump(), run=_to_experiment_run(run))
+
+@app.delete("/models/registry/{id}", status_code=204, tags=["Registry"])
+def delete_registry_model(id: str, db: Session = DB_DEP):
+    """A production version must be demoted first."""
+    m = db.query(ModelRegistryModel).filter(ModelRegistryModel.id == id).first()
+    if m is None:
+        return Response(status_code=204)
+    if m.alias == "production":
+        raise api_error(409, "IN_PRODUCTION", "Version en production : changez son alias avant de la supprimer.")
+    db.delete(m)
+    db.commit()
+    return Response(status_code=204)
+
 
 @app.post("/inference/predict", response_model=PredictResult, tags=["Inference"])
 def predict(req: PredictRequest, db: Session = DB_DEP):

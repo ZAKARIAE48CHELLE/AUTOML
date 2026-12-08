@@ -26,4 +26,7 @@ export const dataApi = {
   createSplit: (dataset_version_id: string, split_spec: C.SplitSpec) => post<{ split_id: string; checksum: string }>('/splits', { dataset_version_id, split_spec }),
   splits: (dataset_version_id: string) => get<C.SplitVersion[]>('/splits', { dataset_version_id }),
   split: (id: string) => get<C.SplitVersion>(`/splits/${id}`),
+  renameDataset: (id: string, name: string) => api<unknown>('PATCH', `/datasets/${id}`, { body: { name } }),
+  deleteDataset: (id: string) => api<void>('DELETE', `/datasets/${id}`),
+  deleteSplit: (id: string) => api<void>('DELETE', `/splits/${id}`),
 }

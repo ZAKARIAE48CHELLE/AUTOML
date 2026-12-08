@@ -9,6 +9,7 @@ import { studioApi } from '@/api/studio'
 import { useSession } from '@/lib/session'
 import { Button, EmptyState, ErrorBanner, Modal, PageHeader, Spinner, StatusBadge, Table } from '@/components/ui'
 import { ago } from '@/lib/format'
+import { RowActions } from '@/components/RowActions'
 
 export function WorkflowsList() {
   const { projectId } = useSession(); const nav = useNavigate(); const [open, setOpen] = useState(false)
@@ -33,7 +34,7 @@ export function WorkflowsList() {
         <Table head={['Nom', 'Origine', 'Versions', 'Dernière version', 'État', 'Actions']}>{q.data.map((w) => (
           <tr key={w.id} className="hover:bg-slate-50"><td className="td font-medium"><Link className="text-brand-700 hover:underline" to={`/studio/workflows/${w.id}`}>{w.name}</Link></td>
             <td className="td">{w.latest.origin === 'ai' ? <span className="rounded bg-purple-100 px-1.5 py-0.5 text-xs text-purple-800">IA</span> : <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">humain</span>}</td><td className="td">{w.versions_count}</td><td className="td text-slate-500">{ago(w.latest.created_at)}</td><td className="td"><StatusBadge status={w.latest.readiness} /></td>
-            <td className="td"><Link className="text-xs text-brand-700 hover:underline" to={`/studio/workflows/${w.id}/review/${w.latest.id}`}>Revue & exécution</Link></td></tr>))}</Table>)}
+            <td className="td"><RowActions label={`le workflow « ${w.name} »`} name={w.name} onRename={(n) => studioApi.renameWorkflow(w.id, n).then(() => q.refetch())} onDelete={() => studioApi.deleteWorkflow(w.id).then(() => q.refetch())} deleteHint="Ses versions et approbations sont supprimées. Refusé tant que des exécutions de ce workflow existent." extra={<Link className="mr-1 text-xs text-brand-700 hover:underline" to={`/studio/workflows/${w.id}/review/${w.latest.id}`}>Revue & exécution</Link>} /></td></tr>))}</Table>)}
       <Modal open={open} onClose={() => setOpen(false)} title="Nouveau workflow" footer={<><Button variant="ghost" loading={blank.isPending} onClick={() => blank.mutate()}>Workflow vide</Button><Button disabled={!dsId || (!!targetRole?.required && !target)} loading={create.isPending} onClick={() => create.mutate()}>Créer depuis le gabarit</Button></>}>
         <ErrorBanner error={create.error} />
         <div className="space-y-3"><div><span className="label">Type de pipeline</span>

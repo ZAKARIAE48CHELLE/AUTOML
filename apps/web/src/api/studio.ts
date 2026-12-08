@@ -1,6 +1,6 @@
 // Contrat E4 — Visual Workflow Studio & MLOps. Seule voie d'exécution du produit : POST /executions.
 import type * as C from '@contracts/src'
-import { get, post } from './client'
+import { api, get, post } from './client'
 
 export interface WorkflowRow extends C.Workflow { latest: C.WorkflowVersionMeta; versions_count: number }
 export interface Template { id: string; label: string; description: string; params: string[] }
@@ -23,6 +23,9 @@ export const studioApi = {
   execute: (workflow_version_id: string, approval_ids: string[], reuse_from_execution_id?: string) => post<{ execution_id: string }>('/executions', { workflow_version_id, approval_ids, reuse_from_execution_id }),
   executions: (q: { workflow_id?: string; project_id?: string }) => get<C.Execution[]>('/executions', q),
   execution: (id: string) => get<C.Execution>(`/executions/${id}`),
+  renameWorkflow: (id: string, name: string) => api<C.Workflow>('PATCH', `/workflows/${id}`, { body: { name } }),
+  deleteWorkflow: (id: string) => api<void>('DELETE', `/workflows/${id}`),
+  deleteExecution: (id: string) => api<void>('DELETE', `/executions/${id}`),
   cancel: (id: string) => post<C.Execution>(`/executions/${id}/cancel`),
   createExport: (execution_id: string, include_data = false, approval_id?: string) => post<{ export_id: string }>('/exports', { execution_id, include_data, approval_id }),
   exportManifest: (id: string) => get<C.ExportManifest>(`/exports/${id}`),

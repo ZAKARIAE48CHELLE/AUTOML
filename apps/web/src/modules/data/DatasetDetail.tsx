@@ -13,6 +13,7 @@ import { ValidationReportView } from '@/components/ValidationReportView'
 import { Histogram } from '@/components/charts'
 import { EvidenceList } from '@/components/Evidence'
 import { fmtDate, fmtNum, pct, shortId } from '@/lib/format'
+import { RowActions } from '@/components/RowActions'
 
 type Tab = 'preview' | 'profile' | 'splits' | 'prep' | 'tests'
 export function DatasetDetail() {
@@ -92,7 +93,7 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
   return (
     <div className="grid gap-4 lg:grid-cols-3">
       <div className="lg:col-span-2">{q.isLoading ? <Spinner shape="table" /> : !q.data?.length ? <EmptyState title="Aucun split" hint="Un split fige les indices train / validation / test de façon déterministe. Le jeu de test reste réservé à l'évaluation finale." /> : (
-        <Table head={['Split', 'Stratégie', 'Train', 'Validation', 'Test', 'Plis', 'Checksum']}>{q.data.map((s) => <tr key={s.id}><td className="td font-mono text-xs">{shortId(s.id)}</td><td className="td">{s.split_spec.strategy}</td><td className="td">{fmtNum(s.counts.train)}</td><td className="td">{fmtNum(s.counts.validation)}</td><td className="td">{fmtNum(s.counts.test)}</td><td className="td">{s.split_spec.cv_folds}</td><td className="td font-mono text-xs text-slate-500">{s.checksum}</td></tr>)}</Table>)}
+        <Table head={['Split', 'Stratégie', 'Train', 'Validation', 'Test', 'Plis', 'Checksum', 'Actions']}>{q.data.map((s) => <tr key={s.id}><td className="td font-mono text-xs">{shortId(s.id)}</td><td className="td">{s.split_spec.strategy}</td><td className="td">{fmtNum(s.counts.train)}</td><td className="td">{fmtNum(s.counts.validation)}</td><td className="td">{fmtNum(s.counts.test)}</td><td className="td">{s.split_spec.cv_folds}</td><td className="td font-mono text-xs text-slate-500">{s.checksum}</td><td className="td"><RowActions label={`le split ${shortId(s.id)}`} onDelete={() => dataApi.deleteSplit(s.id).then(() => qc.invalidateQueries({ queryKey: ['splits', versionId] }))} deleteHint="Refusé tant que des runs d'entraînement ont été entraînés sur ce split. Un split est immuable : pour le modifier, créez-en un nouveau." /></td></tr>)}</Table>)}
         <p className="mt-2 text-xs text-slate-500">Les indices du jeu de test ne sont jamais exposés ici (accès réservé à l'évaluation finale).</p></div>
       <Card title="Nouveau split">
         <ErrorBanner error={create.error} />

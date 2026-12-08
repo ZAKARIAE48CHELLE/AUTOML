@@ -9,6 +9,7 @@ import { dataApi } from '@/api/data'
 import { useSession } from '@/lib/session'
 import { Button, Card, EmptyState, ErrorBanner, Modal, Note, PageHeader, Spinner, Table } from '@/components/ui'
 import { fmtDate, fmtNum } from '@/lib/format'
+import { RowActions } from '@/components/RowActions'
 
 const ALIAS: Record<string, string> = { production: 'bg-green-100 text-green-800', staging: 'bg-blue-100 text-blue-800', candidate: 'bg-slate-100 text-slate-700' }
 export function RegistryPage() {
@@ -17,6 +18,7 @@ export function RegistryPage() {
   const runs = useQuery({ queryKey: ['runs', projectId], queryFn: () => trainingApi.runs(projectId!) })
   const run = (id: string) => runs.data?.find((r) => r.id === id)
   const sorted = [...(q.data ?? [])].sort((a, b) => a.name.localeCompare(b.name) || b.version - a.version)
+  const changed = () => Promise.all([qc.invalidateQueries({ queryKey: ['registry'] }), qc.invalidateQueries({ queryKey: ['promotions'] })])
   const mv = sorted.find((m) => m.id === sel) ?? sorted[0]
   return (
     <>
@@ -24,8 +26,8 @@ export function RegistryPage() {
       <ErrorBanner error={q.error} />
       {q.isLoading ? <Spinner shape="cards" /> : !sorted.length ? <EmptyState title="Aucun modèle enregistré" hint="Un modèle est enregistré par un nœud model.register, en aval d'un test final." /> : (
         <div className="grid gap-4 xl:grid-cols-[1fr_420px]">
-          <Table head={['Modèle', 'Version', 'Alias', 'Métrique (val.)', 'Test', 'Créé']}>{sorted.map((m) => { const r = run(m.run_id); return (
-            <tr key={m.id} onClick={() => setSel(m.id)} className={`cursor-pointer hover:bg-slate-50 ${mv?.id === m.id ? 'bg-brand-50/60' : ''}`}><td className="td font-medium">{m.name}</td><td className="td">v{m.version}</td><td className="td"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ALIAS[m.alias ?? 'candidate']}`}>{m.alias ?? '—'}</span></td><td className="td">{r ? `${r.primary_metric} ${fmtNum(r.metrics[r.primary_metric])}` : '—'}</td><td className="td">{m.test_evaluated ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <XCircle className="h-4 w-4 text-red-500" />}</td><td className="td text-slate-500">{fmtDate(m.created_at)}</td></tr>) })}</Table>
+          <Table head={['Modèle', 'Version', 'Alias', 'Métrique (val.)', 'Test', 'Créé', 'Actions']}>{sorted.map((m) => { const r = run(m.run_id); return (
+            <tr key={m.id} onClick={() => setSel(m.id)} className={`cursor-pointer hover:bg-slate-50 ${mv?.id === m.id ? 'bg-brand-50/60' : ''}`}><td className="td font-medium">{m.name}</td><td className="td">v{m.version}</td><td className="td"><span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ALIAS[m.alias ?? 'candidate']}`}>{m.alias ?? '—'}</span></td><td className="td">{r ? `${r.primary_metric} ${fmtNum(r.metrics[r.primary_metric])}` : '—'}</td><td className="td">{m.test_evaluated ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <XCircle className="h-4 w-4 text-red-500" />}</td><td className="td text-slate-500">{fmtDate(m.created_at)}</td><td className="td"><RowActions label={`${m.name} v${m.version}`} editTitle="Repasser en candidate" editLabel="Repasser en candidate" onRename={m.alias && m.alias !== 'candidate' ? () => trainingApi.demoteModel(m.id).then(changed) : undefined} onDelete={() => trainingApi.deleteModelVersion(m.id).then(() => { if (sel === m.id) setSel(undefined); return changed() })} deleteHint="Une version en production doit d'abord être repassée en candidate. Le run d'origine est conservé." /></td></tr>) })}</Table>
           {mv && <ModelPanel key={mv.id} mv={mv} onChanged={() => { qc.invalidateQueries({ queryKey: ['registry'] }); qc.invalidateQueries({ queryKey: ['promotions'] }); qc.invalidateQueries({ queryKey: ['audit'] }) }} />}
         </div>)}
     </>)

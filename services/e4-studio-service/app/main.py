@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Optional
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException, Request, status
+from fastapi import Body, FastAPI, Header, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -465,6 +465,37 @@ def get_workflow(id: str):
     return {"workflow": Workflow(**wf), "versions": versions}
 
 
+@app.patch("/workflows/{id}", response_model=Workflow, tags=["Workflows"])
+def rename_workflow(id: str, body: Dict[str, Any] = Body(...)):
+    wf = WORKFLOWS_DB.get(id)
+    if not wf:
+        raise not_found("Workflow", id)
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise api_error(400, "BAD_REQUEST", "Le nom ne peut pas être vide.")
+    wf = {**wf, "name": name}
+    WORKFLOWS_DB[id] = wf
+    return Workflow(**wf)
+
+
+@app.delete("/workflows/{id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Workflows"])
+def delete_workflow(id: str):
+    """Blocked while executions of the workflow exist (delete them first). Its versions and approvals go with it."""
+    if id not in WORKFLOWS_DB:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    n = sum(1 for e in EXECUTIONS_DB.values() if e["workflow_id"] == id)
+    if n:
+        raise api_error(409, "IN_USE", f"{n} exécution(s) de ce workflow existent : supprimez-les d'abord.", {"executions": n})
+    v_ids = [k for k, v in VERSIONS_DB.items() if v["workflow_id"] == id]
+    for k, a in list(APPROVALS_DB.items()):
+        if a.get("workflow_version_id") in v_ids:
+            del APPROVALS_DB[k]
+    for k in v_ids:
+        del VERSIONS_DB[k]
+    del WORKFLOWS_DB[id]
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @app.get("/workflows/{wf}/versions/{v}", response_model=WorkflowVersion, tags=["Workflows"])
 def get_version(wf: str, v: str):
     ver = VERSIONS_DB.get(v)
@@ -751,6 +782,18 @@ def cancel_execution(id: str):
         return Execution(**EXECUTOR.cancel(id))
     except AlreadyFinished:
         raise api_error(409, "ALREADY_FINISHED", "Exécution déjà terminée.")
+
+
+@app.delete("/executions/{id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Executions"])
+def delete_execution(id: str):
+    """A running execution must be cancelled first. Runs it produced stay in E2."""
+    e = EXECUTIONS_DB.get(id)
+    if e is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    if e["status"] not in TERMINAL:
+        raise api_error(409, "EXECUTION_ACTIVE", "Exécution en cours : annulez-la avant de la supprimer.")
+    del EXECUTIONS_DB[id]
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.get("/executions/{id}/events", tags=["Executions"])

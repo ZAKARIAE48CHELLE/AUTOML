@@ -190,6 +190,9 @@ class ModelRegisterRequest(BaseModel):
 class ModelAliasUpdateRequest(BaseModel):
     alias: Literal["candidate", "staging", "production"]
 
+class RunUpdateRequest(BaseModel):
+    name: str
+
 class PredictRequest(BaseModel):
     model_version_id: str
     records: Optional[List[Dict[str, Any]]] = None

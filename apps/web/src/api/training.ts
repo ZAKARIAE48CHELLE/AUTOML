@@ -1,7 +1,7 @@
 // Contrat E2 — Model Training. Les routes « internal » (jobs, études, final-evaluation, registre POST, alias PUT) ne sont jamais appelées par le frontend : seul E4 les appelle avec un jeton de service.
 import type * as C from '@contracts/src'
 import { ADMIN } from '@contracts/src'
-import { get, post } from './client'
+import { api, get, post } from './client'
 
 export type CatalogModel = C.ModelSpec & { disabled?: boolean }
 export interface ModelDetail extends C.ModelVersion { run: C.ExperimentRun }
@@ -23,6 +23,12 @@ export const trainingApi = {
   runs: (project_id: string, filters: { model_id?: string; execution_id?: string } = {}) => get<C.ExperimentRun[]>('/experiments', { project_id, ...filters }),
   run: (id: string) => get<C.ExperimentRun>(`/experiments/${id}`),
   compare: (run_ids: string[]) => post<C.Leaderboard>('/experiments/compare', { run_ids }),
+  deleteJob: (id: string) => api<void>('DELETE', `/training/jobs/${id}`),
+  cancelJob: (id: string) => post<C.TrainingJob>(`/training/jobs/${id}/cancel`),
+  renameRun: (id: string, name: string) => api<C.ExperimentRun>('PATCH', `/experiments/${id}`, { body: { name } }),
+  deleteRun: (id: string) => api<void>('DELETE', `/experiments/${id}`),
+  demoteModel: (id: string) => api<C.ModelVersion>('PUT', `/models/registry/${id}/alias`, { body: { alias: 'candidate' } }),
+  deleteModelVersion: (id: string) => api<void>('DELETE', `/models/registry/${id}`),
   registry: (project_id: string) => get<C.ModelVersion[]>('/models/registry', { project_id }),
   modelVersion: (id: string) => get<ModelDetail>(`/models/registry/${id}`),
   predict: (model_version_id: string, input: { records?: Record<string, unknown>[]; dataset_version_id?: string }) => post<C.PredictResult>('/inference/predict', { model_version_id, ...input }),

@@ -14,6 +14,7 @@ import { SchemaForm } from '@/components/SchemaForm'
 import { ValidationReportView } from '@/components/ValidationReportView'
 import { createApprovals } from '../studio/approvals'
 import { METRICS } from './metrics'
+import { RowActions } from '@/components/RowActions'
 import { fmtDate, shortId } from '@/lib/format'
 
 const isIdColumn = (name: string) => /^(id|_id|.*_id|.*_uuid|guid|uuid|index|identifiant)$/i.test(name.trim())
@@ -91,7 +92,7 @@ export function TrainingCenter() {
             <div className="mt-4"><Button disabled={blocked} onClick={() => setConfirm(true)}><Rocket className="h-4 w-4" />Approuver et lancer</Button>{blocked && <span className="ml-2 text-xs text-red-600">Corrigez les erreurs avant de lancer.</span>}</div></Card>
             : <Note>Renseignez le formulaire puis « Préparer et valider » : vous verrez le rapport de validation (structure, données, entraînement, politique) avant tout lancement.</Note>}
           <Card title="Jobs récents">{jobs.isLoading ? <Spinner shape="table" /> : !jobs.data?.length ? <EmptyState title="Aucun job" hint="Les jobs apparaissent ici dès qu'une exécution lance un entraînement." /> : (
-            <Table head={['Job', 'Modèle', 'Statut', 'Progression', 'Créé']}>{jobs.data.slice(0, 8).map((j) => <tr key={j.id}><td className="td"><Link className="font-mono text-xs text-brand-700 hover:underline" to={`/training/jobs/${j.id}`}>{shortId(j.id)}</Link></td><td className="td">{j.model_id}</td><td className="td"><StatusBadge status={j.status} /></td><td className="td"><JobProgress value={j.progress} status={j.status} /></td><td className="td text-slate-500">{fmtDate(j.created_at)}</td></tr>)}</Table>)}</Card>
+            <Table head={['Job', 'Modèle', 'Statut', 'Progression', 'Créé', 'Actions']}>{jobs.data.slice(0, 8).map((j) => <tr key={j.id}><td className="td"><Link className="font-mono text-xs text-brand-700 hover:underline" to={`/training/jobs/${j.id}`}>{shortId(j.id)}</Link></td><td className="td">{j.model_id}</td><td className="td"><StatusBadge status={j.status} /></td><td className="td"><JobProgress value={j.progress} status={j.status} /></td><td className="td text-slate-500">{fmtDate(j.created_at)}</td><td className="td"><RowActions label={`le job ${shortId(j.id)}`} onDelete={['queued', 'running'].includes(j.status) ? undefined : () => trainingApi.deleteJob(j.id).then(() => jobs.refetch())} deleteHint="Le run produit par ce job est conservé." extra={['queued', 'running'].includes(j.status) ? <Button size="sm" variant="ghost" onClick={() => trainingApi.cancelJob(j.id).then(() => jobs.refetch())}>Annuler</Button> : undefined} /></td></tr>)}</Table>)}</Card>
         </div>
       </div>
       <Modal open={confirm} onClose={() => setConfirm(false)} title="Confirmer l'approbation" footer={<><Button variant="secondary" onClick={() => setConfirm(false)}>Annuler</Button><Button loading={run.isPending} onClick={() => run.mutate()}>Je confirme et je lance</Button></>}>

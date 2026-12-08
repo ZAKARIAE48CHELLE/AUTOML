@@ -1,16 +1,18 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Scale } from 'lucide-react'
 import { trainingApi } from '@/api/training'
 import { useSession } from '@/lib/session'
 import { Button, Card, EmptyState, ErrorBanner, PageHeader, Spinner, Table } from '@/components/ui'
 import { MetricBars } from '@/components/charts'
 import { fmtDate, fmtNum, shortId } from '@/lib/format'
+import { RowActions } from '@/components/RowActions'
 
 export function Experiments() {
   const { projectId } = useSession(); const [sel, setSel] = useState<string[]>([]); const [modelF, setModelF] = useState('')
   const q = useQuery({ queryKey: ['runs', projectId], queryFn: () => trainingApi.runs(projectId!), refetchInterval: 4000 })
+  const qc = useQueryClient(); const refresh = () => { cmp.reset(); return qc.invalidateQueries({ queryKey: ['runs'] }) }
   const cmp = useMutation({ mutationFn: () => trainingApi.compare(sel) })
   const runs = (q.data ?? []).filter((r) => !modelF || r.model_id === modelF)
   const byId = Object.fromEntries((q.data ?? []).map((r) => [r.id, r]))
@@ -26,10 +28,10 @@ export function Experiments() {
         <p className="mt-2 text-xs text-slate-400">protocole {cmp.data.protocol_hash}</p></Card>}
       <div className="mb-3 flex items-center gap-2"><label className="text-xs text-slate-500" htmlFor="mf">Modèle</label><select id="mf" className="input w-48" value={modelF} onChange={(e) => setModelF(e.target.value)}><option value="">Tous</option>{[...new Set((q.data ?? []).map((r) => r.model_id))].map((m) => <option key={m}>{m}</option>)}</select></div>
       {q.isLoading ? <Spinner shape="table" /> : !runs.length ? <EmptyState title="Aucune expérience" hint="Les runs apparaissent après une exécution d'entraînement." /> : (
-        <Table head={['', 'Run', 'Modèle', 'Métrique', 'Validation', 'Test', 'Protocole', 'Date']}>{runs.map((r) => (
+        <Table head={['', 'Run', 'Modèle', 'Métrique', 'Validation', 'Test', 'Protocole', 'Date', 'Actions']}>{runs.map((r) => (
           <tr key={r.id} className="hover:bg-slate-50"><td className="td"><input type="checkbox" aria-label={`Sélectionner ${r.name}`} checked={sel.includes(r.id)} onChange={() => toggle(r.id)} /></td>
             <td className="td font-medium"><Link className="text-brand-700 hover:underline" to={`/training/experiments/${r.id}`}>{r.name}</Link><div className="font-mono text-[10px] text-slate-400">{shortId(r.id)}</div></td>
             <td className="td">{r.model_id}</td><td className="td">{r.primary_metric}</td><td className="td">{fmtNum(r.metrics[r.primary_metric])} <span className="text-xs text-slate-400">± {fmtNum(r.metrics_std?.[r.primary_metric])}</span></td>
-            <td className="td">{r.test_evaluated ? fmtNum(r.test_metrics?.[r.primary_metric]) : <span className="text-slate-300">non utilisé</span>}</td><td className="td font-mono text-xs text-slate-500">{r.protocol_hash}</td><td className="td text-slate-500">{fmtDate(r.created_at)}</td></tr>))}</Table>)}
+            <td className="td">{r.test_evaluated ? fmtNum(r.test_metrics?.[r.primary_metric]) : <span className="text-slate-300">non utilisé</span>}</td><td className="td font-mono text-xs text-slate-500">{r.protocol_hash}</td><td className="td text-slate-500">{fmtDate(r.created_at)}</td><td className="td"><RowActions label={`le run « ${r.name} »`} name={r.name} onRename={(n) => trainingApi.renameRun(r.id, n).then(refresh)} onDelete={() => trainingApi.deleteRun(r.id).then(() => { setSel((s) => s.filter((x) => x !== r.id)); return refresh() })} deleteHint="Ses artefacts (modèle entraîné) sont supprimés. Refusé tant qu'une version du registre pointe sur ce run." /></td></tr>))}</Table>)}
     </>)
 }

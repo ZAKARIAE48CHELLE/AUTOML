@@ -68,6 +68,7 @@ services:
       - CONTRACTS_DIR=/contracts
       - PORT=8001
       - E1_DATA_DIR=/data/datasets
+      - E2_SERVICE_URL=http://e2-training-service:8002  # split delete checks for runs trained on it
       - JWT_SECRET=${JWT_SECRET:-}  # signs access/refresh tokens; empty = random per start (dev only)
       - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations (GET /admin/catalog)
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e1
