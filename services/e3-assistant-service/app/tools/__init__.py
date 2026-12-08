@@ -12,6 +12,10 @@ def build_registry() -> Registry:
     except ImportError:  # pragma: no cover - workflow tools are added in phase 3
         return reg
     register_workflow_tools(reg)
+    from .admin_tools import register_admin_tools
+    from .preprocessing_tools import register_preprocessing_tools
+    register_preprocessing_tools(reg)
+    register_admin_tools(reg)
     return reg
 
 

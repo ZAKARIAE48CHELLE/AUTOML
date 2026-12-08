@@ -192,7 +192,7 @@ def build_workflow(task: str, dsv_id: str, schema: List[Dict[str, Any]], target:
 
 
 def add_preprocessing_step(spec: Dict[str, Any], schema: List[Dict[str, Any]], step_type: str,
-                           columns: Optional[List[str]]) -> Tuple[Dict[str, Any], str]:
+                           columns: Optional[List[str]], params: Optional[Dict[str, Any]] = None) -> Tuple[Dict[str, Any], str]:
     spec = copy.deepcopy(spec)
     task = task_of(spec)
     pt = contracts.pipeline_type(task)
@@ -204,6 +204,11 @@ def add_preprocessing_step(spec: Dict[str, Any], schema: List[Dict[str, Any]], s
     cols = {c["name"]: c for c in schema}
     target = (spec.get("metadata") or {}).get("target")
     applies = step.get("applies_to") or []
+    props = (step.get("params_schema") or {}).get("properties") or {}
+    unknown_p = [k for k in (params or {}) if k not in props]
+    if unknown_p:
+        raise BuildError(f"Paramètre(s) inconnu(s) pour « {step['label']} » : {', '.join(unknown_p)} "
+                         f"(possibles : {', '.join(props) or 'aucun'}).")
     if columns:
         unknown = [c for c in columns if c not in cols]
         if unknown:
@@ -236,11 +241,13 @@ def add_preprocessing_step(spec: Dict[str, Any], schema: List[Dict[str, Any]], s
     existing = next((s for s in steps if s.get("type") == step_type), None)
     if existing:
         new = [c for c in columns if c not in (existing.get("columns") or [])]
-        if not new:
+        if not new and not params:
             raise BuildError(f"L'étape « {step['label']} » couvre déjà {', '.join(columns)}.")
         existing["columns"] = (existing.get("columns") or []) + new
+        if params:
+            existing["params"] = {**(existing.get("params") or {}), **params}
     else:
-        steps.append({"type": step_type, "columns": columns})
+        steps.append({"type": step_type, "columns": columns, **({"params": params} if params else {})})
     ensure_valid(spec)
     return spec, f"Étape « {step['label']} » sur {', '.join(columns)} (nœud {prep['id']})"
 
@@ -288,3 +295,37 @@ def connect_nodes(spec: Dict[str, Any], src: str, sport: str, dst: str, dport: s
     e = _edge(spec, src, sport, dst, dport)
     ensure_valid(spec)
     return spec, f"Lien {e['id']} : {src}.{sport} → {dst}.{dport} ({op['type']})"
+
+
+def add_custom_node(spec: Dict[str, Any], node_t: str, params: Dict[str, Any],
+                    inputs: Optional[Dict[str, str]] = None) -> Tuple[Dict[str, Any], str]:
+    """Adds an admin component (custom.*) and wires each input port to `inputs[port]` ("n3.port") or, by default,
+    to the last node that has an output of the same type."""
+    spec = copy.deepcopy(spec)
+    nt = node_type(node_t)
+    props = (nt.get("params_schema") or {}).get("properties") or {}
+    unknown = [k for k in params if k not in props]
+    if unknown:
+        raise BuildError(f"Paramètre(s) inconnu(s) pour « {nt['label']} » : {', '.join(unknown)} (possibles : {', '.join(props) or 'aucun'}).")
+    full = {k: s["default"] for k, s in props.items() if "default" in s}
+    full.update(params)
+    existing = list(spec["nodes"])
+    n = _node(spec, node_t, full, row=len(nodes_of(spec, node_t)) + 2)
+    wired = []
+    for p in nt.get("input_ports") or []:
+        ref = (inputs or {}).get(p["name"])
+        if ref:
+            src, _, sport = ref.partition(".")
+            a = find(spec, src)
+            if out_ports(a["type"]).get(sport, {}).get("type") != p["type"]:
+                raise BuildError(f"{ref} ne produit pas le type {p['type']} attendu par l'entrée {p['name']}.")
+        else:
+            cand = [(m, op) for m in reversed(existing) if m["type"] in contracts.NODE_TYPE_BY_ID
+                    for op in out_ports(m["type"]).values() if op["type"] == p["type"]]
+            if not cand:
+                raise BuildError(f"Aucun nœud du workflow ne fournit le type {p['type']} pour l'entrée {p['name']}.")
+            src, sport = cand[0][0]["id"], cand[0][1]["name"]
+        _edge(spec, src, sport, n["id"], p["name"])
+        wired.append(f"{src}.{sport} → {p['name']}")
+    ensure_valid(spec)
+    return spec, f"Composant « {nt['label']} » (nœud {n['id']})" + (f", entrées : {', '.join(wired)}" if wired else "")

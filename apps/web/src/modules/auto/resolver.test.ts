@@ -33,6 +33,16 @@ describe('résolution des demandes « où est… »', () => {
     expect(ids('explique moi le split')).toBeNull()
     expect(ids('Je veux prédire churn avec un budget de 10 min')).toBeNull()
   })
+  it('questions pour l’assistant : null (un identifiant de colonne n’est pas un mot « montre »)', () => {
+    for (const t of ['Fais un test ANOVA de tenure_months selon contract_type et interprète le résultat.',
+      'Comment fonctionne onehot ?', 'Crée un composant et ajoute-le au workflow tiwtiwa',
+      'Quel prétraitement recommandes-tu pour prédire churn ? Valide-le, enregistre-le et montre l’aperçu.'])
+      expect(locateRequest(t)).toBeNull()
+    for (const t of ['cree le workflow', 'Crée le workflow', 'lance l’entraînement', 'valide le workflow', 'oui'])
+      expect(locateRequest(t)).toBeNull()
+    expect(locateRequest('montre moi le split')).not.toBeNull()
+    expect(locateRequest('split')).not.toBeNull()
+  })
   it('charabia : null', () => {
     expect(ids('qsdkjh zzzz wxcv')).toBeNull()
     expect(ids('')).toBeNull()

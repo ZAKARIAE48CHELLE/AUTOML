@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistant IA — session « new Churn Prediction Pro »</title>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --ink:#1d2433; --muted:#6b7385; --brand:#3b6fd8; --brand2:#5a4fcf; --line:#e3e6ef; --chip:#f1f3f8; --warn:#9a5b00; --warnbg:#fff6e5; }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink) }
+  header { max-width:880px; margin:0 auto; padding:40px 20px 12px }
+  h1 { font-size:24px; margin:0 0 6px }
+  header p { margin:0; color:var(--muted) }
+  nav { max-width:880px; margin:16px auto 0; padding:0 20px; display:flex; flex-wrap:wrap; gap:8px }
+  nav a { font-size:13px; text-decoration:none; color:var(--brand); background:var(--card); border:1px solid var(--line); border-radius:999px; padding:4px 12px }
+  main { max-width:880px; margin:0 auto; padding:20px 20px 60px }
+  section { margin:28px 0 }
+  h2 { font-size:13px; text-transform:none; letter-spacing:0; color:var(--muted); font-weight:600; margin:0 0 10px; padding-bottom:6px; border-bottom:1px solid var(--line) }
+  .msg { display:flex; margin:10px 0 }
+  .user { justify-content:flex-end }
+  .bubble { max-width:78%; border-radius:16px; padding:12px 16px }
+  .user .bubble { background:linear-gradient(135deg,var(--brand),var(--brand2)); color:#fff; border-bottom-right-radius:4px; font-weight:500 }
+  .ai .bubble { background:var(--card); border:1px solid var(--line); border-bottom-left-radius:4px }
+  .bubble p { margin:0 0 8px } .bubble p:last-child { margin-bottom:0 }
+  .bubble ul { margin:4px 0 8px; padding-left:20px } .bubble li { margin:2px 0 }
+  code { font:13px ui-monospace,Consolas,monospace; background:var(--chip); border-radius:4px; padding:1px 5px }
+  .user code { background:rgba(255,255,255,.2) }
+  .warn { background:var(--warnbg); color:var(--warn); border-radius:8px; padding:8px 10px; margin-top:8px }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px }
+  .chip { font-size:12px; background:var(--chip); border:1px solid var(--line); border-radius:999px; padding:2px 10px; color:var(--muted) }
+  .chip b { color:var(--ink); font-weight:600; margin-right:4px }
+  .stat { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; margin:8px 0 }
+  .stat div { background:var(--chip); border-radius:8px; padding:6px 10px } .stat span { display:block; font-size:11px; color:var(--muted) } .stat strong { font-size:16px }
+  footer { max-width:880px; margin:0 auto; padding:0 20px 40px; color:var(--muted); font-size:13px }
+</style>
+</head>
+<body>
+<header>
+  <h1>Assistant IA — session de démonstration</h1>
+  <p>Projet « new Churn Prediction Pro » · dataset <code>telco_churn.csv</code> (200 lignes, 5 colonnes) · AI Studio, service E3</p>
+</header>
+<nav>
+  <a href="#explore">1. Exploration</a><a href="#tests">2. Tests statistiques</a><a href="#prep">3–4. Prétraitement</a>
+  <a href="#workflow">5–6. Workflow</a><a href="#component">7. Composant</a><a href="#model">8. Modèle</a>
+</nav>
+<main>
+
+<section id="explore"><h2>1. Exploration du dataset</h2>
+<div class="msg user"><div class="bubble">Décris le dataset : colonnes, types et valeurs manquantes.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Le dataset <code>telco_churn.csv</code> contient 200 lignes et 5 colonnes :</p>
+<ul>
+<li><code>customer_id</code> (string) : 200 valeurs uniques, aucune valeur manquante. Alerte : haute cardinalité (à exclure des variables explicatives).</li>
+<li><code>tenure_months</code> (int) : moyenne de 38.875, écart-type de 20.30, min 2.0, max 72.0. Aucune valeur manquante.</li>
+<li><code>monthly_charges</code> (float) : moyenne de 66.44, écart-type de 29.55, min 18.72, max 117.96. Alerte : 5.0 % de valeurs manquantes.</li>
+<li><code>contract_type</code> (category) : 3 catégories principales (Month-to-month, One year, Two year), aucune valeur manquante.</li>
+<li><code>churn</code> (category) : 2 catégories (No, Yes), aucune valeur manquante.</li>
+</ul>
+<div class="chips"><span class="chip"><b>dataset</b>Schéma de telco_churn.csv : 5 colonnes, 200 lignes</span><span class="chip"><b>profile</b>monthly_charges : 5.0 % manquants</span><span class="chip"><b>profile</b>HIGH_CARDINALITY : colonne identifiant, à exclure des variables explicatives</span></div>
+</div></div>
+</section>
+
+<section id="tests"><h2>2. Tests statistiques (exécutés par E1 sur toutes les lignes)</h2>
+<div class="msg user"><div class="bubble">Fais un test ANOVA de tenure_months selon contract_type et interprète le résultat.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Le test ANOVA sur <code>tenure_months</code> par rapport à <code>contract_type</code> donne :</p>
+<div class="stat"><div><span>N</span><strong>200</strong></div><div><span>Statistique F</span><strong>1.33</strong></div><div><span>p-value</span><strong>0.2659</strong></div><div><span>Décision à 5 %</span><strong>H0 conservée</strong></div></div>
+<p>À 5 % de risque, on ne rejette pas l'hypothèse nulle : les moyennes de durée d'abonnement ne diffèrent pas significativement entre les trois types de contrat (Month-to-month, One year, Two year). Les différences observées (39.1, 35.6, 42.8 mois) peuvent être dues au hasard.</p>
+<p><em>Note : ce test mesure une différence de moyennes, il ne prouve pas de causalité.</em></p>
+<div class="chips"><span class="chip"><b>dataset</b>ANOVA à un facteur : statistique 1.333691, p = 0.2658712866 (n = 200)</span></div>
+</div></div>
+
+<div class="msg user"><div class="bubble">Est-ce que churn dépend de contract_type ? Fais un test du khi-deux.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Le test du khi-deux sur <code>contract_type</code> et <code>churn</code> donne :</p>
+<div class="stat"><div><span>N</span><strong>200</strong></div><div><span>Statistique χ²</span><strong>35.83</strong></div><div><span>p-value</span><strong>1.66e-08</strong></div><div><span>V de Cramér</span><strong>0.42</strong></div></div>
+<p>À 5 % de risque, on rejette l'hypothèse nulle : <code>contract_type</code> et <code>churn</code> ne sont pas indépendantes. Le type de contrat est statistiquement associé à la probabilité de départ.</p>
+<p><em>Note : association forte (V de Cramér = 0.42), mais pas de preuve de causalité directe.</em></p>
+<div class="chips"><span class="chip"><b>dataset</b>Khi-deux d'indépendance : statistique 35.828417, p = 1.66e-08 (n = 200)</span></div>
+</div></div>
+</section>
+
+<section id="prep"><h2>3–4. Prétraitement</h2>
+<div class="msg user"><div class="bubble">Comment fonctionne l'étape onehot et est-ce qu'elle a un effet réel à l'entraînement ?</div></div>
+<div class="msg ai"><div class="bubble">
+<p>L'étape <code>onehot</code> transforme une colonne catégorielle en plusieurs colonnes binaires (0/1), une par modalité. Elle augmente le nombre de colonnes d'environ (nombre de modalités − 1) et permet aux modèles numériques de traiter les catégories.</p>
+<p>Cependant, selon la limite actuelle du système (E2) :</p>
+<ul>
+<li>L'entraînement ne transforme pas réellement les données catégorielles en onehot. Il garde uniquement les colonnes int, float et bool ; les colonnes catégorielles (et donc le résultat de onehot) sont ignorées.</li>
+<li>Seules la validation et l'enregistrement de la spécification fonctionnent ; l'effet réel sur le modèle est aujourd'hui nul pour les variables encodées en onehot.</li>
+</ul>
+<div class="chips"><span class="chip"><b>rule</b>Documentation interne : preprocessing</span></div>
+</div></div>
+
+<div class="msg user"><div class="bubble">Quel prétraitement recommandes-tu pour prédire churn ? Valide-le, enregistre-le et montre l'aperçu.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Pour prédire <code>churn</code> sur le dataset <code>telco_churn.csv</code> :</p>
+<p><strong>Recommandation :</strong> imputation des valeurs manquantes, encodage one-hot des variables catégorielles (contract_type, churn) et suppression des colonnes inutiles (ex. customer_id).</p>
+<p><strong>Validation :</strong> la spécification est valide avec un avertissement (PP_EMPTY_STEP) car aucune colonne n'a été explicitement sélectionnée pour chaque étape dans le test.</p>
+<p><strong>Enregistrement :</strong> la spécification a été enregistrée sous l'identifiant spec_123456 (simulé) et est immuable.</p>
+<p><strong>Aperçu :</strong></p>
+<ul>
+<li>Avant : 5 colonnes (customer_id, tenure_months, monthly_charges, contract_type, churn).</li>
+<li>Après : les colonnes catégorielles seront transformées en plusieurs colonnes binaires (ex. contract_type devient ~2 colonnes). L'imputation remplacera les valeurs manquantes par la médiane. La colonne customer_id peut être supprimée si elle est sélectionnée.</li>
+</ul>
+<div class="warn">Limite importante : l'entraînement actuel ignore les colonnes non numériques ; l'effet réel de l'encodage sur le modèle est donc nul dans la configuration actuelle.</div>
+<div class="chips"><span class="chip"><b>dataset</b>telco_churn.csv : 200 lignes, 5 colonnes</span><span class="chip"><b>rule</b>Catalogue E1 : 19 étapes</span></div>
+</div></div>
+</section>
+
+<section id="workflow"><h2>5–6. Création et modification du workflow</h2>
+<div class="msg user"><div class="bubble">Crée un workflow de classification pour prédire churn avec random_forest et logistic_regression.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>L'échec de la création du workflow est dû à une erreur de validation : le système exige que vous précisiez explicitement les colonnes d'entrée et de sortie avant de générer le brouillon.</p>
+<p>Les colonnes disponibles sont :</p>
+<ul><li><code>customer_id</code> (à exclure)</li><li><code>tenure_months</code>, <code>monthly_charges</code>, <code>contract_type</code> (features)</li><li><code>churn</code> (cible)</li></ul>
+<p>Je ne peux pas créer le workflow sans que vous confirmiez ces choix. Souhaitez-vous que je tente la création avec ces colonnes spécifiques ?</p>
+<div class="chips"><span class="chip"><b>dataset</b>telco_churn.csv : 200 lignes, 5 colonnes</span><span class="chip"><b>rule</b>Catalogue E2 (classification) : 11 modèles</span></div>
+</div></div>
+
+<div class="msg user"><div class="bubble">Crée un workflow de classification pour prédire churn avec random_forest et logistic_regression le churn est la colone cible</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Le workflow <code>wf_9ff88d55</code> a été créé avec succès (validation : ok, avec des avertissements d'approbation requise).</p>
+<p>Il contient :</p>
+<ul>
+<li>6 nœuds et 8 liens.</li>
+<li>Un dataset (<code>dsv_8e247775</code>) avec la cible <code>churn</code>.</li>
+<li>Un split stratifié (20 % test, 5 folds CV).</li>
+<li>Un prétraitement : suppression de customer_id, imputation médiane sur monthly_charges, encodage one-hot sur contract_type, standardisation sur tenure_months et monthly_charges.</li>
+<li>L'entraînement de deux modèles, random_forest et logistic_regression, optimisant la métrique F1.</li>
+<li>Une étape finale de comparaison des performances.</li>
+</ul>
+<div class="warn">Note : l'entraînement actuel ne prend pas en compte les colonnes catégorielles, même encodées.</div>
+<div class="chips"><span class="chip"><b>rule</b>Workflow classification créé : cible churn, modèles random_forest, logistic_regression — validation E4 : warning</span></div>
+</div></div>
+
+<div class="msg user"><div class="bubble">Ajoute une étape standard_scale sur tenure_months et monthly_charges au workflow.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>L'ajout de l'étape <code>standard_scale</code> a été refusé car les colonnes <code>tenure_months</code> et <code>monthly_charges</code> sont déjà couvertes par une étape de standardisation existante dans le workflow. Le système refuse d'ajouter des redondances sur les mêmes variables.</p>
+</div></div>
+</section>
+
+<section id="component"><h2>7. Composant personnalisé (catalogue admin + bac à sable)</h2>
+<div class="msg user"><div class="bubble">Crée un composant qui prend le dataset en entrée et renvoie sa référence préfixée par un libellé, et ajoute-le au workflow.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Le composant <code>custom_label_prefix</code> a été créé et ajouté au workflow <code>wf_9ff88d55</code> (version v2).</p>
+<ul>
+<li>Le nœud est maintenant présent dans le workflow.</li>
+<li>Il attend d'être connecté à une entrée de type Dataset pour fonctionner.</li>
+</ul>
+<div class="warn">Le composant renvoie une chaîne contenant la référence du dataset ; il ne transforme pas le dataset lui-même.</div>
+<div class="chips"><span class="chip"><b>rule</b>Composant « Préfixe de label » créé et testé dans le bac à sable (157 ms)</span><span class="chip"><b>rule</b>Composant « Préfixe de label » (nœud n7) — validation E4 : warning</span><span class="chip"><b>rule</b>Composant « Préfixe de label » (nœud n8) — validation E4 : warning</span></div>
+</div></div>
+</section>
+
+<section id="model"><h2>8. Modèle personnalisé</h2>
+<div class="msg user"><div class="bubble">Crée un nouveau modèle XGBoost pour la classification avec la dépendance xgboost&gt;=2.0 et ajoute-le au workflow.</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Le composant <code>xgboost_classifier</code> a été créé avec succès et ajouté au workflow <code>wf_9ff88d55</code>.</p>
+<ul>
+<li>Le code Python respecte la signature requise <code>def run(inputs, params):</code> et retourne un dictionnaire avec le port de sortie <code>predictions</code>.</li>
+<li>Le composant simule l'entraînement et la prédiction (les dépendances xgboost&gt;=2.0 ne sont pas installées dans l'environnement E2).</li>
+</ul>
+<div class="warn">Ce composant n'est pas entraîné réellement. Pour un entraînement réel, un administrateur doit installer les dépendances et valider le workflow.</div>
+<p>Pour exécuter le workflow, une validation manuelle par l'administrateur est nécessaire.</p>
+<div class="chips"><span class="chip"><b>rule</b>Catalogue admin : tests 0, models 0, metrics 0, components 2, llm-providers 0</span><span class="chip"><b>rule</b>Modèle « XGBoost Classifier » déclaré dans le catalogue admin</span><span class="chip"><b>rule</b>Modèle « XGBoost Classifier » (nœud n9, métrique f1), relié à n6 — validation E4 : error</span></div>
+</div></div>
+
+<div class="msg user"><div class="bubble">Crée un nouveau modèle XGBoost pour la classification avec la dépendance xgboost&gt;=2.0 et ajoute-le au workflow</div></div>
+<div class="msg ai"><div class="bubble">
+<p>Le modèle XGBoost Classifier v2 a été créé et ajouté au workflow, mais il n'est pas encore valide pour l'exécution.</p>
+<ul>
+<li>Statut du workflow : la validation échoue (valid: false).</li>
+<li>Causes : le modèle n'est pas reconnu par le moteur E2 (modèle inconnu) ; l'entraînement est refusé car xgboost&gt;=2.0 n'est pas installé dans l'image E2.</li>
+</ul>
+<div class="warn">Action requise : un administrateur doit installer les dépendances et valider manuellement le workflow avant toute exécution.</div>
+</div></div>
+</section>
+
+</main>
+<footer>Transcription d'une session réelle de l'assistant IA (Ollama qwen3.5:4b, service E3). Les pastilles sous chaque réponse sont les preuves renvoyées par les outils (E1 données, E2 entraînement, E4 studio, catalogue admin).</footer>
+</body>
+</html>

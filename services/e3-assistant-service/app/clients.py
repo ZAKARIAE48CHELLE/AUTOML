@@ -1,4 +1,4 @@
-"""Typed HTTP access to E1, E2 and E4 — public endpoints only (spec §6: never internal routes).
+"""Typed HTTP access to E1, E2, E4 and the admin service — public endpoints only (spec §6: never internal routes).
 
 E3 never touches another service's database: everything goes through these documented APIs.
 Each owner has its own httpx.Client so tests can inject an in-process app or a MockTransport.
@@ -66,6 +66,42 @@ class ServiceClients:
     def preprocessing_recommendations(self, dataset_version_id: str, task: str, target: Optional[str]) -> Dict[str, Any]:
         return self.call("E1", "POST", "/preprocessing/recommendations",
                          json={"dataset_version_id": dataset_version_id, "task": task, "target": target})
+
+    def preprocessing_catalog(self) -> List[Dict[str, Any]]:
+        return self.call("E1", "GET", "/preprocessing/catalog")
+
+    def validate_preprocessing(self, dataset_version_id: str, steps: List[Dict[str, Any]], target: Optional[str]) -> Dict[str, Any]:
+        return self.call("E1", "POST", "/preprocessing/validate",
+                         json={"dataset_version_id": dataset_version_id, "spec": {"steps": steps}, "target": target})
+
+    def save_preprocessing_spec(self, dataset_version_id: str, steps: List[Dict[str, Any]]) -> Dict[str, Any]:
+        return self.call("E1", "POST", "/preprocessing/specs",
+                         json={"dataset_version_id": dataset_version_id, "spec": {"steps": steps}})
+
+    def preprocessing_spec(self, spec_id: str) -> Dict[str, Any]:
+        return self.call("E1", "GET", f"/preprocessing/specs/{spec_id}")
+
+    def preview_preprocessing(self, spec_id: str) -> Dict[str, Any]:
+        return self.call("E1", "POST", f"/preprocessing/specs/{spec_id}/preview", json={})
+
+    def run_stat_test(self, dataset_version_id: str, test_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
+        return self.call("E1", "POST", f"/dataset-versions/{dataset_version_id}/stat-tests/{test_id}", json=body)
+
+    # ---------------------------------------------------------------- Admin (shared declarations)
+    def admin_catalog(self) -> Dict[str, Any]:
+        return self.call("ADMIN", "GET", "/admin/catalog")
+
+    def admin_get(self, kind: str, id_: str) -> Dict[str, Any]:
+        return self.call("ADMIN", "GET", f"/admin/{kind}/{id_}")
+
+    def admin_create(self, kind: str, doc: Dict[str, Any]) -> Dict[str, Any]:
+        return self.call("ADMIN", "POST", f"/admin/{kind}", json=doc)
+
+    def admin_delete(self, kind: str, id_: str) -> None:
+        self.call("ADMIN", "DELETE", f"/admin/{kind}/{id_}")
+
+    def admin_test_component(self, id_: str, inputs: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
+        return self.call("ADMIN", "POST", f"/admin/components/{id_}/test", json={"inputs": inputs, "params": params})
 
     # ---------------------------------------------------------------- E2 Training (read-only for E3)
     def model_catalog(self, task: Optional[str] = None) -> List[Dict[str, Any]]:

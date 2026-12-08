@@ -8,6 +8,8 @@ import os
 import urllib.parse
 import urllib.request
 import uuid
+
+from pydantic import BaseModel, Field
 from pathlib import Path
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
@@ -36,6 +38,7 @@ from .schemas import (
 )
 from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, iter_rows, parse_csv,
                       read_records, split_counts, target_distribution)
+from . import stat_tests
 
 logger = logging.getLogger(__name__)
 
@@ -383,6 +386,43 @@ def get_dataset(id: str, db: Session = Depends(get_db)):
     return DatasetDetail(id=d.id, name=d.name, project_id=d.project_id, versions=[version_to_schema(v) for v in versions])
 
 
+@app.patch("/datasets/{id}", response_model=DatasetDetail, tags=["Datasets"])
+def rename_dataset(id: str, body: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
+    d = db.get(DatasetModel, id)
+    if not d:
+        raise api_error(404, "NOT_FOUND", f"Dataset introuvable : {id}")
+    name = str(body.get("name") or "").strip()
+    if not name:
+        raise api_error(400, "BAD_REQUEST", "Le nom ne peut pas être vide.")
+    d.name = name
+    db.commit()
+    return get_dataset(id, db)
+
+
+@app.delete("/datasets/{id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Datasets"])
+def delete_dataset(id: str, db: Session = Depends(get_db)):
+    """Blocked while a split exists on one of its versions (delete the splits first)."""
+    d = db.get(DatasetModel, id)
+    if d is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    versions = db.query(DatasetVersionModel).filter(DatasetVersionModel.dataset_id == id).all()
+    v_ids = [v.id for v in versions]
+    if v_ids:
+        n = db.query(SplitModel).filter(SplitModel.dataset_version_id.in_(v_ids)).count()
+        if n:
+            raise api_error(409, "IN_USE", f"{n} split(s) utilisent ce dataset : supprimez-les d'abord.", {"splits": n})
+    paths = {p for p in (file_of(v) for v in versions) if p}
+    if v_ids:
+        db.query(PreprocessSpecModel).filter(PreprocessSpecModel.dataset_version_id.in_(v_ids)).delete(synchronize_session=False)
+        db.query(DatasetVersionModel).filter(DatasetVersionModel.id.in_(v_ids)).delete(synchronize_session=False)
+    db.delete(d)
+    db.commit()
+    for p in paths:  # content-addressed: keep a file another version still points at
+        if db.query(DatasetVersionModel).filter(DatasetVersionModel.uri == p.as_uri()).count() == 0:
+            p.unlink(missing_ok=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @app.get("/datasets/{id}/preview", response_model=Preview, tags=["Datasets"])
 def preview_dataset(id: str, dataset_version_id: Optional[str] = None, limit: int = 25, offset: int = 0,
                     db: Session = Depends(get_db)):
@@ -633,6 +673,45 @@ def preview_spec(spec_id: str, req: Optional[SpecPreviewRequest] = Body(None), d
 
 
 # -------------------------------------------------------------
+# Statistical tests (executors of the admin "tests" declarations)
+# -------------------------------------------------------------
+class StatTestRequest(BaseModel):
+    value: Optional[str] = Field(None, description="Colonne numérique testée (tests entre groupes, normalité).")
+    group: Optional[str] = Field(None, description="Colonne catégorielle des groupes.")
+    x: Optional[str] = None
+    y: Optional[str] = None
+    alpha: float = Field(stat_tests.ALPHA, gt=0, lt=0.5)
+    test_name: Optional[str] = Field(None, description="Nom déclaré dans l'admin, pour reconnaître le test.")
+
+
+@app.get("/stat-tests", tags=["Statistics"])
+def list_stat_tests():
+    return [{"id": k, **v} for k, v in stat_tests.TESTS.items()]
+
+
+@app.post("/dataset-versions/{version_id}/stat-tests/{test_id}", tags=["Statistics"])
+def run_stat_test(version_id: str, test_id: str, req: StatTestRequest, db: Session = Depends(get_db)):
+    v = get_version_or_404(db, version_id)
+    key = stat_tests.resolve(test_id, req.test_name)
+    if key is None:
+        raise api_error(422, "STAT_NOT_IMPLEMENTED",
+                        f"Aucune implémentation pour le test « {req.test_name or test_id} » "
+                        f"(implémentés : {', '.join(stat_tests.TESTS)}).")
+    path = file_of(v)
+    if path:
+        with open(path, "rb") as fh:
+            rows, sample = list(iter_rows(fh, v.schema_json or [])), False
+    else:
+        rows, sample = list(v.preview_rows or []), True
+    try:
+        res = stat_tests.run(key, rows, v.schema_json or [], value=req.value, group=req.group, x=req.x, y=req.y,
+                             alpha=req.alpha)
+    except stat_tests.StatTestError as e:
+        raise api_error(400, e.code, e.message) from e
+    return {**res, "dataset_version_id": v.id, "declared_test_id": test_id, "on_sample": sample}
+
+
+# -------------------------------------------------------------
 # Splits
 # -------------------------------------------------------------
 def split_to_schema(s: SplitModel) -> SplitVersion:
@@ -697,6 +776,28 @@ def get_split(id: str, db: Session = Depends(get_db)):
     if not s:
         raise api_error(404, "NOT_FOUND", f"Split introuvable : {id}")
     return split_to_schema(s)
+
+
+E2_SERVICE_URL = os.getenv("E2_SERVICE_URL", "").rstrip("/")
+
+
+@app.delete("/splits/{id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Splits"])
+def delete_split(id: str, db: Session = Depends(get_db)):
+    """Blocked while E2 runs were trained on this split."""
+    s = db.get(SplitModel, id)
+    if s is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    if E2_SERVICE_URL:
+        try:
+            with urllib.request.urlopen(f"{E2_SERVICE_URL}/experiments?split_id={urllib.parse.quote(id)}", timeout=5) as r:
+                runs = json.load(r)
+        except Exception:
+            raise api_error(503, "E2_UNAVAILABLE", "Impossible de vérifier les runs E2 utilisant ce split.")
+        if runs:
+            raise api_error(409, "IN_USE", f"{len(runs)} run(s) ont été entraînés sur ce split : supprimez-les d'abord.", {"runs": [r.get("id") for r in runs]})
+    db.delete(s)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 def _partition(v: DatasetVersionModel, path: Path, spec: Dict[str, Any]):

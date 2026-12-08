@@ -56,4 +56,5 @@ class ServiceUrls:
     e1: str = field(default_factory=lambda: os.getenv("E1_SERVICE_URL", "").rstrip("/"))
     e2: str = field(default_factory=lambda: os.getenv("E2_SERVICE_URL", "").rstrip("/"))
     e4: str = field(default_factory=lambda: os.getenv("E4_SERVICE_URL", "").rstrip("/"))
+    admin: str = field(default_factory=lambda: os.getenv("ADMIN_SERVICE_URL", "").rstrip("/"))
     timeout_s: float = field(default_factory=lambda: _float("SERVICE_TIMEOUT_S", 10.0))

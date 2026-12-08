@@ -62,6 +62,8 @@ def _err(status: int, code: str, message: str) -> httpx.Response:
 class FakeE1:
     def __init__(self):
         self.calls: List[str] = []
+        self.specs: Dict[str, Dict[str, Any]] = {}
+        self.stat_bodies: List[Dict[str, Any]] = []
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         p, q = req.url.path, dict(req.url.params)
@@ -76,6 +78,89 @@ class FakeE1:
         m = re.fullmatch(r"/datasets/(\w+)/profile", p)
         if m:
             return _json(PROFILE) if q.get("dataset_version_id") == DSV else _err(404, "NOT_FOUND", "Profil introuvable")
+        body = json.loads(req.content) if req.content else {}
+        if p == "/preprocessing/catalog":
+            return _json(contracts.PREPROCESS_STEPS)
+        if p == "/preprocessing/recommendations":
+            return _json({"spec": {"dataset_version_id": body["dataset_version_id"], "steps": [
+                {"type": "drop_columns", "columns": ["customer_id"]}, {"type": "impute_median", "columns": ["monthly_charges"]},
+                {"type": "onehot", "columns": ["contract"]}]}, "rule_ids": ["R-ID-01", "R-IMP-01", "R-ENC-01"],
+                "evidence_refs": [{"source_type": "rule", "source_id": "R-ID-01", "summary": "Exclusion des identifiants"}]})
+        if p == "/preprocessing/validate":
+            dtypes = {c["name"]: c["dtype"] for c in VERSIONS[body["dataset_version_id"]]["schema"]}
+            issues = [{"code": "PP_DTYPE_MISMATCH", "severity": "error", "message": f"{st['type']} ne s'applique pas à {c}"}
+                      for st in body["spec"]["steps"] for c in st.get("columns") or []
+                      if dtypes.get(c) not in contracts.STEP_BY_TYPE[st["type"]]["applies_to"]]
+            status = "error" if issues else "ok"
+            return _json({"status": status, "layers": [{"layer": "data", "status": status, "issues": issues}]})
+        if p == "/preprocessing/specs" and req.method == "POST":
+            sid = f"prep_{len(self.specs) + 1}"
+            self.specs[sid] = {"id": sid, "version": len(self.specs) + 1, "dataset_version_id": body["dataset_version_id"],
+                               "steps": body["spec"]["steps"]}
+            return _json({"spec_id": sid, "version": self.specs[sid]["version"], "content_hash": "h"}, 201)
+        m = re.fullmatch(r"/preprocessing/specs/(\w+)(/preview)?", p)
+        if m:
+            if m[1] not in self.specs:
+                return _err(404, "NOT_FOUND", m[1])
+            return _json({"columns_before": 5, "columns_after": 5, "missing_before": [{"column": "monthly_charges", "pct": 4.5}],
+                          "missing_after": [], "sample": "200 lignes d'échantillon"} if m[2] else self.specs[m[1]])
+        m = re.fullmatch(r"/dataset-versions/(\w+)/stat-tests/(\w+)", p)
+        if m:
+            self.stat_bodies.append(body)
+            if m[2] == "nope":
+                return _err(422, "STAT_NOT_IMPLEMENTED", "Aucune implémentation pour le test « nope ».")
+            return _json({"test": "anova", "label": "ANOVA à un facteur", "h0": "moyennes égales",
+                          "columns": {"value": body.get("value"), "group": body.get("group")}, "n": 200,
+                          "statistic": 42.5, "p_value": 0.0001, "alpha": 0.05, "reject_h0": True,
+                          "decision": "p = 0.0001 < 0.05 : on rejette H0", "details": {"df_between": 1}, "on_sample": False})
+        return _err(404, "NOT_FOUND", p)
+
+
+class FakeAdmin:
+    """admin-service: declarations + /admin/catalog shapes + the sandbox test of a component."""
+
+    def __init__(self):
+        self.calls: List[str] = []
+        self.docs: Dict[str, Dict[str, Dict[str, Any]]] = {"tests": {"anova_test": {
+            "id": "anova_test", "name": "ANOVA à un facteur", "formula": "F = MSB / MSW"}},
+            "models": {}, "metrics": {}, "components": {}, "llm-providers": {}}
+
+    def catalog(self) -> Dict[str, Any]:
+        def node(d):
+            props = {p["name"]: {"type": p["type"], **({"default": p["default"]} if "default" in p else {})} for p in d.get("params", [])}
+            return {"type": f"custom.{d['id']}", "version": "1.0", "label": d["label"], "owner": "E4", "operation_class": "L2",
+                    "input_ports": d.get("input_ports", []), "output_ports": d["output_ports"],
+                    "params_schema": {"type": "object", "properties": props}, "custom": True,
+                    "description": d.get("description"), "code": d["code"]}
+
+        def model(d):
+            return {"id": d["id"], "version": "1.0", "label": d["label"], "task": d["task"], "family": d.get("family"),
+                    "params_schema": {"type": "object", "properties": {}}, "dependencies": d.get("dependencies", []), "custom": True}
+        return {"tests": list(self.docs["tests"].values()), "models": [model(d) for d in self.docs["models"].values()],
+                "metrics": list(self.docs["metrics"].values()), "components": [node(d) for d in self.docs["components"].values()],
+                "llm_providers": []}
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        p = req.url.path
+        self.calls.append(f"{req.method} {p}")
+        body = json.loads(req.content) if req.content else {}
+        if p == "/admin/catalog":
+            return _json(self.catalog())
+        m = re.fullmatch(r"/admin/components/(\w+)/test", p)
+        if m:
+            code = self.docs["components"][m[1]]["code"]
+            if "raise" in code:
+                return _json({"status": "failed", "outputs": None, "error": "ValueError: boom", "duration_ms": 12})
+            return _json({"status": "succeeded", "outputs": {"out": [0.0, 1.0]}, "error": None, "duration_ms": 30})
+        m = re.fullmatch(r"/admin/([\w-]+)(?:/(\w+))?", p)
+        if m and req.method == "POST":
+            if body["id"] in self.docs[m[1]]:
+                return _err(409, "CONFLICT", "existe déjà")
+            self.docs[m[1]][body["id"]] = body
+            return _json(body, 201)
+        if m and req.method == "DELETE":
+            self.docs[m[1]].pop(m[2], None)
+            return httpx.Response(204)
         return _err(404, "NOT_FOUND", p)
 
 
@@ -187,4 +272,7 @@ class FakeE4:
 def make_clients():
     e1, e2, e4 = FakeE1(), FakeE2(), FakeE4()
     mk = lambda h, base: httpx.Client(base_url=base, transport=httpx.MockTransport(h))  # noqa: E731
-    return ServiceClients(E1=mk(e1, "http://e1"), E2=mk(e2, "http://e2"), E4=mk(e4, "http://e4")), e1, e2, e4
+    admin = FakeAdmin()
+    clients = ServiceClients(E1=mk(e1, "http://e1"), E2=mk(e2, "http://e2"), E4=mk(e4, "http://e4"), ADMIN=mk(admin, "http://admin"))
+    clients.fake_admin = admin  # the 4-tuple stays as is for existing tests
+    return clients, e1, e2, e4

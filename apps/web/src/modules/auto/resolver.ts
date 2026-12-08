@@ -15,6 +15,8 @@ const LOCATORS = ['montre', 'montrer', 'montrez', 'trouve', 'trouver', 'trouvez'
   'take', 'emmene', 'amene', 'aller', 'ouvre', 'ouvrir', 'open', 'acceder', 'access', 'navigate', 'naviguer', 'go', 'goto']
 
 export const normalize = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+/** Mots d'une phrase ; un identifiant (tenure_months, contract-type) reste un seul mot : « months » n'est pas « montre ». */
+const splitWords = (s: string) => normalize(s).replace(/([a-z0-9])[_-]+(?=[a-z0-9])/g, '$1').split(/[^a-z0-9]+/)
 export const tokens = (s: string) => normalize(s).split(/[^a-z0-9]+/).filter((w) => w && !STOP.has(w))
 /** Racine grossière FR/EN : « personnaliser », « personnalisation », « personalize » → « personnal » / « personal ». */
 const SUFFIXES = ['isations', 'isation', 'izations', 'ization', 'ations', 'ation', 'iser', 'izer', 'ize', 'ise', 'ises', 'izes', 'ements', 'ement', 'ments', 'ment', 'ings', 'ing', 'eurs', 'eur', 'ers', 'er', 'ez', 'es', 's', 'e']
@@ -77,7 +79,7 @@ function locatorQuality(w: string, l: string): number {
 export interface Resolution { targets: Target[]; /** Force de la correspondance (0 à 1 par mot de la demande). */ strength: number }
 
 export function resolveTargets(text: string): Resolution | null {
-  const raw = normalize(text).split(/[^a-z0-9]+/).filter(Boolean)
+  const raw = splitWords(text).filter(Boolean)
   const all = raw.filter((w) => w === 'ou' || !STOP.has(w))
   const locator = all.some((w, i) => isLocator(w, i, all))
   const words = all.filter((w, i) => !isLocator(w, i, all))
@@ -100,7 +102,7 @@ export function resolveTargets(text: string): Resolution | null {
   // Pas de mot « où / montre / where… » : seul un message très court qui n'est qu'un nom d'élément compte.
   if (!locator) {
     const every = words.every((q) => INDEX.some(({ phrases }) => phrases.some((p) => p.words.some((k) => quality(q, k) > 0))))
-    if (words.length > 3 || !every) return null
+    if (words.length > 3 || !every || ACTIONS.has(all[0] ?? '')) return null
   }
   const top = Math.max(...scored.map((s) => s.score))
   let best = scored.filter((s) => top - s.score < 1e-6)
@@ -112,7 +114,7 @@ export function resolveTargets(text: string): Resolution | null {
 
 /** Mots utiles d'une demande (sans les mots de localisation) et présence d'un mot « où / montre / where… ». */
 export function parseQuery(text: string): { words: string[]; locator: boolean } {
-  const all = normalize(text).split(/[^a-z0-9]+/).filter((w) => w && (w === 'ou' || !STOP.has(w)))
+  const all = splitWords(text).filter((w) => w && (w === 'ou' || !STOP.has(w)))
   return { words: all.filter((w, i) => !isLocator(w, i, all)), locator: all.some((w, i) => isLocator(w, i, all)) }
 }
 
@@ -148,8 +150,16 @@ export function matchText(words: string[], text: string): { score: number; hits:
 }
 
 /** Demande d'emplacement ? Ids du registre éventuels + mots pour la recherche libre. null : le chat répond normalement. */
+const MAX_LOCATE_WORDS = 6
+/** Premier mot d'une consigne pour l'assistant (« crée le workflow », « lance l'entraînement ») : pas une demande d'emplacement. */
+const ACTIONS = new Set(`cree creer creez fais faire faites lance lancer lancez ajoute ajouter ajoutez valide valider validez
+supprime supprimer entraine entrainer teste tester calcule calculer explique expliquer analyse analyser genere generer
+prepare preparer compare comparer modifie modifier renomme renommer execute executer refais recommence continue oui non ok
+create make build run train add test explain compute generate delete remove yes no`.split(/\s+/))
 export function locateRequest(text: string): { targets: string[]; words: string[]; strength: number } | null {
   const r = resolveTargets(text), q = parseQuery(text)
+  // Une demande d'emplacement est courte ; une longue phrase (« fais un test…, valide-le et montre l'aperçu ») va à l'assistant.
+  if (q.words.length > MAX_LOCATE_WORDS) return null
   if (r) return { targets: r.targets.map((t) => t.id), words: q.words, strength: r.strength }
   // Hors registre : seul un mot « où / montre / where… » explicite déclenche la recherche dans l'interface.
   if (q.locator && q.words.length) return { targets: [], words: q.words, strength: 0 }

@@ -44,6 +44,7 @@ class AddStepArgs(BaseModel):
     workflow_id: Optional[str] = Field(None, description="Id wf_… ; par défaut le workflow du contexte.")
     step_type: StepType
     columns: Optional[List[str]] = Field(None, description="Colonnes ; vide = toutes les colonnes compatibles.")
+    params: Optional[Dict[str, Any]] = Field(None, description="Paramètres de l'étape (voir list_preprocess_steps), ex. {\"n_components\": 5}.")
 
 
 class AddModelArgs(BaseModel):
@@ -147,7 +148,7 @@ def _schema_of(spec: Dict[str, Any], ctx: ToolContext) -> List[Dict[str, Any]]:
 
 
 def add_preprocessing_step(a: AddStepArgs, ctx: ToolContext) -> ToolResult:
-    return _edit(ctx, a.workflow_id, lambda spec: wb.add_preprocessing_step(spec, _schema_of(spec, ctx), a.step_type, a.columns))
+    return _edit(ctx, a.workflow_id, lambda spec: wb.add_preprocessing_step(spec, _schema_of(spec, ctx), a.step_type, a.columns, a.params))
 
 
 def add_training_model(a: AddModelArgs, ctx: ToolContext) -> ToolResult:
