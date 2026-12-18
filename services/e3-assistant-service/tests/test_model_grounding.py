@@ -182,3 +182,60 @@ def test_theoretical_model_returned_by_search_knowledge_is_allowed():
     r = Agent(FakeLLM(script), reg).run("Explique le classifieur probabiliste.", ctx)
     assert r.grounded and not r.fallback_used and r.hallucinated_models == []
     _clear_model(model)
+
+
+# ------------------------------------------------------------------ Runtime statistical test-name grounding
+def test_stat_test_grounded_via_search_knowledge_chunk():
+    model = "test-kb-friedman"
+    _clear_model(model)
+    clients, e1, _, _ = make_clients()
+    e1.kb_documents = [{
+        "id": 88, "title": "Tests non paramétriques appariés", "category": "E1_REFERENCE_COMPLETE",
+        "source_file": "paired.md",
+        "content": "## Friedman\nLe test de Friedman compare 3 mesures répétées ou plus sans hypothèse de normalité.",
+        "created_at": "2026-12-18T10:00:00+00:00",
+    }]
+    e1.kb_algorithms = []
+    rag = KnowledgeRAG(bow, model=model, min_score=BOW_MIN)
+    rag.sync(clients)
+
+    reg = build_registry(rag)
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients, knowledge_rag=rag)
+    r = Agent(FakeLLM([
+        call("search_knowledge", query="test de Friedman mesures répétées", kind="all"),
+        answer("Selon la base de connaissances, le test de Friedman compare 3 mesures répétées ou plus."),
+    ]), reg).run("Quel test pour 3 mesures répétées ?", ctx)
+    assert r.grounded and not r.fallback_used and r.hallucinated_tests == []
+    _clear_model(model)
+
+
+def test_stat_test_grounded_via_e1_runnable_catalog():
+    # Mann-Whitney U is in E1's runnable stat_tests.py catalog -> grounded even without a KB chunk mentioning it
+    r, _ = _run([
+        answer("Pour comparer deux groupes non normaux, vous pouvez utiliser Mann-Whitney U après Shapiro-Wilk."),
+    ], text="Quel test pour deux groupes ?")
+    assert r.grounded and not r.fallback_used and r.hallucinated_tests == []
+
+
+def test_stat_test_ungrounded_repairs_then_falls_back_keeping_grounded_part():
+    # Friedman is NOT in E1's runnable catalog and no KB chunk returned it -> 2 repairs, then fallback
+    # keeping the grounded sentence (Mann-Whitney U) and flagging Friedman as not in KB.
+    bad_ans = "Pour 2 groupes, utilisez Mann-Whitney U. Pour des mesures répétées, utilisez le test de Friedman."
+    r, llm = _run([
+        answer(bad_ans),
+        answer(bad_ans),
+        answer(bad_ans),
+    ], text="Quels tests non paramétriques ?")
+    assert r.fallback_used and r.hallucinated_tests == ["friedman"]
+    assert "friedman n'est pas dans ma base de connaissances." in r.answer
+    assert "Mann-Whitney U" in r.answer  # grounded sentence preserved
+    assert "mesures répétées" not in r.answer  # ungrounded sentence removed
+    repairs = [m["content"] for m in llm.requests[-1].messages if "tests statistiques ne figurent" in m["content"]]
+    assert len(repairs) == 2
+
+
+def test_stat_test_negated_mention_is_allowed():
+    r, _ = _run([
+        answer("Le test de Friedman n'est pas dans ma base de connaissances ; utilisez Kruskal-Wallis pour plusieurs groupes."),
+    ], text="Puis-je utiliser Friedman ?")
+    assert r.grounded and not r.fallback_used and r.hallucinated_tests == []

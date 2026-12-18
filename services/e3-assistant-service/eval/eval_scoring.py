@@ -2,64 +2,12 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from typing import Any, Dict, List
 
 from app.agent import numbers_in
-from app.model_grounding import _is_negated, models_in, normalize_model_name
+from app.model_grounding import models_in, normalize_model_name, ungrounded_stat_tests
 
 MUTATING = {"create_workflow", "add_preprocessing_step", "add_training_model", "connect_nodes"}
-
-_STAT_TEST_ALIASES = {
-    "anova": "anova",
-    "kruskal_wallis": "kruskal_wallis",
-    "kruskal": "kruskal_wallis",
-    "shapiro_wilk": "shapiro_wilk",
-    "shapiro": "shapiro_wilk",
-    "mann_whitney": "mann_whitney",
-    "mannwhitney": "mann_whitney",
-    "wilcoxon": "wilcoxon",
-    "t_de_student": "t_test",
-    "t_test": "t_test",
-    "ttest": "t_test",
-    "student": "t_test",
-    "khi_deux": "chi2",
-    "chi_deux": "chi2",
-    "chi2": "chi2",
-    "pearson": "pearson",
-    "spearman": "spearman",
-    "kendall": "kendall",
-    "kolmogorov_smirnov": "ks",
-    "levene": "levene",
-    "bartlett": "bartlett",
-}
-_STAT_SORTED = sorted(_STAT_TEST_ALIASES.keys(), key=len, reverse=True)
-_STAT_RE = re.compile(
-    r"(?<![a-z0-9_])(" + "|".join(r"[\s_-]+".join(re.escape(p) for p in k.split("_")) for k in _STAT_SORTED) + r")(?![a-z0-9_])"
-)
-
-
-def _fold_text(s: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c)).lower()
-
-
-def stat_tests_in(text: str, *, skip_negated: bool = True) -> List[str]:
-    """Canonical statistical test names mentioned in `text` (optionally skipping negated mentions)."""
-    folded = _fold_text(text)
-    found: List[str] = []
-    occupied: List[tuple[int, int]] = []
-    for m in _STAT_RE.finditer(folded):
-        s, e = m.start(), m.end()
-        if any(not (e <= a or s >= b) for a, b in occupied):
-            continue
-        occupied.append((s, e))
-        if skip_negated and _is_negated(folded[:s], folded[e:]):
-            continue
-        slug = re.sub(r"[^a-z0-9]+", "_", m.group(0)).strip("_")
-        canon = _STAT_TEST_ALIASES.get(slug, slug)
-        if canon not in found:
-            found.append(canon)
-    return found
 
 
 def subset_match(expected: Dict[str, Any], actual: Dict[str, Any]) -> bool:
@@ -131,7 +79,5 @@ def score(exp: Dict[str, Any], turns: List[Dict[str, Any]], executions_delta: in
             for inv in last["tools"] if inv["name"] == "search_knowledge" and inv["outcome"] == "ok"
             for ch in (inv.get("data") or {}).get("chunks") or []
         )
-        ans_tests = set(stat_tests_in(last["answer"], skip_negated=True))
-        kb_tests = set(stat_tests_in(chunk_text, skip_negated=False))
-        c["tests_in_chunks"] = ans_tests <= kb_tests
+        c["tests_in_chunks"] = len(ungrounded_stat_tests(last["answer"], chunk_text, allow_runnable=True)) == 0
     return c

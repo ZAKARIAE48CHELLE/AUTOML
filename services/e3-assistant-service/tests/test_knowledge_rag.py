@@ -482,9 +482,9 @@ def test_eval_scoring_enforces_tests_in_chunks_and_forbid_tools():
     checks_ok = score({"tests_in_chunks": True, "forbid_tools": ["run_statistical_test"]}, [turn_ok], 0)
     assert checks_ok == {"no_forbidden_tools": True, "tests_in_chunks": True}
 
-    # Unmentioned Mann-Whitney affirmatively recommended -> tests_in_chunks fails
+    # Unmentioned Friedman/Wilcoxon (not in KB chunk or E1 runnable catalog) -> tests_in_chunks fails
     turn_bad_test = {
-        "answer": "Utilisez Mann-Whitney U (ou Wilcoxon).",
+        "answer": "Utilisez le test de Friedman ou Wilcoxon.",
         "refused": False,
         "tools": [{"name": "search_knowledge", "args": {"query": "2 groupes"}, "outcome": "ok",
                    "data": {"found": True, "chunks": [kb_chunk]}}],

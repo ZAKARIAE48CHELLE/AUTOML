@@ -376,3 +376,129 @@ def grounded_hyperparam_numbers(answer: str, tool_payloads: List[Dict[str, Any]]
         if any(_matches_schema(raw_val, sp)[0] for sp in specs):
             valid_nums.append(clean)
     return valid_nums
+
+
+# ------------------------------------------------------------------ statistical test grounding
+# E1's runnable stat-test catalog (mirrors services/e1-data-service/app/stat_tests.py TESTS
+# and services/e3-assistant-service/app/tools/admin_tools.py BUILT_IN_TESTS).
+RUNNABLE_STAT_TESTS: Set[str] = {
+    "anova",
+    "kruskal_wallis",
+    "t_test",
+    "mann_whitney",
+    "chi2",
+    "pearson",
+    "spearman",
+    "shapiro_wilk",
+    "ks",
+}
+
+_STAT_TEST_ALIASES: Dict[str, str] = {
+    # Runnable in E1 (stat_tests.py TESTS + ALIASES)
+    "anova": "anova",
+    "one_way_anova": "anova",
+    "anova_a_un_facteur": "anova",
+    "anova_a_une_voie": "anova",
+    "analyse_de_variance": "anova",
+    "kruskal_wallis": "kruskal_wallis",
+    "kruskal": "kruskal_wallis",
+    "t_de_student": "t_test",
+    "t_de_welch": "t_test",
+    "test_t_de_welch": "t_test",
+    "test_t_de_student": "t_test",
+    "t_test": "t_test",
+    "ttest": "t_test",
+    "student": "t_test",
+    "welch": "t_test",
+    "mann_whitney_u": "mann_whitney",
+    "mann_whitney": "mann_whitney",
+    "mannwhitney": "mann_whitney",
+    "wilcoxon_mann_whitney": "mann_whitney",
+    "wilcoxon_rank_sum": "mann_whitney",
+    "khi_deux": "chi2",
+    "chi_deux": "chi2",
+    "chi_square": "chi2",
+    "chi_squared": "chi2",
+    "chi2": "chi2",
+    "khi2": "chi2",
+    "pearson": "pearson",
+    "spearman": "spearman",
+    "shapiro_wilk": "shapiro_wilk",
+    "shapiro": "shapiro_wilk",
+    "kolmogorov_smirnov": "ks",
+    # Non-runnable statistical tests (only grounded if returned by search_knowledge)
+    "wilcoxon": "wilcoxon",
+    "levene": "levene",
+    "bartlett": "bartlett",
+    "friedman": "friedman",
+    "mcnemar": "mcnemar",
+    "dunn": "dunn",
+    "tukey": "tukey",
+    "anderson_darling": "anderson_darling",
+    "jarque_bera": "jarque_bera",
+    "durbin_watson": "durbin_watson",
+    "dickey_fuller": "dickey_fuller",
+    "granger": "granger",
+    "kendall": "kendall",
+    "hosmer_lemeshow": "hosmer_lemeshow",
+    "test_de_little": "little_mcar",
+    "mcar_de_little": "little_mcar",
+}
+
+_STAT_SORTED = sorted(_STAT_TEST_ALIASES.keys(), key=lambda s: (-len(s), s))
+_STAT_TEST_RE = re.compile(
+    r"(?<![a-z0-9_])(" + "|".join(_alias_pattern(k) for k in _STAT_SORTED) + r")(?![a-z0-9_])"
+)
+
+
+def normalize_stat_test_name(name: str) -> str:
+    s = _slug(name)
+    return _STAT_TEST_ALIASES.get(s, s)
+
+
+def stat_tests_in(text: str, *, skip_negated: bool = True) -> List[str]:
+    """Canonical statistical test names mentioned in `text` (negation-safe)."""
+    if not text:
+        return []
+    folded = _fold(text)
+    found: List[str] = []
+    occupied: List[Tuple[int, int]] = []
+    for m in _STAT_TEST_RE.finditer(folded):
+        s, e = m.start(), m.end()
+        if any(not (e <= a or s >= b) for a, b in occupied):
+            continue
+        occupied.append((s, e))
+        if skip_negated and _is_negated(folded[:s], folded[e:]):
+            continue
+        canon = normalize_stat_test_name(m.group(0))
+        if canon and canon not in found:
+            found.append(canon)
+    return found
+
+
+def ungrounded_stat_tests(answer: str, chunk_text: str, *, allow_runnable: bool = True) -> List[str]:
+    """Statistical test names affirmatively mentioned in `answer` that appear neither in retrieved
+    `search_knowledge` chunks (this turn) nor in E1's runnable stat-test catalog."""
+    mentioned = stat_tests_in(answer, skip_negated=True)
+    if not mentioned:
+        return []
+    grounded = set(stat_tests_in(chunk_text, skip_negated=False))
+    if allow_runnable:
+        grounded |= RUNNABLE_STAT_TESTS
+    return [t for t in mentioned if t not in grounded]
+
+
+def format_stat_test_fallback(answer: str, bad_tests: List[str]) -> str:
+    """Explain which test(s) are not in the KB and keep only the grounded sentences of `answer`."""
+    bad_set = set(bad_tests)
+    header = " ".join(f"{t} n'est pas dans ma base de connaissances." for t in bad_tests)
+    kept: List[str] = []
+    for line in (answer or "").splitlines():
+        if not line.strip():
+            continue
+        # Split line into sentences so we keep grounded sentences even on the same line
+        parts = re.split(r"(?<=[.!?])\s+", line.strip())
+        good_parts = [p for p in parts if not (set(stat_tests_in(p, skip_negated=True)) & bad_set)]
+        if good_parts:
+            kept.append(" ".join(good_parts))
+    return (header + "\n\n" + "\n".join(kept)) if kept else header

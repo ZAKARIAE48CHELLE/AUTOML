@@ -22,8 +22,9 @@ from pydantic import BaseModel, model_validator
 from . import audit
 from .config import AgentLimits
 from .llm import LLMBudgetExceeded, LLMCancelled, LLMClient, LLMOutputInvalid, Usage, call_structured
-from .model_grounding import (format_grounding_fallback, grounded_hyperparam_numbers, normalize_model_name,
-                              ungrounded_hyperparams, ungrounded_models)
+from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, format_stat_test_fallback,
+                              grounded_hyperparam_numbers, normalize_model_name, stat_tests_in,
+                              ungrounded_hyperparams, ungrounded_models, ungrounded_stat_tests)
 from .tools import Registry, ToolContext, dispatch
 
 FORBIDDEN = ["train_model", "run_execution", "final_test", "promote_model", "export_data", "delete_data",
@@ -218,6 +219,7 @@ class TurnResult:
     hallucinated_ids: List[str] = field(default_factory=list)
     hallucinated_models: List[str] = field(default_factory=list)
     hallucinated_params: List[str] = field(default_factory=list)
+    hallucinated_tests: List[str] = field(default_factory=list)
     invocations: List[Dict[str, Any]] = field(default_factory=list)
     evidence: List[Dict[str, str]] = field(default_factory=list)
     refs: Dict[str, str] = field(default_factory=dict)
@@ -365,6 +367,27 @@ class Agent:
                     self._fallback(res)
                     res.answer = (format_grounding_fallback(bad_models, bad_params)
                                   + ("\n\n" + res.answer if res.evidence else ""))
+                    break
+                # Statistical test names must come from search_knowledge chunks this turn or E1's runnable catalog.
+                kb_chunk_text = "\n".join(
+                    f"{ch.get('name', '')}\n{ch.get('excerpt', '')}"
+                    for p in tool_payloads if isinstance(p, dict)
+                    for ch in (p.get("chunks") or []) if isinstance(ch, dict)
+                )
+                bad_tests = ungrounded_stat_tests(answer, kb_chunk_text, allow_runnable=True)
+                if bad_tests and grounding_repairs < self.limits.max_repairs:
+                    grounding_repairs += 1
+                    res.hallucinated_tests = bad_tests
+                    msgs.append({"role": "user", "content": f"Ces tests statistiques ne figurent ni dans les extraits "
+                                                            f"de la base de connaissances ni dans les tests exécutables "
+                                                            f"d'E1 : {', '.join(bad_tests)}. Retire-les ou dis qu'ils ne "
+                                                            "sont pas dans la base de connaissances."})
+                    continue
+                if bad_tests:
+                    res.hallucinated_tests = bad_tests
+                    res.fallback_used = True
+                    res.grounded = True
+                    res.answer = format_stat_test_fallback(answer, bad_tests)
                     break
                 # numbers may come from this turn's tools, earlier verified answers, or valid in-range catalog hyperparams
                 past = [m.get("content", "") for m in (history or [])][-HISTORY_MESSAGES:] + [references or ""]
