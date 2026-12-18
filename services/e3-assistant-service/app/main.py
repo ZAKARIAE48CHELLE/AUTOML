@@ -3,6 +3,7 @@ import json
 import os
 import logging
 import unicodedata
+import threading
 import uuid
 
 import httpx
@@ -16,6 +17,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import audit, goal_parser
+from .memory import EMBED_MODEL, Memory, MessageEmbeddingModel, ollama_embedder, references_block
 from .agent import HISTORY_MESSAGES, Agent
 from .clients import ServiceClients, ServiceError
 from .database import check_db_health, get_db, init_db
@@ -33,6 +35,12 @@ from .schemas import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    # embed messages saved before the memory existed (best effort, off the request path)
+    # (long timeout: the first call cold-loads the embedding model; the request path keeps a short one)
+    if MEMORY.embedder is not None:
+        slow = Memory(ollama_embedder(timeout=120.0))
+        threading.Thread(target=lambda: logger.info(f"memory backfill: {slow.backfill(_history_entry)} messages"),
+                         daemon=True).start()
     yield
 
 from .contracts import _DIR as CONTRACTS_DIR, contracts
@@ -99,6 +107,8 @@ def project_mode(db: Session, project_id: Optional[str]) -> str:
 # LLM agent (Ollama by default; LLM_PROVIDER=fake|replay|ollama)
 # -------------------------------------------------------------
 LLM = build_llm()
+# Conversation memory (embeddings): off with the fake LLM (tests) or EMBED_MODEL=off.
+MEMORY = Memory(ollama_embedder() if LLM.provider != "fake" and EMBED_MODEL != "off" else None)
 REGISTRY = build_registry()
 AGENT = Agent(LLM, REGISTRY)
 CLIENTS = ServiceClients()
@@ -258,6 +268,7 @@ def rename_conversation(conversation_id: str, user_email: str, req: Conversation
 def delete_conversation(conversation_id: str, user_email: str, db: Session = Depends(get_db)):
     conv = _owned_conversation(db, conversation_id, user_email)
     db.query(MessageModel).filter(MessageModel.conversation_id == conv.id).delete()
+    db.query(MessageEmbeddingModel).filter(MessageEmbeddingModel.conversation_id == conv.id).delete()  # not retrievable any more
     db.query(ProposalModel).filter(ProposalModel.conversation_id == conv.id).delete()
     db.delete(conv)
     db.commit()
@@ -301,8 +312,9 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
         .order_by(MessageModel.created_at.desc()).limit(HISTORY_MESSAGES).all() if conv else []
     db.rollback()   # end the read transaction before the (long) agent turn
     history = [_history_entry(m) for m in reversed(recent)]
+    refs = MEMORY.retrieve(req.message, req.project_id, req.user_email, exclude_ids=[m.id for m in recent])
     try:
-        turn = AGENT.run(req.message, ctx, history,
+        turn = AGENT.run(req.message, ctx, history, references=references_block(refs),
                          should_stop=(lambda: req.client_turn_id in CANCELLED_TURNS) if req.client_turn_id else None)
     except LLMUnavailable as e:
         raise HTTPException(status_code=503, detail={"code": e.code, "message": str(e),
@@ -339,6 +351,9 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
                                         "proposed_actions": [a.model_dump() for a in (a_msg.proposed_actions or [])],
                                         "simulated": a_msg.simulated}))
     db.commit()
+    saved = db.query(MessageModel).filter(MessageModel.id.in_((u_msg.id, a_msg.id))).all()
+    MEMORY.index([{"message_id": m.id, "conversation_id": conv.id, "project_id": req.project_id,
+                   "user_email": req.user_email, "role": m.role, "text": _history_entry(m)["content"]} for m in saved])
 
     return ChatMessageResponse(user_message=u_msg, reply=a_msg, conversation_id=conv.id)
 

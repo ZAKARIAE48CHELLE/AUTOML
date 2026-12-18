@@ -219,7 +219,7 @@ class Agent:
                              ex=ctx.execution_id or "aucune")
 
     def run(self, user_text: str, ctx: ToolContext, history: Optional[List[Dict[str, str]]] = None,
-            should_stop: Optional[Callable[[], bool]] = None) -> TurnResult:
+            should_stop: Optional[Callable[[], bool]] = None, references: Optional[str] = None) -> TurnResult:
         """`should_stop` is polled between steps and during generation: True raises LLMCancelled (nothing is kept)."""
         def checkpoint() -> None:
             if should_stop and should_stop():
@@ -230,8 +230,10 @@ class Agent:
         # What the user actually said (this turn + earlier user turns): tools use it to refuse unconfirmed guesses.
         ctx.user_text = "\n".join([m["content"] for m in (history or []) if m.get("role") == "user"] + [user_text])
         usage = Usage(max_calls=self.limits.max_llm_calls, max_tokens=self.limits.max_tokens_turn)
-        msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt(ctx)}, *(history or [])[-HISTORY_MESSAGES:],
-                                      {"role": "user", "content": user_text}]
+        # `references`: older messages retrieved by similarity (app/memory.py), a delimited DATA block
+        msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt(ctx)},
+                                      *([{"role": "system", "content": references}] if references else []),
+                                      *(history or [])[-HISTORY_MESSAGES:], {"role": "user", "content": user_text}]
         res = TurnResult(turn_id=ctx.turn_id, answer="", grounded=True)
         corpus: List[str] = []
         grounding_repairs = 0
@@ -294,7 +296,7 @@ class Agent:
                         "Approuvez le plan dans le Studio puis redemandez-la, ou lancez-la vous-même.", True, True)
                     break
                 # numbers may come from this turn's tools, or from earlier verified answers/facts of the conversation
-                past = [m.get("content", "") for m in (history or [])][-HISTORY_MESSAGES:]
+                past = [m.get("content", "") for m in (history or [])][-HISTORY_MESSAGES:] + [references or ""]
                 bad = ungrounded_numbers(answer, "\n".join(corpus + past), user_text)
                 if bad and grounding_repairs < self.limits.max_repairs:
                     grounding_repairs += 1
@@ -307,7 +309,7 @@ class Agent:
                     self._fallback(res)
                     break
                 # IDs must come from a tool result (this turn), the conversation, or the page context.
-                known = "\n".join(corpus + [m.get("content", "") for m in (history or [])] + [
+                known = "\n".join(corpus + [m.get("content", "") for m in (history or [])] + [references or ""] + [
                     ctx.user_text, ctx.project_id or "", ctx.dataset_version_id or "", ctx.workflow_id or "",
                     ctx.execution_id or "", " ".join(self.registry.names()), json.dumps(res.refs)])
                 bad_ids = ungrounded_ids(answer, known)
