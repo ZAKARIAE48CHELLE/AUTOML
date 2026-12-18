@@ -12,10 +12,11 @@ This folder records what was done in the Claude Code sessions on this repo from 
 | 4 | [04-assistant-ux.md](04-assistant-ux.md) | Dec 4 to 8 | Markdown answers, conversations saved per user and per project, an Antigravity-style sidebar with rename and search, a Stop button that really cancels the LLM, and explanations written by the agent from real data (`0bbe1b0`). |
 | 5 | [05-preprocessing-admin-tools.md](05-preprocessing-admin-tools.md) | Dec 8 | Statistical tests in E1 (scipy, 9 tests), 28 E3 tools covering preprocessing and the admin catalog, knowledge docs, safety checks on components, and fixes for the mascot taking over messages and for invented test IDs. |
 | 6 | [06-integration.md](06-integration.md) | Dec 4 to 18 | Branch merges and rebuilds, the `DATA_NOT_STORED` diagnosis, an Actions column on 7 tables, `stop.ps1` (`a270d9c`), and the Dec 18 branch check (nothing new; the `job_id` issue is fixed). |
+| 7 | [07-conversation-memory.md](07-conversation-memory.md) | Dec 18 | Message embeddings (Ollama `nomic-embed-text`, vectors in a JSON column) so the assistant retrieves earlier messages of the same user and project as marked data references; threshold 0.65, fallback without Ollama, backfill of 69 messages, recall across conversations checked live (`8421f16`). |
 
 ## Key commits
 
-`26746fb` first courtish merge · `b732806` E3 LLM agent · `a6a2ad3` courtish + yasmine, `main` · `e91f578` Correction/ · `16e68ab` admin-section merge · `0bbe1b0` E3 UX · `39ab70e` AutoML lab · `0df8e58` courtish (13 commits) · `f3cde71` preprocessing, statistical tests and admin tools · `467723a` RowActions and pending changes · `a270d9c` stop.ps1 (current `zakariae` = `main`).
+`26746fb` first courtish merge · `b732806` E3 LLM agent · `a6a2ad3` courtish + yasmine, `main` · `e91f578` Correction/ · `16e68ab` admin-section merge · `0bbe1b0` E3 UX · `39ab70e` AutoML lab · `0df8e58` courtish (13 commits) · `f3cde71` preprocessing, statistical tests and admin tools · `467723a` RowActions and pending changes · `a270d9c` stop.ps1 · `f765375` Auto mode, audit, goal parsing · `8421f16` conversation memory.
 
 ## Current state and open items against the `Correction/` specs
 
