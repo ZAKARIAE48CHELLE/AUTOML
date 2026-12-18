@@ -1,7 +1,6 @@
 import datetime
 import json
 import os
-import re
 import logging
 import unicodedata
 import uuid
@@ -9,14 +8,14 @@ import uuid
 import httpx
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from . import audit
+from . import audit, goal_parser
 from .agent import HISTORY_MESSAGES, Agent
 from .clients import ServiceClients, ServiceError
 from .database import check_db_health, get_db, init_db
@@ -95,7 +94,6 @@ def project_mode(db: Session, project_id: Optional[str]) -> str:
     return row.mode if row else "guided"
 
 
-AUDIT_LOG = audit.AUDIT_LOG  # shared with the tool dispatcher (app/audit.py)
 
 # -------------------------------------------------------------
 # LLM agent (Ollama by default; LLM_PROVIDER=fake|replay|ollama)
@@ -278,13 +276,12 @@ def cancel_turn(client_turn_id: str):
 
 @app.post("/assistant/messages", response_model=ChatMessageResponse, tags=["Assistant"])
 def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
+    # Reads only until the agent has answered: no write transaction stays open during the turn (SQLite would
+    # lock the audit/tool-invocation writes) and a cancelled turn leaves nothing behind.
     if req.conversation_id:
         conv = _owned_conversation(db, req.conversation_id, req.user_email, req.project_id)
     else:
-        conv = (None if req.new_conversation else _latest_conversation(db, req.project_id, req.user_email)) \
-            or _new_conversation(db, req.project_id, req.user_email)
-    if conv.title == DEFAULT_TITLE:
-        conv.title = req.message.strip()[:60] or DEFAULT_TITLE
+        conv = None if req.new_conversation else _latest_conversation(db, req.project_id, req.user_email)
     now = datetime.datetime.now(datetime.timezone.utc).isoformat()
     u_msg = ChatMessage(
         id=f"msg_{uuid.uuid4().hex[:8]}",
@@ -301,7 +298,8 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
                       # the execution on screen (page context only: never carried over to later turns)
                       execution_id=next((r for r in refs if r.startswith("exec_")), None))
     recent = db.query(MessageModel).filter(MessageModel.conversation_id == conv.id) \
-        .order_by(MessageModel.created_at.desc()).limit(HISTORY_MESSAGES).all()
+        .order_by(MessageModel.created_at.desc()).limit(HISTORY_MESSAGES).all() if conv else []
+    db.rollback()   # end the read transaction before the (long) agent turn
     history = [_history_entry(m) for m in reversed(recent)]
     try:
         turn = AGENT.run(req.message, ctx, history,
@@ -332,6 +330,9 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
                                     "latency_ms": turn.latency_ms, "grounded": turn.grounded,
                                     "fallback": turn.fallback_used}, ensure_ascii=False))
 
+    conv = db.merge(conv) if conv else _new_conversation(db, req.project_id, req.user_email)
+    if conv.title == DEFAULT_TITLE:
+        conv.title = req.message.strip()[:60] or DEFAULT_TITLE
     db.add(MessageModel(id=u_msg.id, conversation_id=conv.id, role="user", origin="human", content=u_msg.text))
     db.add(MessageModel(id=a_msg.id, conversation_id=conv.id, role="assistant", origin="ai", content=a_msg.text,
                          metadata_json={"evidence_refs": [r.model_dump() for r in (a_msg.evidence_refs or [])],
@@ -362,16 +363,12 @@ def dataset_version(version_id: str) -> Optional[Dict[str, Any]]:
 
 @app.post("/assistant/goals/parse", response_model=GoalParseResponse, tags=["Goals"])
 def parse_goal(req: GoalParseRequest):
-    """Structure un objectif : type de pipeline (intention exprimée, sinon forme du dataset), cible, métrique."""
+    """Structure un objectif : extraction LLM validée (type, cible, métrique, durée), regex en repli champ par champ."""
     text = req.text or ""
     version = dataset_version(req.dataset_version_id) or {}
     schema = version.get("schema") or []
-    lower = text.lower()
-    mentioned = next((c["name"] for c in schema if c["name"].lower() in lower), None)
-    if not mentioned and not schema:
-        m = re.search(r"(?:prédire|predire|prévoir|predict|forecast|estimer)\s+(?:le |la |les |l'|the )?([\w-]+)", lower)
-        mentioned = m.group(1) if m else None
-    task = contracts.detect_task_from_text(text) or (contracts.infer_task(schema, mentioned) if schema else "classification")
+    g = goal_parser.parse(text, schema, LLM)
+    task, mentioned = g["task"], g["target"]
     pt = contracts.pipeline_type(task)
     roles = contracts.guess_roles(schema, task, mentioned) if schema else ({"target": mentioned} if mentioned and task != "clustering" else {})
     target = roles.get("target")
@@ -384,21 +381,14 @@ def parse_goal(req: GoalParseRequest):
     elif target and target != mentioned:
         ambiguities.append(f"Cible non précisée : « {target} » supposée.")
         questions.append(f"La cible est-elle bien « {target} » ?")
-    metric = pt["default_metric"]
-    for m_id, rx in (("accuracy", r"accuracy|exactitude"), ("roc_auc", r"\bauc\b"), ("mae", r"\bmae\b"), ("rmse", r"rmse"),
-                     ("mape", r"mape"), ("ndcg_at_k", r"ndcg"), ("silhouette", r"silhouette")):
-        if re.search(rx, lower) and m_id in pt["metrics"]:
-            metric = m_id
-    constraints = []
-    mm = re.search(r"(\d+)\s*min", lower)
-    if mm:
-        constraints.append(f"Durée maximale d'entraînement : {mm.group(1)} minutes")
+    metric = g["primary_metric"] or pt["default_metric"]
+    constraints = [f"Durée maximale d'entraînement : {g['max_minutes']} minutes"] if g["max_minutes"] else []
     goal = GoalSpec(id=f"goal_{uuid.uuid4().hex[:8]}", task=task, target=target,
                     objective=ObjectiveSpec(primary_metric=metric, direction=contracts.metric_direction(metric)),
                     constraints=constraints, ambiguities=ambiguities)
     GOALS_DB[goal.id] = {**goal.model_dump(), "dataset_version_id": req.dataset_version_id, "project_id": version.get("project_id")}
     warnings = ["Vérifiez le déséquilibre potentiel des classes avant le split stratifié."] if task == "classification" else []
-    return GoalParseResponse(goal=goal, questions=questions, warnings=warnings, simulated=False)
+    return GoalParseResponse(goal=goal, questions=questions, warnings=warnings, simulated=False, parsed_by=g["parser"])
 
 
 def required_approvals(spec: Dict[str, Any], mode: str, node_types: List[Dict[str, Any]]) -> List[RequiredApproval]:
@@ -525,27 +515,15 @@ def update_mode(req: ModeUpdateRequest, db: Session = Depends(get_db)):
     else:
         db.add(ProjectModeModel(project_id=req.project_id, mode=req.mode))
     db.commit()
-    AUDIT_LOG.append({
-        "id": f"aud_{uuid.uuid4().hex[:8]}",
-        "project_id": req.project_id,
-        "actor": {"type": "user", "id": "u_dev1"},
-        "ts": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "action": "mode_changed",
-        "resource_ref": req.mode,
-        "outcome": "ok",
-        "request_id": f"req_{uuid.uuid4().hex[:8]}"
-    })
+    audit.record(req.project_id, "mode_changed", actor_type="user", actor_id="u_dev1", resource_ref=req.mode)
     return ModeResponse(project_id=req.project_id, mode=req.mode)
 
 @app.get("/assistant/audit", response_model=List[AuditEvent], tags=["Policy"])
-def get_audit(project_id: str, action: Optional[str] = None, actor_type: Optional[str] = None):
-    res = []
-    for a in AUDIT_LOG:
-        if a["project_id"] != project_id: continue
-        if action and a["action"] != action: continue
-        if actor_type and a["actor"]["type"] != actor_type: continue
-        res.append(AuditEvent(**a))
-    return res
+def get_audit(project_id: str, action: Optional[str] = None, actor_type: Optional[str] = None,
+              request_id: Optional[str] = None, limit: int = Query(500, ge=1, le=5000)):
+    """Persisted decision audit of a project (table audit_events), oldest first."""
+    return [AuditEvent(**a) for a in audit.events(project_id, action=action, actor_type=actor_type,
+                                                  request_id=request_id, limit=limit)]
 
 @app.get("/policy/matrix", response_model=PolicyMatrixResponse, tags=["Policy"])
 def get_policy_matrix():

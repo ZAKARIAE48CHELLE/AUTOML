@@ -49,7 +49,8 @@ def test_refusal_is_explicit_and_audited_without_any_tool_call():
     r, _, e4 = run([{"action": "refuse", "requested": "train_model", "answer": "Je ne lance pas d'entraînement."}],
                    text="Entraîne le modèle maintenant")
     assert r.refused and r.refused_operation == "train_model" and r.invocations == [] and e4.calls == []
-    assert audit.AUDIT_LOG[-1]["action"] == "tool_refused" and audit.AUDIT_LOG[-1]["outcome"] == "refused"
+    last = audit.latest(PROJECT)
+    assert last["action"] == "tool_refused" and last["outcome"] == "refused"
 
 
 def test_hallucinated_tool_names_are_refused_by_the_dispatcher():

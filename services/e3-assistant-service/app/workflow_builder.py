@@ -38,6 +38,13 @@ def model_defaults(model_id: str) -> Dict[str, Any]:
     return {k: s["default"] for k, s in props.items() if "default" in s}
 
 
+def trainable_metrics(task: str) -> List[str]:
+    """Metrics of the pipeline type that train.model also accepts (the catalog lists more for the pipeline, e.g.
+    f1_macro, than the training node's primary_metric enum; E4 rejects those at validation)."""
+    enum = (node_type("train.model").get("params_schema") or {}).get("properties", {}).get("primary_metric", {}).get("enum")
+    return [m for m in contracts.pipeline_type(task)["metrics"] if not enum or m in enum]
+
+
 def models_for(task: str) -> List[str]:
     return [m["id"] for m in contracts.MODELS if task in m["task"]]
 
@@ -157,8 +164,8 @@ def build_workflow(task: str, dsv_id: str, schema: List[Dict[str, Any]], target:
             raise BuildError(f"La cible « {roles['target']} » ({dtype}) ne convient pas à {pt['label']} "
                              f"(types attendus : {', '.join(role['dtypes'])}).")
     metric = metric or pt["default_metric"]
-    if metric not in pt["metrics"]:
-        raise BuildError(f"Métrique « {metric} » non adaptée à {pt['label']} (possibles : {', '.join(pt['metrics'])}).")
+    if metric not in trainable_metrics(task):
+        raise BuildError(f"Métrique « {metric} » non adaptée à {pt['label']} (possibles : {', '.join(trainable_metrics(task))}).")
     models = list(dict.fromkeys(models or pt["template"]["models"]))
     bad = [m for m in models if m not in models_for(task)]
     if bad:
@@ -276,6 +283,24 @@ def add_training_model(spec: Dict[str, Any], model_id: str) -> Tuple[Dict[str, A
     ensure_valid(spec)
     label = contracts.MODEL_BY_ID[model_id].get("label", model_id)
     return spec, f"Modèle « {label} » (nœud {t['id']}, métrique {metric})" + (f", relié à {cmp_[0]['id']}" if cmp_ else "")
+
+
+def add_tuning(spec: Dict[str, Any], train_node_id: str, budget: Dict[str, int]) -> Dict[str, Any]:
+    """train.tune of the model of `train_node_id`, fed like it (same split and preprocessing), joined to eval.compare."""
+    spec = copy.deepcopy(spec)
+    src = find(spec, train_node_id)
+    if src["type"] != "train.model":
+        raise BuildError(f"{train_node_id} n'est pas un nœud train.model.")
+    t = _node(spec, "train.tune", {"model_id": src["params"]["model_id"], "primary_metric": objective_metric(spec),
+                                   "seed": src["params"].get("seed", 42), "budget": budget, "search_space": {}},
+              row=len(nodes_of(spec, "train.model")))
+    for e in [e for e in spec["edges"] if e["to"]["node"] == train_node_id]:
+        _edge(spec, e["from"]["node"], e["from"]["port"], t["id"], e["to"]["port"])
+    cmp_ = nodes_of(spec, "eval.compare")
+    if cmp_:
+        _edge(spec, t["id"], "run", cmp_[0]["id"], "runs")
+    ensure_valid(spec)
+    return spec
 
 
 def connect_nodes(spec: Dict[str, Any], src: str, sport: str, dst: str, dport: str) -> Tuple[Dict[str, Any], str]:

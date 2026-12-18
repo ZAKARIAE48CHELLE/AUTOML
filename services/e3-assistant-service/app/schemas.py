@@ -84,6 +84,7 @@ class GoalParseResponse(BaseModel):
     questions: List[str] = []
     warnings: List[str] = []
     simulated: bool = False
+    parsed_by: Literal["llm", "regex"] = "regex"   # which parser decided (LLM fields are validated first)
 
 class RequiredApproval(BaseModel):
     operation_class: OpClass

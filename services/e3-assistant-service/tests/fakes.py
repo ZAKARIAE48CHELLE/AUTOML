@@ -5,6 +5,7 @@ The fake E4 stores workflows/versions like the real one and validates with the s
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import re
@@ -15,6 +16,7 @@ import httpx
 
 from app.clients import ServiceClients
 from app.contracts import contracts
+from app.policy import policy
 
 PROJECT = "p_test"
 OTHER = "p_other"
@@ -62,8 +64,8 @@ def _json(data: Any, status: int = 200) -> httpx.Response:
     return httpx.Response(status, json=data)
 
 
-def _err(status: int, code: str, message: str) -> httpx.Response:
-    return httpx.Response(status, json={"code": code, "message": message, "details": None, "request_id": "req_test"})
+def _err(status: int, code: str, message: str, details: Any = None) -> httpx.Response:
+    return httpx.Response(status, json={"code": code, "message": message, "details": details, "request_id": "req_test"})
 
 
 class FakeE1:
@@ -197,6 +199,42 @@ class FakeE4:
         self.executions: Dict[str, Dict[str, Any]] = {}
         self.calls: List[str] = []
         self.approvals: List[Dict[str, Any]] = []
+        self.mode = "guided"          # project mode E4 reads from E3 (set by the Auto-mode tests)
+        self.idem: Dict[str, str] = {}
+
+    def lineage(self, v_id: str) -> List[str]:
+        out = []
+        while v_id:
+            out.append(v_id)
+            v_id = self.versions[v_id].get("parent_version_id")
+        return out
+
+    def execute(self, body: Dict[str, Any], key: str) -> httpx.Response:
+        """E4 rule D2 with the shared policy: refuse unless the approvals cover this content_hash and budget."""
+        if key in self.idem:
+            return _json(self.executions[self.idem[key]], 202)
+        v = self.versions[body["workflow_version_id"]]
+        chosen = [a for a in self.approvals if a["id"] in body["approval_ids"]]
+        lin = self.lineage(v["id"])
+        catalog = {n["type"]: n for n in contracts.NODE_TYPES}
+        missing = policy.missing_requirements(v["spec"], self.mode, chosen, v["content_hash"],
+                                              lambda a: a["workflow_version_id"] in lin, catalog)
+        if missing:
+            return _err(403, "APPROVAL_REQUIRED", "Approbations manquantes ou invalides pour ce content_hash.",
+                        {"missing": [{k: m[k] for k in ("operation_class", "node_ids", "kind")} for m in missing]})
+        ex = f"exec_{uuid.uuid4().hex[:6]}"
+        trains = [n for n in v["spec"]["nodes"] if n["type"] in ("train.model", "train.tune")]
+        runs = []
+        for n in v["spec"]["nodes"]:
+            refs = [{"port": "run", "ref": f"run_{n['id']}"}] if n in trains else []
+            if n["type"] == "eval.compare":   # the last model wins the fake leaderboard
+                refs = [{"port": "board", "ref": "lb_1"}, {"port": "best", "ref": f"run_{trains[-1]['id']}"}]
+            runs.append({"node_id": n["id"], "node_type": n["type"], "status": "succeeded", "result_refs": refs})
+        self.executions[ex] = {"id": ex, "workflow_id": v["workflow_id"], "workflow_version_id": v["id"], "status": "succeeded",
+                               "created_at": datetime.datetime.now().isoformat(), "approval_ids": body["approval_ids"],
+                               "reuse_from": body.get("reuse_from_execution_id"), "node_runs": runs}
+        self.idem[key] = ex
+        return _json(self.executions[ex], 202)
 
     @staticmethod
     def chash(spec: Dict[str, Any]) -> str:
@@ -243,10 +281,18 @@ class FakeE4:
                                                  origin="ai", goal_id=body.get("goal_id"))
             body = {"project_id": body["project_id"], "name": body.get("name") or "Plan", "spec": spec, "origin": "ai"}
             p = "/workflows"
+        if p == "/approvals" and req.method == "GET":
+            return _json(self.approvals)
+        if p == "/executions" and req.method == "POST":
+            return self.execute(body, req.headers.get("Idempotency-Key", ""))
         if p == "/approvals" and req.method == "POST":
             if "L3" in body["operation_classes"] and body.get("method") != "explicit_click":
                 return _err(403, "L3_REQUIRES_CLICK", "Une approbation L3 exige un clic explicite.")
-            a = {"id": f"apr_{uuid.uuid4().hex[:6]}", **body}
+            v = self.versions.get(body["workflow_version_id"], {})
+            future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1)).isoformat()
+            a = {"id": f"apr_{uuid.uuid4().hex[:6]}", "status": "active", "expires_at": future,
+                 "content_hash": v.get("content_hash"), "project_id": self.workflows.get(v.get("workflow_id"), {}).get("project_id"),
+                 "scope": body.get("scope") or ("lineage" if self.mode == "auto" else "version"), **body}
             self.approvals.append(a)
             return _json(a, 201)
         if p == "/workflows" and req.method == "POST":

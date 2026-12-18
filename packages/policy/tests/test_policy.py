@@ -92,3 +92,17 @@ def test_matrix_matches_the_contracts_file_the_web_reads():
     c = json.loads((ROOT.parent / "contracts" / "policy.json").read_text(encoding="utf-8"))
     assert tuple(c["modes"]) == P.MODES and tuple(x["id"] for x in c["classes"]) == P.CLASSES
     assert {r["cls"]: {m: r[m] for m in P.MODES} for r in c["matrix"]} == P.MATRIX
+
+
+def test_assistant_may_request_execution_only_in_auto_and_within_the_run_caps():
+    assert P.assistant_may_request_execution("auto", 0, 0).allowed
+    for mode in ("guided", "expert", "nope"):
+        assert not P.assistant_may_request_execution(mode, 0, 0).allowed
+    assert not P.assistant_may_request_execution("auto", P.AUTO_RUN_CAPS["per_turn"], 0).allowed
+    d = P.assistant_may_request_execution("auto", 0, P.AUTO_RUN_CAPS["per_day"])
+    assert not d.allowed and "24 h" in d.reason
+
+
+def test_auto_defaults_stay_within_the_budget_caps():
+    assert all(P.AUTO_TUNE_BUDGET[k] <= P.BUDGET_CAPS[k] for k in P.AUTO_TUNE_BUDGET)
+    assert P.AUTO_PORTFOLIO_SIZE <= P.BUDGET_CAPS["models"]

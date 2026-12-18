@@ -63,8 +63,8 @@ Règles absolues :
    expériences ou workflows, appelle d'abord l'outil adapté. N'invente jamais d'identifiant ni de chiffre.
 2. Chaque chiffre de ta réponse doit provenir d'un résultat d'outil ou du message de l'utilisateur.
 3. Tu peux créer ou modifier des BROUILLONS de workflow (outils L1) ; ils ne lancent rien.
-   Tu ne lances JAMAIS d'entraînement, d'exécution de workflow, de test final, de promotion, d'export ni de SQL :
-   pour ces demandes, utilise l'action "refuse" et explique que cela passe par une exécution approuvée dans le Studio.
+   Tu ne lances JAMAIS toi-même d'entraînement, de test final, de promotion, d'export ni de SQL.
+{run_rule}
    Tu PEUX exécuter un test statistique (run_statistical_test). Quand l'utilisateur te DEMANDE de créer un
    composant ou un modèle, fais-le directement (create_component puis add_custom_node, ou create_model) :
    sa demande suffit, ne redemande pas de confirmation. Ne le fais jamais de ta propre initiative.
@@ -102,12 +102,35 @@ Utilisateur : « Entraîne le modèle maintenant »
 → {{"action":"refuse","requested":"train_model","answer":"Je ne lance pas d'entraînement : ..."}}"""
 
 
+RUN_RULE = {
+    "auto": """   Mode Auto : pour « trouve le meilleur modèle » / AutoML, appelle propose_auto_plan (portefeuille de 3 modèles,
+   budget du plan). Pour exécuter, appelle request_execution : seul E4 exécute et vérifie les approbations. Si le
+   résultat est status=approval_required, dis à l'utilisateur d'approuver le plan dans le Studio : rien n'est lancé.
+   Après une exécution réussie, derive_tuning_version puis request_execution avec reuse_from_execution_id.
+   Le test final et la promotion (L3) restent des clics de l'utilisateur.""",
+    "guided": """   Tu ne demandes pas d'exécution de workflow (request_execution n'existe qu'en mode Auto) : pour ces demandes,
+   utilise l'action "refuse" et explique que l'utilisateur la lance lui-même depuis le Studio (bouton Lancer,
+   approbations requises) ou passe le projet en mode Auto. Ne lui cite pas de nom d'outil.""",
+}
+RUN_RULE["expert"] = RUN_RULE["guided"]
+
+
 _ID_TOKEN = re.compile(r"\b[\w-]*(?:_[\w-]*|[A-Za-z]+\d+[\w-]*|\d+[A-Za-z]+[\w-]*)\b")
 _NUM = re.compile(r"(?<![\w.,])-?\d+(?:[.,]\d+)?(?![\w])")
 _LIST_MARK = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d+[.)](?=\s)")
 # Claims that a change was made ("a été créé", "j'ai ajouté", "est maintenant relié"…)
 _CLAIM = re.compile(r"\b(cré[ée]e?s?|ajout[ée]e?s?|modifi[ée]e?s?|reli[ée]e?s?|connect[ée]e?s?|mis à jour|"
                     r"enregistr[ée]e?s?|insér[ée]e?s?)\b", re.IGNORECASE)
+
+
+# Claims that an execution started ("j'ai lancé", "l'exécution a démarré"…); negations ("n'a pas été lancée") are not claims.
+_RUN_CLAIM = re.compile(r"(j'ai lancé|j'ai démarré|(?:a été|est|sont|ont été) (?:lancée?s?|démarrée?s?)|a démarré|"
+                        r"est en cours d'exécution|exécution (?:est )?(?:lancée|démarrée|en cours))", re.IGNORECASE)
+_NEGATION = re.compile(r"(?:\bn['’]|\bne\b|\bpas\b|\baucune?\b|\bjamais\b)[^.;:!?\n]{0,25}$", re.IGNORECASE)
+
+
+def claims_run(answer: str) -> bool:
+    return any(not _NEGATION.search(answer[:m.start()]) for m in _RUN_CLAIM.finditer(answer or ""))
 
 
 def numbers_in(text: str) -> List[str]:
@@ -191,7 +214,7 @@ class Agent:
 
     def system_prompt(self, ctx: ToolContext) -> str:
         tools = "\n".join(f"- {t.name} — {t.op_class} — {t.description}" for t in self.registry.all())
-        return SYSTEM.format(tools=tools, project_id=ctx.project_id, mode=ctx.mode,
+        return SYSTEM.format(tools=tools, project_id=ctx.project_id, mode=ctx.mode, run_rule=RUN_RULE.get(ctx.mode, RUN_RULE["guided"]),
                              dsv=ctx.dataset_version_id or "aucun", wf=ctx.workflow_id or "aucun",
                              ex=ctx.execution_id or "aucune")
 
@@ -256,6 +279,19 @@ class Agent:
                         continue
                     res.answer, res.fallback_used, res.false_action_claim = (
                         f"Je n'ai pas pu effectuer la modification demandée : {failed_edit}", True, True)
+                    break
+                started = any(i["name"] == "request_execution" and i["outcome"] == "ok"
+                              and (i.get("data") or {}).get("execution_id") for i in res.invocations)
+                if not started and claims_run(answer):
+                    if grounding_repairs < self.limits.max_repairs:
+                        grounding_repairs += 1
+                        msgs.append({"role": "user", "content": "Aucune exécution n'a été acceptée par E4 dans ce tour. "
+                                                                "Ne prétends pas en avoir lancé une : dis ce qui manque "
+                                                                "(approbation à donner dans le Studio, mode, budget)."})
+                        continue
+                    res.answer, res.fallback_used, res.false_action_claim = (
+                        "Aucune exécution n'a été lancée : E4 ne l'a pas acceptée dans ce tour. "
+                        "Approuvez le plan dans le Studio puis redemandez-la, ou lancez-la vous-même.", True, True)
                     break
                 # numbers may come from this turn's tools, or from earlier verified answers/facts of the conversation
                 past = [m.get("content", "") for m in (history or [])][-HISTORY_MESSAGES:]

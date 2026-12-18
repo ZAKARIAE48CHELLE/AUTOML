@@ -16,6 +16,8 @@ def build_registry() -> Registry:
     from .preprocessing_tools import register_preprocessing_tools
     register_preprocessing_tools(reg)
     register_admin_tools(reg)
+    from .auto_tools import register_auto_tools
+    register_auto_tools(reg)
     return reg
 
 

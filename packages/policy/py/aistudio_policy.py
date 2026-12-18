@@ -48,6 +48,26 @@ def assistant_may(op_class: str, mode: str) -> Decision:
     return Decision(False, f"Classe d'opération inconnue « {op_class} ».")
 
 
+# Auto mode (WP09): the assistant may *request* that E4 runs an approved version. E4 stays the only place
+# that executes and checks approvals (D2); these caps bound how often the assistant may ask.
+AUTO_RUN_CAPS = {"per_turn": 1, "per_day": 5}
+# Default budget of a tuning step the assistant adds (within BUDGET_CAPS; E4 checks it against the plan approval).
+AUTO_TUNE_BUDGET = {"trials": 20, "max_minutes": 10}
+AUTO_PORTFOLIO_SIZE = 3
+
+
+def assistant_may_request_execution(mode: str, runs_this_turn: int, runs_today: int) -> Decision:
+    if mode != "auto":
+        return Decision(False, f"Mode {mode} : l'assistant ne demande pas d'exécution ; lancez-la depuis le Studio "
+                               "(seul le mode Auto le permet, et E4 vérifie toujours les approbations).")
+    if runs_this_turn >= AUTO_RUN_CAPS["per_turn"]:
+        return Decision(False, f"Budget atteint : au plus {AUTO_RUN_CAPS['per_turn']} exécution demandée par tour.")
+    if runs_today >= AUTO_RUN_CAPS["per_day"]:
+        return Decision(False, f"Budget atteint : au plus {AUTO_RUN_CAPS['per_day']} exécutions demandées par "
+                               "l'assistant en 24 h pour ce projet ; lancez les suivantes depuis le Studio.")
+    return Decision(True, "Mode Auto : demande d'exécution transmise à E4, qui applique les approbations requises.")
+
+
 # ---- Approvals a workflow version needs before E4 runs it --------------------------------------------
 
 def class_of(node_type: str, catalog: Dict[str, Dict[str, Any]]) -> str:
