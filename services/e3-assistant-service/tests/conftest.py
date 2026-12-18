@@ -25,6 +25,7 @@ _use_e3_app()
 _DB_FILE = SERVICE_DIR / "tests" / ".e3_test.db"
 _DB_FILE.unlink(missing_ok=True)   # fresh database for every test session
 os.environ["DATABASE_URL"] = f"sqlite:///{_DB_FILE.as_posix()}"
+os.environ.setdefault("LLM_PROVIDER", "fake")   # never reach a local Ollama from the tests
 for var in ("E1_SERVICE_URL", "E2_SERVICE_URL", "E4_SERVICE_URL"):
     os.environ.pop(var, None)
 

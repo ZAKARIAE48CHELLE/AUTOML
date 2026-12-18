@@ -1,35 +1,18 @@
-"""What the *assistant itself* may do, per operation class and project mode.
+"""Shared governance policy (packages/policy): the L0–L3 × modes matrix E3 owns and E4 enforces.
 
-This is E3's own gate before any tool call; E4 remains the only enforcement point for executions
-(packages/policy, WP2, will host the full classes × modes matrix used by E4).
-
-- L0 (read) and L1 (light, deterministic: profiling, recommendations, draft workflow versions,
-  validation) are allowed in every mode and always logged. A draft version executes nothing.
-- L2 (training, tuning, registration) and L3 (final test, promotion, data export) are never run by the
-  assistant: they go through an approved execution launched in E4. No such tool is even registered.
+In Docker the folder is mounted read-only at POLICY_DIR; locally the repository copy is used.
+E3 uses `assistant_may` (its own tool gate) and `requirements` (the approvals it announces in proposals).
 """
-from dataclasses import dataclass
-from typing import Literal
+import importlib.util
+import os
+from pathlib import Path
 
-OpClass = Literal["L0", "L1", "L2", "L3"]
-MODES = ("auto", "guided", "expert")
+_DIR = Path(os.getenv("POLICY_DIR") or Path(__file__).resolve().parents[3] / "packages" / "policy")
+_PATH = _DIR / "py" / "aistudio_policy.py"
+if not _PATH.is_file():
+    raise RuntimeError(f"Politique partagée introuvable : {_PATH} (montez packages/policy et définissez POLICY_DIR).")
+_spec = importlib.util.spec_from_file_location("aistudio_policy", _PATH)
+policy = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(policy)
 
-
-@dataclass(frozen=True)
-class Decision:
-    allowed: bool
-    reason: str
-
-
-def assistant_may(op_class: str, mode: str) -> Decision:
-    if mode not in MODES:
-        return Decision(False, f"Mode inconnu « {mode} ».")
-    if op_class == "L0":
-        return Decision(True, "Lecture : libre dans tous les modes.")
-    if op_class == "L1":
-        return Decision(True, f"Calcul léger ou brouillon de workflow : autorisé et journalisé (mode {mode}).")
-    if op_class == "L2":
-        return Decision(False, "Opération coûteuse (L2) : exécution approuvée dans E4 requise, jamais lancée par l'assistant.")
-    if op_class == "L3":
-        return Decision(False, "Action engageante (L3) : approbation individuelle explicite dans E4 requise.")
-    return Decision(False, f"Classe d'opération inconnue « {op_class} ».")
+assistant_may, Decision, MODES = policy.assistant_may, policy.Decision, policy.MODES

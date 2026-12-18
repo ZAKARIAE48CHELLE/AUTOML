@@ -68,6 +68,23 @@ class ProjectModeModel(Base):
     updated_at = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class AuditEventModel(Base):
+    """Decision audit (spec AuditEvent): append-only, read by GET /assistant/audit."""
+    __tablename__ = "audit_events"
+
+    id = Column(String(64), primary_key=True)
+    project_id = Column(String(64), index=True, nullable=False)
+    actor_type = Column(String(16), nullable=False)
+    actor_id = Column(String(128), nullable=False)
+    ts = Column(DateTime, index=True, nullable=False, default=_utcnow)
+    action = Column(String(64), index=True, nullable=False)
+    resource_ref = Column(String(255), nullable=True)
+    outcome = Column(String(16), nullable=False, default="ok")
+    reason = Column(Text, nullable=True)
+    approval_id = Column(String(64), nullable=True)
+    request_id = Column(String(64), index=True, nullable=False)
+
+
 class PlanProposalRecord(Base):
     """PlanProposal served by POST/GET /assistant/proposals (the contract body, stored as is)."""
     __tablename__ = "plan_proposals"

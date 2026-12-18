@@ -18,7 +18,7 @@ from .registry import Registry, Tool, ToolContext, ToolResult
 
 SUPERVISED = ("classification", "regression")
 _models = sorted({m["id"] for m in contracts.MODELS if set(m["task"]) & set(SUPERVISED) and not m.get("deep_learning")})
-_metrics = sorted({m for t in SUPERVISED for m in contracts.pipeline_type(t)["metrics"]})
+_metrics = sorted({m for t in SUPERVISED for m in wb.trainable_metrics(t)})
 _steps = sorted({s for t in SUPERVISED for s in contracts.pipeline_type(t)["step_types"]})
 _ports = sorted({p["name"] for n in contracts.NODE_TYPES for p in n["input_ports"] + n["output_ports"]})
 

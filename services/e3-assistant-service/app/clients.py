@@ -38,9 +38,9 @@ class ServiceClients:
         return self._clients[owner]
 
     def call(self, owner: str, method: str, path: str, *, params: Optional[Dict[str, Any]] = None,
-             json: Any = None) -> Any:
+             json: Any = None, headers: Optional[Dict[str, str]] = None) -> Any:
         try:
-            r = self.client(owner).request(method, path, params=params, json=json)
+            r = self.client(owner).request(method, path, params=params, json=json, headers=headers)
         except httpx.HTTPError as e:
             raise ServiceError(owner, 503, "SERVICE_UNREACHABLE", f"{owner} injoignable : {e.__class__.__name__}") from e
         if r.status_code >= 400:
@@ -138,6 +138,16 @@ class ServiceClients:
 
     def create_approval(self, body: Dict[str, Any]) -> Dict[str, Any]:
         return self.call("E4", "POST", "/approvals", json=body)
+
+    def list_approvals(self) -> List[Dict[str, Any]]:
+        return self.call("E4", "GET", "/approvals")
+
+    def create_execution(self, workflow_version_id: str, approval_ids: List[str], *, idempotency_key: str,
+                         reuse_from_execution_id: Optional[str] = None) -> Dict[str, Any]:
+        """E4 is the only executor: it re-checks every approval (policy) and refuses with 403 APPROVAL_REQUIRED."""
+        body = {"workflow_version_id": workflow_version_id, "approval_ids": approval_ids,
+                "reuse_from_execution_id": reuse_from_execution_id}
+        return self.call("E4", "POST", "/executions", json=body, headers={"Idempotency-Key": idempotency_key})
 
     def list_executions(self, workflow_id: str) -> List[Dict[str, Any]]:
         return self.call("E4", "GET", "/executions", params={"workflow_id": workflow_id})

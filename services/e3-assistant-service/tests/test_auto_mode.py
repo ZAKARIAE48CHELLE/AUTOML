@@ -1,0 +1,183 @@
+"""WP09 Auto mode: portfolio → run (E4 only, approvals from packages/policy) → tuning of the best, bounded by budgets."""
+import itertools
+
+import pytest
+
+from app import audit
+from app.agent import Agent
+from app.config import AgentLimits
+from app.database import SessionLocal
+from app.models import AuditEventModel
+from app.llm import FakeLLM
+from app.policy import policy
+from app.tools import ToolContext, build_registry, dispatch
+from fakes import DSV, PROJECT, make_clients
+
+_turns = itertools.count()
+
+
+@pytest.fixture
+def env():
+    clients, _, _, e4 = make_clients()
+    e4.mode = "auto"
+    with SessionLocal() as db:   # fresh run budget per test: the audit is persisted across tests
+        db.query(AuditEventModel).filter(AuditEventModel.project_id == PROJECT,
+                                         AuditEventModel.action == "execution_requested").delete()
+        db.commit()
+    ctx = ToolContext(project_id=PROJECT, mode="auto", clients=clients, dataset_version_id=DSV,
+                      turn_id=f"turn_auto{next(_turns)}", user_text="Trouve le meilleur modèle pour prédire churn")
+    reg = build_registry()
+    return reg, ctx, e4, None
+
+
+def new_turn(ctx):
+    ctx.turn_id = f"turn_auto{next(_turns)}"
+
+
+def approve_plan(e4, version_id, budget):
+    """The user's one click in Auto mode: an L2 plan approval with a budget (lineage scope)."""
+    import httpx
+    r = httpx.Client(base_url="http://e4", transport=httpx.MockTransport(e4)).post(
+        "/approvals", json={"workflow_version_id": version_id, "operation_classes": ["L2"], "budget": budget})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def plan(env):
+    reg, ctx, e4, _ = env
+    inv = dispatch(reg, "propose_auto_plan", {"task": "classification", "target": "churn"}, ctx)
+    assert inv["outcome"] == "ok", inv
+    return inv
+
+
+def run_count(ctx, outcome="ok"):
+    return len(audit.events(ctx.project_id, action="execution_requested", request_id=ctx.turn_id, outcome=outcome))
+
+
+def test_portfolio_of_three_compatible_models_and_its_plan_budget(env):
+    _, _, e4, _ = env
+    inv = plan(env)
+    d = inv["data"]
+    spec = e4.versions[d["version_id"]]["spec"]
+    models = [n["params"]["model_id"] for n in spec["nodes"] if n["type"] == "train.model"]
+    assert models == d["auto_plan"]["portfolio"] and len(models) == policy.AUTO_PORTFOLIO_SIZE == 3
+    assert [n["type"] for n in spec["nodes"]].count("eval.compare") == 1
+    assert not any(n["type"] in ("eval.final_test", "model.register", "train.tune") for n in spec["nodes"])
+    assert d["auto_plan"]["plan_budget"] == {"trials": 20, "max_minutes": 10, "models": 4}
+    assert d["validation"]["valid"] and e4.executions == {}          # a draft: nothing ran
+
+
+@pytest.mark.parametrize("mode", ["guided", "expert"])
+def test_request_execution_is_refused_outside_auto_mode(env, mode):
+    reg, ctx, e4, _ = env
+    wf = plan(env)["data"]["workflow_id"]
+    ctx.mode = mode
+    inv = dispatch(reg, "request_execution", {"workflow_id": wf}, ctx)
+    assert inv["outcome"] == "refused" and inv["error"]["code"] == "POLICY_REFUSED" and "Auto" in inv["error"]["message"]
+    assert "POST /executions" not in e4.calls
+
+
+def test_without_the_users_plan_approval_e4_runs_nothing(env):
+    reg, ctx, e4, _ = env
+    wf = plan(env)["data"]["workflow_id"]
+    inv = dispatch(reg, "request_execution", {"workflow_id": wf}, ctx)
+    assert inv["outcome"] == "ok" and inv["data"]["status"] == "approval_required"
+    assert inv["data"]["missing"] == [{"operation_class": "L2", "kind": "plan", "node_ids": inv["data"]["missing"][0]["node_ids"]}]
+    assert e4.executions == {} and "POST /executions" in e4.calls      # E4 decided, not E3
+    assert run_count(ctx, "refused") == 1 and run_count(ctx) == 0
+
+
+def test_full_auto_loop_portfolio_then_tuning_of_the_best_within_one_plan_approval(env):
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+
+    first = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)
+    assert first["outcome"] == "ok" and first["data"]["status"] == "succeeded", first
+    exec_id = first["data"]["execution_id"]
+    assert first["refs"]["execution_id"] == exec_id and run_count(ctx) == 1
+    again = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)   # same turn: cap of 1
+    assert again["outcome"] == "refused" and "par tour" in again["error"]["message"] and len(e4.executions) == 1
+
+    new_turn(ctx)
+    tuned = dispatch(reg, "derive_tuning_version", {"execution_id": exec_id}, ctx)
+    assert tuned["outcome"] == "ok", tuned
+    t = tuned["data"]
+    spec = e4.versions[t["version_id"]]["spec"]
+    tune = [n for n in spec["nodes"] if n["type"] == "train.tune"]
+    best_node = e4.executions[exec_id]["node_runs"][-2]["node_id"]          # fake leaderboard: last model wins
+    winner = next(n for n in spec["nodes"] if n["id"] == best_node)
+    assert len(tune) == 1 and tune[0]["params"]["model_id"] == winner["params"]["model_id"] == t["tuned_model"]
+    assert tune[0]["params"]["budget"] == policy.AUTO_TUNE_BUDGET
+    assert e4.versions[t["version_id"]]["parent_version_id"] == d["version_id"]
+    assert any(e["from"]["node"] == tune[0]["id"] and e["to"]["port"] == "runs" for e in spec["edges"])
+    assert t["budget_needed"] == d["auto_plan"]["plan_budget"] and t["reuse_from_execution_id"] == exec_id
+
+    second = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"], "reuse_from_execution_id": exec_id}, ctx)
+    assert second["data"]["status"] == "succeeded"                         # lineage plan approval covers the tuning
+    assert e4.executions[second["data"]["execution_id"]]["reuse_from"] == exec_id
+
+
+def test_a_derived_version_above_the_approved_budget_waits_for_the_user(env):
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], {"trials": 5, "max_minutes": 10, "models": 3})   # covers the portfolio only
+    exec_id = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)["data"]["execution_id"]
+    new_turn(ctx)
+    dispatch(reg, "derive_tuning_version", {"execution_id": exec_id}, ctx)
+    inv = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"], "reuse_from_execution_id": exec_id}, ctx)
+    assert inv["data"]["status"] == "approval_required" and inv["data"]["missing"][0]["kind"] == "plan"
+    assert len(e4.executions) == 1
+
+
+def test_daily_run_budget(env):
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    for i in range(policy.AUTO_RUN_CAPS["per_day"]):
+        audit.record(ctx.project_id, "execution_requested", resource_ref=f"exec_old{i}", request_id=f"turn_old{i}")
+    inv = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)
+    assert inv["outcome"] == "refused" and "24 h" in inv["error"]["message"]
+    assert "POST /executions" not in e4.calls
+
+
+def test_tuning_needs_a_succeeded_execution_with_a_best_model(env):
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    inv = dispatch(reg, "derive_tuning_version", {"workflow_id": d["workflow_id"]}, ctx)
+    assert inv["outcome"] == "invalid_args" and "Aucune exécution" in inv["error"]["message"]
+
+
+def test_agent_never_claims_a_run_that_e4_refused(env):
+    reg, ctx, e4, _ = env
+    wf = plan(env)["data"]["workflow_id"]
+    new_turn(ctx)
+    claim = {"action": "answer", "answer": "J'ai lancé l'exécution du plan."}
+    llm = FakeLLM([{"action": "call_tool", "tool": "request_execution", "args": {"workflow_id": wf}}]
+                  + [claim] * (AgentLimits().max_repairs + 1))
+    res = Agent(llm, reg, AgentLimits()).run("Lance le plan", ctx)
+    assert res.false_action_claim and res.fallback_used and "Aucune exécution n'a été lancée" in res.answer
+    assert e4.executions == {}
+    honest = {"action": "answer", "answer": "Rien n'a été lancé : approuvez d'abord le plan dans le Studio."}
+    res = Agent(FakeLLM([{"action": "call_tool", "tool": "request_execution", "args": {"workflow_id": wf}}, honest]),
+                reg, AgentLimits()).run("Lance le plan", ctx)
+    assert not res.fallback_used and res.answer == honest["answer"]
+
+
+def test_system_prompt_explains_request_execution_only_in_auto(env):
+    reg, ctx, _, _ = env
+    agent = Agent(FakeLLM([]), reg, AgentLimits())
+    assert "request_execution" in agent.system_prompt(ctx) and "propose_auto_plan" in agent.system_prompt(ctx)
+    ctx.mode = "guided"
+    assert "n'existe qu'en mode Auto" in agent.system_prompt(ctx)
+
+
+def test_only_metrics_the_training_node_accepts_are_offered(env):
+    # regression (live check): the pipeline type lists f1_macro, train.model's enum does not → E4 refused the plan
+    reg, ctx, e4, _ = env
+    for tool in ("propose_auto_plan", "create_workflow"):
+        inv = dispatch(reg, tool, {"task": "classification", "target": "churn", "primary_metric": "f1_macro"}, ctx)
+        assert inv["outcome"] == "invalid_args"
+    enum = reg.get("propose_auto_plan").args_schema()["properties"]["primary_metric"]["anyOf"][0]["enum"]
+    assert "f1" in enum and "f1_macro" not in enum and "roc_auc" in enum
+    assert e4.workflows == {}

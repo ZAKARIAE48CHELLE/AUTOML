@@ -204,8 +204,9 @@ def run_statistical_test(a: StatTestArgs, ctx: ToolContext) -> ToolResult:
     declared = admin_catalog.find("tests", a.test_id) if admin_catalog.sync(ctx.clients) else None
     test_id = a.test_id if declared else _builtin(a.test_id)
     body = {k: getattr(a, k) for k in ("value", "group", "x", "y") if getattr(a, k)}
-    if not body and ctx.user_text:   # the model forgot the columns: use the ones the user named
-        named = _columns_from_text(v.get("schema") or [], ctx.user_text.splitlines()[-1] if ctx.user_text else "")
+    if not body and ctx.user_text:   # the model forgot the columns: use the latest user message that names some
+        schema = v.get("schema") or []
+        named = next((n for line in reversed(ctx.user_text.splitlines()) if (n := _columns_from_text(schema, line))), [])
         num = [c["name"] for c in named if c["dtype"] in NUMERIC]
         cat = [c["name"] for c in named if c["dtype"] not in NUMERIC]
         if num:

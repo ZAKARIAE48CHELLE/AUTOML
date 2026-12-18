@@ -119,3 +119,10 @@ def test_upload_size_is_capped(tmp_path, monkeypatch):
         r = c.post("/datasets", files={"file": ("big.csv", big, "text/csv")}, data={"project_id": p})
         assert_api_error(r, 413, "FILE_TOO_LARGE")
         assert not list((tmp_path / "e1_data" / "tmp").glob("*"))  # partial file removed
+
+
+def test_knowledge_endpoint_is_empty_without_tables(tmp_path, monkeypatch):
+    _, c = _setup(tmp_path, monkeypatch)
+    r = c.get("/knowledge/algorithms")
+    assert r.status_code == 200, r.text
+    assert r.json() == []

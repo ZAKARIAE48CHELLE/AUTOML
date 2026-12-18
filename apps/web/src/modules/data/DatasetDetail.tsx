@@ -14,6 +14,7 @@ import { Histogram } from '@/components/charts'
 import { EvidenceList } from '@/components/Evidence'
 import { fmtDate, fmtNum, pct, shortId } from '@/lib/format'
 import { RowActions } from '@/components/RowActions'
+import { mergeTests, showValue } from './testsCatalog'
 
 type Tab = 'preview' | 'profile' | 'splits' | 'prep' | 'tests'
 export function DatasetDetail() {
@@ -37,15 +38,32 @@ export function DatasetDetail() {
     </>)
 }
 
-/** Tests statistiques déclarés par E1 dans le service admin (référence, formules rendues en LaTeX). */
+/** Tests déclarés dans l'admin (formules LaTeX) + base de connaissances E1 (algorithms / test_cases, formules en texte). */
 function TestsTab() {
-  if (!ADMIN.tests.length) return <EmptyState title="Aucun test déclaré" hint="Les tests statistiques se déclarent dans Admin › E1 · Tests." action={<Link to="/admin" className="text-sm font-medium text-brand-700 hover:underline">Ouvrir l'admin</Link>} />
+  const kb = useQuery({ queryKey: ['knowledge-algorithms'], queryFn: dataApi.knowledgeAlgorithms, staleTime: 5 * 60_000 })
+  if (kb.isLoading && !ADMIN.tests.length) return <Spinner />
+  const entries = mergeTests(ADMIN.tests, kb.data ?? [])
+  if (!entries.length) return <>{kb.error && <ErrorBanner error={kb.error} />}<EmptyState title="Aucun test déclaré" hint="Les tests statistiques se déclarent dans Admin › E1 · Tests." action={<Link to="/admin" className="text-sm font-medium text-brand-700 hover:underline">Ouvrir l'admin</Link>} /></>
+  const tag = 'ml-2 rounded px-1.5 py-0.5 text-[10px] font-medium'
   return (
-    <div className="grid gap-3 md:grid-cols-2">{ADMIN.tests.map((t) => (
-      <Card key={t.id} title={<span>{t.name}{t.category && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">{t.category}</span>}</span>}>
-        <Formula tex={t.formula} block />
-        {t.description && <p className="mt-2 text-sm text-slate-600">{t.description}</p>}
-      </Card>))}
+    <div className="space-y-3">
+      {kb.error && <ErrorBanner error={kb.error} />}
+      <div className="grid gap-3 md:grid-cols-2">{entries.map((t) => (
+        <Card key={t.key} title={<span>{t.name}
+          <span className={`${tag} ${t.source === 'admin' ? 'bg-brand-50 text-brand-700' : 'bg-emerald-50 text-emerald-700'}`}>{t.source === 'admin' ? 'Admin' : 'Base de connaissances'}</span>
+          {t.category && <span className={`${tag} bg-slate-100 text-slate-500`}>{t.category}</span>}
+          {t.source === 'kb' && <span className={`${tag} bg-slate-100 text-slate-500`}>{t.status === 'IMPLEMENTED' ? 'implémenté' : t.status === 'THEORETICAL_REFERENCE' ? 'référence théorique' : t.status.toLowerCase()}</span>}</span>}>
+          {t.source === 'admin' ? <Formula tex={t.formula} block /> : <code className="block overflow-x-auto whitespace-pre-wrap rounded bg-slate-50 px-2 py-1 text-xs">{t.formula}</code>}
+          {t.description && <p className="mt-2 text-sm text-slate-600">{t.description}</p>}
+          {t.source === 'kb' && <>
+            {t.assumptions && <p className="mt-2 text-xs text-slate-600"><b>Hypothèses :</b> {t.assumptions}</p>}
+            {t.limitations && <p className="mt-1 text-xs text-slate-600"><b>Limites :</b> {t.limitations}</p>}
+            {t.test_cases.length > 0 && <details className="mt-2 text-xs"><summary className="cursor-pointer text-slate-500">{t.test_cases.length} cas de test</summary>
+              <ul className="mt-1 space-y-1">{t.test_cases.map((c) => <li key={c.id} className={c.enabled ? '' : 'opacity-50'}><b>{c.test_name}</b> <span className="text-slate-400">· {c.test_category} · {c.difficulty}</span><div className="truncate font-mono text-slate-500" title={showValue(c.expected_result)}>attendu : {showValue(c.expected_result)}</div></li>)}</ul>
+            </details>}
+          </>}
+        </Card>))}
+      </div>
     </div>)
 }
 

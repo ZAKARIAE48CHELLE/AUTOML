@@ -1,6 +1,7 @@
 // Contrat E1 — Data Intelligence + socle (auth, projets). Le backend E1 implémente exactement ces appels.
 import type * as C from '@contracts/src'
 import { api, get, post } from './client'
+import type { KbAlgorithm } from '@/modules/data/testsCatalog'
 
 export interface DatasetRow { id: string; project_id: string; name: string; latest_version_id?: string; rows?: number; columns?: number; status?: C.DatasetVersion['status']; created_at?: string }
 export interface Preview { dataset_version_id: string; columns: C.DatasetColumn[]; rows: Record<string, string | number | null>[]; total: number; limit: number; offset: number }
@@ -29,4 +30,5 @@ export const dataApi = {
   renameDataset: (id: string, name: string) => api<unknown>('PATCH', `/datasets/${id}`, { body: { name } }),
   deleteDataset: (id: string) => api<void>('DELETE', `/datasets/${id}`),
   deleteSplit: (id: string) => api<void>('DELETE', `/splits/${id}`),
+  knowledgeAlgorithms: () => get<KbAlgorithm[]>('/knowledge/algorithms'),
 }

@@ -50,10 +50,11 @@ def test_context_dataset_is_used_when_args_omit_it(env):
 
 def test_unknown_tool_is_refused_and_audited(env):
     reg, ctx, e1, _ = env
-    n = len(audit.AUDIT_LOG)
+    n = len(audit.events(ctx.project_id))
     inv = dispatch(reg, "run_sql", {"query": "DROP TABLE users"}, ctx)
     assert inv["outcome"] == "refused" and inv["error"]["code"] == "TOOL_NOT_ALLOWED"
-    assert audit.AUDIT_LOG[-1]["action"] == "tool_refused" and len(audit.AUDIT_LOG) == n + 1
+    last = audit.latest(ctx.project_id)
+    assert last["action"] == "tool_refused" and len(audit.events(ctx.project_id)) == n + 1
     assert e1.calls == []
 
 

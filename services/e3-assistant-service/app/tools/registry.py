@@ -47,6 +47,8 @@ class Tool:
     owner: str
     handler: Callable[[Any, ToolContext], ToolResult]
     mutates: bool = False
+    # Extra policy check after assistant_may (e.g. Auto mode and run caps for request_execution).
+    gate: Optional[Callable[[ToolContext], Any]] = None
 
     def args_schema(self) -> Dict[str, Any]:
         return clean_schema(self.args_model.model_json_schema())

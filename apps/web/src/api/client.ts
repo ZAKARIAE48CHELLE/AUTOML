@@ -8,7 +8,7 @@ const BASE: string = env.VITE_API_BASE_URL ?? (typeof window !== 'undefined' ? `
 
 /** Propriétaire d'une route d'après son préfixe (cf. docs/OWNERSHIP.md). */
 export function moduleOf(path: string): Module {
-  if (/^\/(auth|projects|datasets|preprocessing|splits)(\/|$)/.test(path)) return 'data'
+  if (/^\/(auth|projects|datasets|preprocessing|splits|knowledge)(\/|$)/.test(path)) return 'data'
   if (/^\/(models|training|tuning|experiments|inference)(\/|$)/.test(path)) return 'training'
   if (/^\/(assistant|policy)(\/|$)/.test(path)) return 'assistant'
   if (/^\/admin(\/|$)/.test(path)) return 'admin'

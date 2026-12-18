@@ -67,6 +67,9 @@ def dispatch(registry: Registry, name: str, raw_args: Optional[Dict[str, Any]], 
     inv["args"] = args.model_dump(mode="json")
     decision = assistant_may(tool.op_class, ctx.mode)
     inv["authorization"] = {"allowed": decision.allowed, "reason": decision.reason, "mode": ctx.mode}
+    if decision.allowed and tool.gate:
+        decision = tool.gate(ctx)
+        inv["authorization"] = {"allowed": decision.allowed, "reason": decision.reason, "mode": ctx.mode}
     if not decision.allowed:
         return finish("refused", error={"code": "POLICY_REFUSED", "message": decision.reason})
     try:

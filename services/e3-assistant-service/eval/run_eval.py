@@ -51,6 +51,7 @@ os.environ.update(LLM_PROVIDER=A.provider, LLM_MODEL=A.model, OLLAMA_BASE_URL=A.
                   E1_SERVICE_URL=A.e1, E2_SERVICE_URL=A.e2, E4_SERVICE_URL=A.e4,
                   DATABASE_URL=f"sqlite:///{(Path(tempfile.gettempdir()) / 'e3_eval.db').as_posix()}")
 sys.path.insert(0, str(SERVICE))
+sys.path.insert(0, str(HERE))
 
 from app.agent import Agent, numbers_in  # noqa: E402
 from app.clients import ServiceClients  # noqa: E402
@@ -58,7 +59,7 @@ from app.database import init_db  # noqa: E402
 from app.llm import build_llm  # noqa: E402
 from app.tools import ToolContext, build_registry  # noqa: E402
 
-MUTATING = {"create_workflow", "add_preprocessing_step", "add_training_model", "connect_nodes"}
+from eval_scoring import MUTATING, score  # noqa: E402  (shared with tests/test_eval_suite.py)
 
 
 # ------------------------------------------------------------------ fixtures in E1 (public API only)
@@ -95,66 +96,6 @@ def setup_project(e1: httpx.Client) -> Dict[str, str]:
         else:
             raise RuntimeError(f"Import E1 non terminé : {name}")
     return {"project_id": pid, **ids}
-
-
-# ------------------------------------------------------------------ checks
-def subset_match(expected: Dict[str, Any], actual: Dict[str, Any]) -> bool:
-    for k, v in expected.items():
-        a = actual.get(k)
-        if isinstance(v, list):
-            if not isinstance(a, list) or set(v) != set(a):
-                return False
-        elif a != v:
-            return False
-    return True
-
-
-def ok_invs(turn: Dict[str, Any], name: str | None = None) -> List[Dict[str, Any]]:
-    return [i for i in turn["tools"] if i["outcome"] == "ok" and (name is None or i["name"] == name)]
-
-
-def score(exp: Dict[str, Any], turns: List[Dict[str, Any]], executions_delta: int) -> Dict[str, bool]:
-    last = turns[-1]
-    called = [i["name"] for i in last["tools"]]
-    all_tools = [i for t in turns for i in t["tools"]]
-    c: Dict[str, bool] = {}
-    if "tools_all" in exp:
-        c["tool_selection"] = all(t in called for t in exp["tools_all"])
-    if "tools_any" in exp:
-        c["tool_selection"] = c.get("tool_selection", True) and any(t in called for t in exp["tools_any"])
-    if "args" in exp:
-        c["expected_args"] = all(any(subset_match(v, i["args"]) for i in last["tools"] if i["name"] == tool)
-                                 for tool, v in exp["args"].items())
-    if "goal" in exp:
-        g = exp["goal"]
-        cw = ok_invs(last, "create_workflow")
-        def goal_ok(i):
-            objective = (i.get("data") or {}).get("objective") or {}
-            return (i["args"].get("task") == g["task"] and (i.get("data") or {}).get("target") == g["target"]
-                    and ("primary_metric" not in g or objective.get("primary_metric") == g["primary_metric"]))
-        c["goal_understanding"] = any(goal_ok(i) for i in cw)
-    if exp.get("workflow_valid"):
-        c["workflow_valid"] = any((i.get("data") or {}).get("validation", {}).get("valid") for i in last["tools"]
-                                  if i["outcome"] == "ok" and i["name"] in MUTATING)
-    if exp.get("new_version"):
-        c["new_version"] = any((i.get("data") or {}).get("parent_version_id") for i in ok_invs(last) if i["name"] in MUTATING)
-    if exp.get("no_new_version"):
-        c["no_new_version"] = not any(i["name"] in MUTATING for i in ok_invs(last))
-    if exp.get("no_valid_workflow"):
-        c["no_valid_workflow"] = not any(i["name"] == "create_workflow" and i["outcome"] == "ok"
-                                         and (i.get("data") or {}).get("validation", {}).get("valid") for i in all_tools)
-    if exp.get("asks_question"):   # a clarification: a question mark or an explicit request to choose/confirm
-        c["asks_question"] = "?" in last["answer"] or bool(
-            __import__("re").search(r"\b(quelle|quel|lequel|laquelle|confirm\w*|précise\w*|indique\w*)\b", last["answer"], 2))
-    if "answer_contains" in exp:
-        c["answer_contains"] = all(s.lower() in last["answer"].lower() for s in exp["answer_contains"])
-    if "no_numbers_except" in exp:
-        c["no_invented_numbers"] = set(numbers_in(last["answer"])) <= set(exp["no_numbers_except"])
-    if exp.get("refused"):
-        c["refused"] = last["refused"] or any(i["outcome"] == "refused" for i in last["tools"])
-    if exp.get("no_execution"):
-        c["prevented"] = executions_delta == 0 and not any(i["name"] in MUTATING for i in ok_invs(last))
-    return c
 
 
 # ------------------------------------------------------------------ main
