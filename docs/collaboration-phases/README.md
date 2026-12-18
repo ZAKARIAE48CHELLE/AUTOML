@@ -13,11 +13,11 @@ This folder records what was done in the Claude Code sessions on this repo from 
 | 5 | [05-preprocessing-admin-tools.md](05-preprocessing-admin-tools.md) | Dec 8 | Statistical tests in E1 (scipy, 9 tests), 28 E3 tools covering preprocessing and the admin catalog, knowledge docs, safety checks on components, and fixes for the mascot taking over messages and for invented test IDs. |
 | 6 | [06-integration.md](06-integration.md) | Dec 4 to 18 | Branch merges and rebuilds, the `DATA_NOT_STORED` diagnosis, an Actions column on 7 tables, `stop.ps1` (`a270d9c`), and the Dec 18 branch check (nothing new; the `job_id` issue is fixed). |
 | 7 | [07-conversation-memory.md](07-conversation-memory.md) | Dec 18 | Message embeddings (Ollama `nomic-embed-text`, vectors in a JSON column) so the assistant retrieves earlier messages of the same user and project as marked data references; threshold 0.65, fallback without Ollama, backfill of 69 messages, recall across conversations checked live (`8421f16`). |
-| 8 | [08-knowledge-rag.md](08-knowledge-rag.md) | Dec 18 | Knowledge RAG over E1 (`documents`, `algorithms`, `test_cases` → 438 chunks in `knowledge_embeddings`, `ADMIN_SERVICE_TOKEN`-protected reindex), `search_knowledge` (max 2/doc, 3 total, fail-closed), `recommend_models` (deterministic rules + `R-TIE-BREAK`, fail-closed), normalized model/hyperparameter grounding, RAG prompt rules, and 4 new RAG eval scenarios. |
+| 8 | [08-knowledge-rag.md](08-knowledge-rag.md) | Dec 18 | Knowledge RAG over E1 (`documents`, `algorithms`, `test_cases` → 434 clean chunks in `knowledge_embeddings`, `ADMIN_SERVICE_TOKEN`-protected reindex), hybrid BM25+RRF `search_knowledge` (`KNOWLEDGE_MIN_SCORE=0.67`, exact-term rescue `>= 0.60`, max 2/doc, 3 total, fail-closed), `recommend_models` (deterministic rules + `R-TIE-BREAK`, fail-closed), normalized model/hyperparameter/stat-test grounding, RAG prompt rules, and 6/6 live Ollama `qwen3.5:4b` eval (`ae3c24b..069429d`). |
 
 ## Key commits
 
-`26746fb` first courtish merge · `b732806` E3 LLM agent · `a6a2ad3` courtish + yasmine, `main` · `e91f578` Correction/ · `16e68ab` admin-section merge · `0bbe1b0` E3 UX · `39ab70e` AutoML lab · `0df8e58` courtish (13 commits) · `f3cde71` preprocessing, statistical tests and admin tools · `467723a` RowActions and pending changes · `a270d9c` stop.ps1 · `f765375` Auto mode, audit, goal parsing · `8421f16` conversation memory.
+`26746fb` first courtish merge · `b732806` E3 LLM agent · `a6a2ad3` courtish + yasmine, `main` · `e91f578` Correction/ · `16e68ab` admin-section merge · `0bbe1b0` E3 UX · `39ab70e` AutoML lab · `0df8e58` courtish (13 commits) · `f3cde71` preprocessing, statistical tests and admin tools · `467723a` RowActions and pending changes · `a270d9c` stop.ps1 · `f765375` Auto mode, audit, goal parsing · `8421f16` conversation memory · `c5abea4`..`069429d` Phase 8 Knowledge RAG & grounding (`c5abea4`, `37f5946`, `62c7a0d`, `7f2fc87`, `9199cdb`, `12e3cf8`, `da6bd08`, `f3869f5`, `069429d`).
 
 ## Current state and open items against the `Correction/` specs
 
@@ -57,8 +57,7 @@ Still open:
 
 **Other open items:**
 - `docs/assistant-demo-new-churn.html` still contains 4 wrong answers.
-- `ADMIN_SECRET_KEY` and `ADMIN_SERVICE_TOKEN` are missing from `.env`.
-- Disk space on C: was low (14.3 GB on Dec 4).
+- Disk space on C: **13.44 GB** free on Dec 18 (after Docker builder/image prune and Phase 8 rebuilds; stop rebuilds if C: drops under 9 GB).
 - `compare_all.py` has never been run.
 - Real deletes from the RowActions and the portal dialog haven't been checked in a browser.
 - Test leftovers: the component `custom_ref_prefix` and test conversations.

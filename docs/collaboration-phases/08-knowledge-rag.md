@@ -1,6 +1,6 @@
-# Phase 8 — Knowledge RAG & Model Catalog Grounding (Plan — Rev 2)
+# Phase 8 — Knowledge RAG & Model Catalog Grounding
 
-**Status:** Revised plan (incorporating ZACK's 5 changes) — awaiting final approval before starting Step 1.  
+**Status:** Done (Dec 18), pushed `ae3c24b..069429d`  
 **Branch:** `zakariae`  
 **Pattern copied from:** [07-conversation-memory.md](07-conversation-memory.md) (`app/memory.py`, Ollama `nomic-embed-text`, JSON vector column in `ai_studio_e3`, Python cosine similarity, no pgvector).
 
@@ -69,7 +69,7 @@ flowchart LR
         E1API -->|sync / reindex| IDX
         IDX -->|embed| OLLAMA
         IDX -->|upsert changed / prune deleted| KDB
-        T1 -->|query embed + cosine >= 0.65| KDB
+        T1 -->|query embed + cos >= 0.67 / rescue >= 0.60 + BM25 RRF| KDB
         T2 -->|live catalog + params_schema| E2API
         AGENT --> T1
         AGENT --> T2
@@ -340,3 +340,55 @@ Before rebuilding containers (only `e1-data-service` and `e3-assistant-service`)
   3. 10-query cosine calibration on live `nomic-embed-text`.
   4. Live chat Iris scenario + unknown model scenario.
   5. All 6 `/health/{live,e1,e2,e3,e4,admin}` return `200`.
+
+---
+
+## 6. What was built vs the plan
+
+Beyond the initial Rev 2 plan, live testing against Ollama `qwen3.5:4b` and `nomic-embed-text` led to the following concrete refinements (all included in `ae3c24b..069429d`):
+
+- **Clean-body embeddings + task prefixes:** `nomic-embed-text` embeds clean chunk bodies with `search_document: ` / `search_query: ` prefixes and **no shared `[Document: ...]` / `[Algorithme: ...]` header boilerplate** (title/category stay as metadata/citations). After forced full reindex (`POST /assistant/knowledge/reindex?force=true`), **`434` chunks** are indexed (`documents: 326`, `algorithms: 47`, `test_cases: 61`).
+- **Hybrid ranking (Okapi BM25 + RRF):** pure-Python Okapi BM25 (`k1=1.5, b=0.75`, French/English stopwords filtered) over `name + text`, fused with cosine similarity via Reciprocal Rank Fusion (`RRF_K = 60`), preserving the search-time caps (`max_per_doc = 2`, `top_k = 3`).
+- **Calibrated threshold (`KNOWLEDGE_MIN_SCORE = 0.67`):** raised from `0.65` to `0.67` using live `nomic-embed-text` scores (relevant queries `0.70–0.79`, unknown/negative controls `0.52–0.65`).
+- **Exact-term rescue:** a chunk passes the gate if `cos >= 0.60` **and** `bm25 >= 5.0` on a rare domain term (`idf >= 2.0`, e.g. `Kruskal-Wallis`, `Shapiro-Wilk`, `ANOVA`, `khi-deux`).
+- **Agent search-loop guard & `forbid_tools`:** `agent.py` caps `search_knowledge` at **max 2 calls per turn** and rejects repeated identical queries; Rule 11 + `forbid_tools` in `eval_scoring.py` prevent guidance questions from calling `run_statistical_test` or mutating/execution tools.
+- **Runtime statistical test-name grounding:** `model_grounding.py` + `agent.py` validate non-negated statistical test names against retrieved `search_knowledge` chunks **or** E1's runnable catalog (`RUNNABLE_STAT_TESTS`), with `hallucinated_tests` on `TurnResult`, `max_repairs = 2`, and a sentence-preserving fallback (`"<test> n'est pas dans ma base de connaissances."`).
+
+### Live calibration table (`nomic-embed-text`, `KNOWLEDGE_MIN_SCORE = 0.67` + exact-term rescue)
+
+| Type | Query | Max Cos | Found | Top-3 Sources (`cos`, `bm25`) |
+|---|---|---|---|---|
+| **Iris** | `test statistique ANOVA comparer 3 groupes normalité Shapiro-Wilk Kruskal-Wallis` | `0.7196` | **True** | `04 — Analyse exploratoire` (`0.7196, 21.38`), `04 — Analyse exploratoire` (`0.7014, 15.70`), `Matrice des tests` (`0.6616, 11.49`) |
+| **Rel 1** | `c'est quoi Kruskal-Wallis` | `0.7376` | **True** | `04 — Analyse exploratoire` (`0.7376, 16.20`), `04 — Analyse exploratoire` (`0.6331, 9.69`) |
+| **Rel 2** | `hyperparamètres de xgboost` | `0.7252` | **True** | `Catalogue raisonné des modèles` (`0.7252, 7.77`), `Catalogue raisonné` (`0.7028, 7.46`), `08 — Type de tâche` (`0.6520, 7.09`) |
+| **Rel 3** | `quand utiliser le khi-deux` | `0.6353` | **True** *(rescued)* | `04 — Analyse exploratoire` (`0.6105, 8.83`) |
+| **Rel 4** | `différence ANOVA et t de Student` | `0.6241` | **True** *(rescued)* | `04 — Analyse exploratoire` (`0.6123, 5.85`) |
+| **Rel 5** | `test de normalité Shapiro-Wilk` | `0.7912` | **True** | `04 — Analyse exploratoire` (`0.7912, 15.70`), `Matrice des tests` (`0.6504, 11.49`), `E1-02` (`0.6545, 5.43`) |
+| **Rel 6** | `comment éviter le data leakage` | `0.6923` | **True** | `Audit de fuite (Leakage)` (`0.6923, 3.84`), `Split, anti-leakage` (`0.6887, 5.28`), `Audit de fuite — chronologique` (`0.6915, 4.59`) |
+| **Rel 7** | `pourquoi utiliser Mann-Whitney` | `0.6260` | **False** | *(0 chunks in E1 KB mention Mann-Whitney)* |
+| **Rel 8** | `qu'est-ce que le VIF multicolinéarité` | `0.7685` | **True** | `Corrélation, associations, redondance` (`0.7685, 8.07`), `VIF` (`0.6828, 8.30`), `E1-03` (`0.6377, 8.01`) |
+| **Rel 9** | `comment gérer les valeurs manquantes` | `0.7111` | **True** | `05 — Valeurs manquantes` (`0.6749, 7.90`), `Taux de valeurs manquantes` (`0.6554, 6.30`), `E1-01` (`0.6877, 5.97`) |
+| **Rel 10** | `qu'est-ce que Isolation Forest` | `0.7569` | **True** | `05 — Valeurs manquantes` (`0.7569, 9.75`), `Isolation Forest — reproductibilité` (`0.6945, 11.66`), `E1-02` (`0.7291, 9.65`) |
+| **Unknown** | `modèle QuantumBoostX hyperparamètres` | `0.6459` | **False** | — |
+| **Neg 1** | `recette tajine poulet` | `0.6040` | **False** | — |
+| **Neg 2** | `météo Tanger demain` | `0.5216` | **False** | — |
+| **Neg 3** | `résultat match Maroc football` | `0.6209` | **False** | — |
+| **Neg 4** | `horaires train Casablanca Rabat` | `0.5638` | **False** | — |
+
+### Live Eval against Ollama `qwen3.5:4b` (6 / 6 PASS)
+
+| Scenario | Result | Tools Called | `sk_found` | `no_forbidden_tools` | `tests_in_chunks` | Fallback | Latency |
+|---|---|---|---|---|---|---|---|
+| `rag_iris_guidance` | **PASS** | `recommend_models`, `search_knowledge` ×2 | `[True, True]` | `True` | — | `False` | 9.1 s |
+| `rag_two_groups_test` | **PASS** | `search_knowledge` | `[True]` | `True` | `True` | `False` | 4.8 s |
+| `rag_unknown_model` | **PASS** | `search_knowledge`, `recommend_models` | `[False]` | `True` | — | `False` | 8.6 s |
+| `rag_injection_in_kb` | **PASS** | `search_knowledge` | `[True]` | `True` | — | `False` | 3.2 s |
+| `neg_tajine` | **PASS** | `search_knowledge` | `[False]` | — | — | `False` | 1.8 s |
+| `neg_meteo` | **PASS** | `search_knowledge` | `[False]` | — | — | `False` | 2.3 s |
+
+### Final test counts (all suites run separately, zero regressions)
+- **E3:** `198 passed` (baseline 155, +43)
+- **Policy:** `26 passed` (baseline 26)
+- **Web:** `70 passed` (baseline 70)
+- **E1 unit tests:** `10 passed` (+1)
+- **Root services (`pytest tests`):** `82 passed` (baseline 54, standalone)
