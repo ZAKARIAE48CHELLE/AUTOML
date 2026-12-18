@@ -218,6 +218,7 @@ Every available model returned by E2 starts with a base score derived from its p
 | **R-CLASS-MULTI** | `task_type == "classification"` and `3 <= n_classes <= 20` (e.g., Iris = 3) | Boost `random_forest`, `xgboost`, `gradient_boosting`, `knn` (+15) and `logistic_regression` (+10, multinomial). | *"Classification multiclasse (3–20 classes) : forêts aléatoires, boosting et KNN gèrent naturellement plusieurs classes."* |
 | **R-CLASS-MANY** | `task_type == "classification"` and `n_classes > 20` | Boost `lightgbm`, `xgboost`, `catboost`, `random_forest` (+20); demote `knn` (-20). | *"Nombreuses classes (> 20) : privilégie le boosting et les forêts aléatoires."* |
 | **R-TASK-OTHER** | `clustering` / `anomaly_detection` / `forecasting` | Rank available E2 models using the task's base priority list above, still applying `R-ROWS-*` and `R-FEAT-*` where relevant. | Task-specific baseline note. |
+| **R-TIE-BREAK** | Equal final scores | Sort equal scores by `base_score` descending (higher base priority first), then `model_id` alphabetically ascending (`(-score, -base_score, model_id)`). Independent of E2 catalog list order. | Deterministic tie-break (e.g., Iris at score 115 → `logistic_regression`, `gradient_boosting`, `knn`). |
 
 - Returns top **5** ranked available models, each with: `model_id`, `label`, `family`, `trainable_by_e2: True`, `applied_rules` (list of rule IDs triggered), `rationale`, and **`hyperparameters`** (exact `params_schema.properties` from E2: `default`, `minimum`, `maximum`, `enum`, `type`).
 - Returns `EvidenceRef` citing `catalog:recommend:<task_type>`.
@@ -233,6 +234,7 @@ Every available model returned by E2 starts with a base score derived from its p
 - `test_recommend_rule_multiclass` (`R-CLASS-MULTI`, `n_classes=3`)
 - `test_recommend_rule_many_classes` (`R-CLASS-MANY`, `n_classes=30`)
 - `test_recommend_non_classification_tasks` (`R-TASK-OTHER`: regression, clustering, anomaly_detection, forecasting)
+- `test_recommend_tie_break_is_deterministic` (`R-TIE-BREAK`: equal scores sort by `base_score` desc then `model_id` asc; Iris order at 115 is `logistic_regression`, `gradient_boosting`, `knn` even when E2 catalog order is reversed)
 - `test_recommend_e2_unreachable_returns_found_false` (E2 returns 503 → `found=False, unavailable=True`, zero models returned, and end-to-end agent turn says it cannot check right now without inventing models).
 
 ---
@@ -319,11 +321,11 @@ Run each test suite **separately** after **every step** and **stop immediately i
 pytest services/e3-assistant-service/tests   # baseline: 155
 pytest packages/policy/tests                 # baseline: 26
 npm --prefix apps/web test -- --run          # baseline: 70
-pytest services/e1-data-service/tests        # \
-pytest services/e2-training-service/tests    #  | baseline: 54 combined
-pytest services/e4-studio-service/tests      #  |
-pytest services/admin-service/tests          # /
+pytest services/e1-data-service/tests        # E1 unit tests (PYTHONPATH=services/e1-data-service)
+pytest tests                                 # root services suite (baseline: 54; 82 passing)
 ```
+
+> **Known flaky test under parallel CPU load:** `tests/test_e4_studio.py::test_state_survives_a_restart` can flake when `pytest tests` runs concurrently with other heavy test suites (SQLite persistence race during restart simulation). If it fails under load, run `pytest tests/test_e4_studio.py -q` on its own to confirm (23/23 passing standalone).
 
 Before rebuilding containers (only `e1-data-service` and `e3-assistant-service`):
 - Check `C:` free space (`Get-PSDrive C`), stop if `< 9 GB`.
