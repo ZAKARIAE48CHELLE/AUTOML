@@ -12,6 +12,22 @@ def _engine():
 def test_missing_tables_give_empty_list():
     with _engine().connect() as conn:
         assert knowledge.load_algorithms(conn) == []
+        assert knowledge.load_documents(conn) == []
+
+
+def test_load_documents_returns_ordered_rows():
+    eng = _engine()
+    with eng.begin() as conn:
+        conn.execute(text("CREATE TABLE documents (id INTEGER PRIMARY KEY, title TEXT, category TEXT,"
+                          " source_file TEXT, content TEXT, created_at TEXT)"))
+        conn.execute(text("INSERT INTO documents VALUES"
+                          " (2, 'Guide LLM', 'E1_REFERENCE_COMPLETE', 'guide.md', '# Guide\\nTexte', '2026-12-18T10:00:00+00:00'),"
+                          " (1, 'Profilage', 'E1_ALGORITHMS_DOCS', 'prof.md', '# Profilage\\nContenu', '2026-12-18T09:00:00+00:00')"))
+    with eng.connect() as conn:
+        docs = knowledge.load_documents(conn)
+    assert [d["title"] for d in docs] == ["Profilage", "Guide LLM"]
+    assert docs[0]["source_file"] == "prof.md"
+    assert docs[1]["content"].startswith("# Guide")
 
 
 def test_algorithms_with_their_test_cases_and_nan_string():

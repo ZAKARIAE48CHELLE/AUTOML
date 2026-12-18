@@ -73,6 +73,53 @@ class FakeE1:
         self.calls: List[str] = []
         self.specs: Dict[str, Dict[str, Any]] = {}
         self.stat_bodies: List[Dict[str, Any]] = []
+        self.kb_documents: List[Dict[str, Any]] = [
+            {
+                "id": 1,
+                "title": "Plan de tests E1 — du dataset importé à la recommandation",
+                "category": "E1_REFERENCE_COMPLETE",
+                "source_file": "plan_tests_e1.md",
+                "content": (
+                    "## Comparaison de 3 groupes ou plus\n"
+                    "Pour comparer une variable numérique entre 3 groupes ou plus (ex. 3 espèces d'Iris), "
+                    "vérifier d'abord la normalité avec Shapiro-Wilk. Si la normalité est respectée, utiliser ANOVA ; "
+                    "sinon utiliser le test non paramétrique de Kruskal-Wallis.\n\n"
+                    "## Comparaison de 2 groupes\n"
+                    "Pour comparer 2 groupes, vérifier la normalité avec Shapiro-Wilk puis utiliser un t-test "
+                    "ou le test non paramétrique de Mann-Whitney si la distribution n'est pas normale."
+                ),
+                "created_at": "2026-12-18T10:00:00+00:00",
+            },
+        ]
+        self.kb_algorithms: List[Dict[str, Any]] = [
+            {
+                "id": 10,
+                "name": "ANOVA à un facteur",
+                "category": "Statistiques et Data Profiling",
+                "description": "Compare les moyennes d'une variable numérique entre 3 groupes ou plus.",
+                "formula": "F = MSB / MSW",
+                "assumptions": "Normalité des résidus (Shapiro-Wilk), homogénéité des variances, indépendance.",
+                "limitations": "Sensible aux valeurs extrêmes ; utiliser Kruskal-Wallis si non normal.",
+                "implementation_status": "IMPLEMENTED",
+                "python_module": "scipy.stats",
+                "python_function": "f_oneway",
+                "test_cases": [
+                    {
+                        "id": 100,
+                        "algorithm_id": 10,
+                        "test_name": "anova_iris_three_species",
+                        "test_category": "reference",
+                        "input_data": {"groups": 3, "n": 150},
+                        "expected_result": {"reject_h0": True},
+                        "tolerance_absolute": 1e-6,
+                        "tolerance_relative": 1e-6,
+                        "reference_source": "scipy",
+                        "difficulty": "normal",
+                        "enabled": True,
+                    }
+                ],
+            },
+        ]
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         p, q = req.url.path, dict(req.url.params)
@@ -125,6 +172,10 @@ class FakeE1:
                           "columns": {k: body.get(k) for k in ("value", "group", "x", "y") if body.get(k)}, "n": 200,
                           "statistic": stat, "p_value": pv, "alpha": 0.05, "reject_h0": pv < 0.05,
                           "decision": f"p = {pv} : {'on rejette' if pv < 0.05 else 'on ne rejette pas'} H0", "details": {"df_between": 1}, "on_sample": False})
+        if p == "/knowledge/documents":
+            return _json(self.kb_documents)
+        if p == "/knowledge/algorithms":
+            return _json(self.kb_algorithms)
         return _err(404, "NOT_FOUND", p)
 
 
@@ -173,6 +224,10 @@ class FakeAdmin:
         if m and req.method == "DELETE":
             self.docs[m[1]].pop(m[2], None)
             return httpx.Response(204)
+        if p == "/knowledge/documents":
+            return _json(self.kb_documents)
+        if p == "/knowledge/algorithms":
+            return _json(self.kb_algorithms)
         return _err(404, "NOT_FOUND", p)
 
 
@@ -187,6 +242,10 @@ class FakeE2:
         if m:
             r = next((r for r in RUNS if r["id"] == m[1]), None)
             return _json(r) if r else _err(404, "NOT_FOUND", m[1])
+        if p == "/knowledge/documents":
+            return _json(self.kb_documents)
+        if p == "/knowledge/algorithms":
+            return _json(self.kb_algorithms)
         return _err(404, "NOT_FOUND", p)
 
 
@@ -322,6 +381,10 @@ class FakeE4:
             if not v or v["workflow_id"] != m[1]:
                 return _err(404, "NOT_FOUND", m[2])
             return _json(self.report(v) if m[3] else v)
+        if p == "/knowledge/documents":
+            return _json(self.kb_documents)
+        if p == "/knowledge/algorithms":
+            return _json(self.kb_algorithms)
         return _err(404, "NOT_FOUND", p)
 
 
