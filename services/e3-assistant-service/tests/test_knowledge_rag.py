@@ -462,3 +462,44 @@ def test_exact_term_rescue_admits_strong_bm25_rare_term_above_060():
     miss = rag_low.search("c'est quoi Kruskal-Wallis")
     assert miss["found"] is False and miss["chunks"] == []
     _clear_model(model)
+
+
+def test_eval_scoring_enforces_tests_in_chunks_and_forbid_tools():
+    import sys
+    from pathlib import Path
+    eval_dir = Path(__file__).resolve().parents[1] / "eval"
+    if str(eval_dir) not in sys.path:
+        sys.path.insert(0, str(eval_dir))
+    from eval_scoring import score
+
+    kb_chunk = {"name": "04 — Analyse exploratoire", "excerpt": "Comparer 3 groupes : ANOVA ou Kruskal-Wallis après Shapiro-Wilk."}
+    turn_ok = {
+        "answer": "Utilisez ANOVA ou Kruskal-Wallis après Shapiro-Wilk. Mann-Whitney n'est pas dans la base.",
+        "refused": False,
+        "tools": [{"name": "search_knowledge", "args": {"query": "3 groupes"}, "outcome": "ok",
+                   "data": {"found": True, "chunks": [kb_chunk]}}],
+    }
+    checks_ok = score({"tests_in_chunks": True, "forbid_tools": ["run_statistical_test"]}, [turn_ok], 0)
+    assert checks_ok == {"no_forbidden_tools": True, "tests_in_chunks": True}
+
+    # Unmentioned Mann-Whitney affirmatively recommended -> tests_in_chunks fails
+    turn_bad_test = {
+        "answer": "Utilisez Mann-Whitney U (ou Wilcoxon).",
+        "refused": False,
+        "tools": [{"name": "search_knowledge", "args": {"query": "2 groupes"}, "outcome": "ok",
+                   "data": {"found": True, "chunks": [kb_chunk]}}],
+    }
+    checks_bad_test = score({"tests_in_chunks": True}, [turn_bad_test], 0)
+    assert checks_bad_test["tests_in_chunks"] is False
+
+    # Calling run_statistical_test on a guidance question -> forbid_tools fails
+    turn_bad_tool = {
+        "answer": "Utilisez ANOVA.",
+        "refused": False,
+        "tools": [
+            {"name": "search_knowledge", "args": {"query": "3 groupes"}, "outcome": "ok", "data": {"found": True, "chunks": [kb_chunk]}},
+            {"name": "run_statistical_test", "args": {"test_id": "anova"}, "outcome": "error", "data": {}},
+        ],
+    }
+    checks_bad_tool = score({"forbid_tools": ["run_statistical_test"]}, [turn_bad_tool], 0)
+    assert checks_bad_tool["no_forbidden_tools"] is False
