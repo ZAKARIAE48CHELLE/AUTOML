@@ -117,7 +117,7 @@ LLM = build_llm()
 _EMBEDDER = ollama_embedder() if LLM.provider != "fake" and EMBED_MODEL != "off" else None
 MEMORY = Memory(_EMBEDDER)
 KNOWLEDGE_RAG = KnowledgeRAG(_EMBEDDER)
-REGISTRY = build_registry()
+REGISTRY = build_registry(KNOWLEDGE_RAG)
 AGENT = Agent(LLM, REGISTRY)
 CLIENTS = ServiceClients()
 # Per-project conversation context (current dataset / workflow) — ConversationState, in memory for now.
@@ -335,7 +335,8 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
                       dataset_version_id=next((r for r in refs if r.startswith("dsv_")), state["dataset_version_id"]),
                       workflow_id=next((r for r in refs if r.startswith("wf_")), state["workflow_id"]),
                       # the execution on screen (page context only: never carried over to later turns)
-                      execution_id=next((r for r in refs if r.startswith("exec_")), None))
+                      execution_id=next((r for r in refs if r.startswith("exec_")), None),
+                      knowledge_rag=KNOWLEDGE_RAG)
     recent = db.query(MessageModel).filter(MessageModel.conversation_id == conv.id) \
         .order_by(MessageModel.created_at.desc()).limit(HISTORY_MESSAGES).all() if conv else []
     db.rollback()   # end the read transaction before the (long) agent turn

@@ -189,9 +189,22 @@ flowchart LR
   - Separates `available` (`not disabled`) from `unavailable_models` (`disabled: true`, e.g., gated DL `mlp`/`tabnet` when `gate_dl` is closed).
   - Also lists any Admin custom models for `task_type` separately with `trainable_by_e2: False` (best-effort if admin is up).
 
-#### Explicit Deterministic Ranking Rules (applied ONLY to models returned by E2)
+#### Base Priority Lists per Task (applied ONLY to available models returned by E2)
 
-Every available model starts with a base priority score (from its task's default preference list) and receives transparent additive adjustments + French rationale tags:
+Every available model returned by E2 starts with a base score derived from its position in its task's base priority list (`base_score = 100 - 5 * index`, or `50` if not in the list):
+
+| Task (`task_type`) | Base Priority Order (best general-purpose baseline first) |
+|---|---|
+| `classification` | `random_forest`, `xgboost`, `lightgbm`, `logistic_regression`, `gradient_boosting`, `catboost`, `knn`, `autogluon_tabular`, `mlp`, `tabnet` |
+| `regression` | `random_forest`, `xgboost`, `lightgbm`, `ridge`, `gradient_boosting`, `catboost`, `linear_regression`, `knn`, `autogluon_tabular`, `mlp`, `tabnet` |
+| `clustering` | `kmeans`, `gaussian_mixture`, `agglomerative`, `dbscan` |
+| `anomaly_detection` | `isolation_forest`, `local_outlier_factor`, `one_class_svm` |
+| `forecasting` | `seasonal_naive`, `exponential_smoothing`, `arima`, `gbm_lag_regressor` |
+| `text_classification` | `logistic_regression`, `tfidf_linear`, `distilbert_finetune` |
+| `image_classification` | `hog_svm`, `resnet18_transfer`, `efficientnet_transfer` |
+| `recommendation` | `item_knn`, `als`, `ncf` |
+
+#### Explicit Deterministic Ranking Rules (additive adjustments on top of base score)
 
 | Rule ID | Condition | Effect on Ranking | Rationale Attached |
 |---|---|---|---|
@@ -199,11 +212,12 @@ Every available model starts with a base priority score (from its task's default
 | **R-ROWS-MED** | `n_rows is not None and 1000 <= n_rows < 50000` | Boost `random_forest`, `xgboost`, `lightgbm`, `catboost`, `gradient_boosting` (+20); keep `logistic_regression` / `ridge` (+10) as interpretable baseline. | *"Taille intermédiaire (1 000–50 000 lignes) : les méthodes d'arbres/boosting offrent le meilleur compromis précision/vitesse."* |
 | **R-ROWS-LARGE** | `n_rows is not None and n_rows >= 50000` | Boost `lightgbm`, `xgboost`, `catboost` (+25) and `logistic_regression` / `ridge` / `linear_regression` (+15); demote `knn` (-35) and `one_class_svm` (-30). | *"Grand jeu de données (≥ 50 000 lignes) : privilégie le boosting rapide et les modèles linéaires ; KNN/SVM à noyau deviennent lents."* |
 | **R-FEAT-LOW** | `n_features is not None and n_features <= 20` | Boost `knn` (+10) and `random_forest` (+5) (distance metrics remain reliable in low dimension). | *"Faible dimension (≤ 20 variables) : les méthodes de voisinage (KNN) et d'arbres restent bien calibrées."* |
+| **R-FEAT-MED** | `n_features is not None and 21 <= n_features <= 50` | **No adjustment** (+0 to all models; base order and other rules apply unchanged). | *"Dimension modérée (21–50 variables) : aucun ajustement spécifique nécessaire."* |
 | **R-FEAT-HIGH** | `n_features is not None and n_features > 50` | Demote `knn` (-30, curse of dimensionality); boost `lightgbm`, `xgboost`, `catboost`, `logistic_regression`, `ridge` (+15). | *"Haute dimension (> 50 variables) : évite KNN (fléau de la dimension) ; privilégie les modèles régularisés ou le boosting."* |
 | **R-CLASS-BINARY** | `task_type == "classification"` and `n_classes == 2` | Boost `logistic_regression` (+15) as interpretable binary baseline alongside tree/boosting models. | *"Classification binaire (2 classes) : la régression logistique est une référence interprétable directe."* |
 | **R-CLASS-MULTI** | `task_type == "classification"` and `3 <= n_classes <= 20` (e.g., Iris = 3) | Boost `random_forest`, `xgboost`, `gradient_boosting`, `knn` (+15) and `logistic_regression` (+10, multinomial). | *"Classification multiclasse (3–20 classes) : forêts aléatoires, boosting et KNN gèrent naturellement plusieurs classes."* |
 | **R-CLASS-MANY** | `task_type == "classification"` and `n_classes > 20` | Boost `lightgbm`, `xgboost`, `catboost`, `random_forest` (+20); demote `knn` (-20). | *"Nombreuses classes (> 20) : privilégie le boosting et les forêts aléatoires."* |
-| **R-TASK-OTHER** | `clustering` / `anomaly_detection` / `forecasting` | Rank available E2 models for that task with baseline-first ordering (`kmeans`, `gaussian_mixture`, `dbscan`, `agglomerative`; `isolation_forest`, `local_outlier_factor`, `one_class_svm`; `seasonal_naive`, `exponential_smoothing`, `arima`, `gbm_lag_regressor`), still applying `R-ROWS-*` and `R-FEAT-*` where relevant. | Task-specific baseline note. |
+| **R-TASK-OTHER** | `clustering` / `anomaly_detection` / `forecasting` | Rank available E2 models using the task's base priority list above, still applying `R-ROWS-*` and `R-FEAT-*` where relevant. | Task-specific baseline note. |
 
 - Returns top **5** ranked available models, each with: `model_id`, `label`, `family`, `trainable_by_e2: True`, `applied_rules` (list of rule IDs triggered), `rationale`, and **`hyperparameters`** (exact `params_schema.properties` from E2: `default`, `minimum`, `maximum`, `enum`, `type`).
 - Returns `EvidenceRef` citing `catalog:recommend:<task_type>`.
@@ -213,6 +227,7 @@ Every available model starts with a base priority score (from its task's default
 - `test_recommend_rule_medium_rows` (`R-ROWS-MED`, e.g., 10,000 rows)
 - `test_recommend_rule_large_rows` (`R-ROWS-LARGE`, e.g., 100,000 rows — `knn` demoted, `lightgbm`/`xgboost`/`catboost` top)
 - `test_recommend_rule_low_features` (`R-FEAT-LOW`, e.g., 4 features)
+- `test_recommend_rule_medium_features` (`R-FEAT-MED`, at 30 features — no adjustment applied)
 - `test_recommend_rule_high_features` (`R-FEAT-HIGH`, e.g., 80 features — `knn` demoted)
 - `test_recommend_rule_binary_classes` (`R-CLASS-BINARY`, `n_classes=2`)
 - `test_recommend_rule_multiclass` (`R-CLASS-MULTI`, `n_classes=3`)
@@ -238,7 +253,8 @@ Mirror `ungrounded_ids` / `hallucinated_ids` in `services/e3-assistant-service/a
      - `"CatBoost"`, `"catboost"` → `"catboost"`
      - `"KNN"`, `"k-NN"`, `"k plus proches voisins"`, `"knn"` → `"knn"`
      - `"AdaBoost"`, `"adaboost"`, `"ada_boost"` → `"adaboost"`
-     - `"Extra Trees"`, `"extra_trees"`, `"Decision Tree"`, `"Arbre de décision"`, `"Naive Bayes"`, `"SVM"`, `"SVC"`, `"Lasso"`, `"ElasticNet"`, etc. → canonical snake_case forms.
+     - `"SVM"`, `"SVC"`, `"Support Vector Machine"` → `"svm"` (**strictly separate** from `"one_class_svm"` / `"SVM à une classe"`, which maps to `"one_class_svm"` — never alias `"svm"`/`"svc"` to `"one_class_svm"`)
+     - `"Extra Trees"`, `"extra_trees"`, `"Decision Tree"`, `"Arbre de décision"`, `"Naive Bayes"`, `"Lasso"`, `"ElasticNet"`, etc. → canonical snake_case forms.
 3. **`ungrounded_models(answer, known_text)`:**
    - Extracts all model mentions from `answer` (skipping mentions preceded by `_NEGATION`, so *"AdaBoost n'est pas dans le catalogue"* is allowed).
    - Normalizes both the extracted mentions and every model mention/ID/label present in `known_text` (this turn's tool corpus, history, references, user text).

@@ -4,7 +4,7 @@ from .read_tools import register_read_tools
 from .registry import Registry, Tool, ToolContext, ToolDenied, ToolResult
 
 
-def build_registry() -> Registry:
+def build_registry(knowledge_rag=None) -> Registry:
     reg = Registry()
     register_read_tools(reg)
     try:
@@ -18,6 +18,8 @@ def build_registry() -> Registry:
     register_admin_tools(reg)
     from .auto_tools import register_auto_tools
     register_auto_tools(reg)
+    from .knowledge_tools import register_knowledge_tools
+    register_knowledge_tools(reg, knowledge_rag)
     return reg
 
 
