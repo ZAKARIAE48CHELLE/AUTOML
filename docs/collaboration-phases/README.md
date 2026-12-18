@@ -48,6 +48,10 @@ Based on section 9 (acceptance criteria) of each v2 spec and on `Rapport_Analyse
 Still open:
 - Custom models declared in Admin can't be trained by E2 yet (E2 only trains models coded in its engine).
 - Auto mode approve→run→tune has only been tested against a fake E4 so far.
+- **Phase 8 follow-ups (later phase):**
+  - Mann-Whitney / signed-rank Wilcoxon entries are missing from the E1 KB (explanations still come from the model).
+  - `RUNNABLE_STAT_TESTS` is hardcoded in E3; fetch E1's test catalog at startup instead.
+  - Bare `"Wilcoxon"` must map only to `wilcoxon_rank_sum`, never to the paired signed-rank test.
 
 **E4 Studio:** validation, the executor (skip, cancel, resume) and versioning are met. A full real execution was blocked only by `DATA_NOT_STORED`. Export reproducibility and promote-then-predict are in the code but not checked.
 

@@ -311,6 +311,11 @@ Update `SYSTEM` in `services/e3-assistant-service/app/agent.py` (concise for `qw
 
 Separate read-only **code RAG** of E1/E2/E4 (route handlers, Pydantic schemas, docstrings only — one chunk per endpoint; no tests, migrations, `.env`) to explain how the platform works. Deferred until Steps 1–6 are verified live.
 
+### Follow-ups / Open Items (for a later phase)
+- **Mann-Whitney / signed-rank Wilcoxon missing from E1 KB:** `ai_studio_e1` currently has 0 chunks mentioning Mann-Whitney or Wilcoxon (only `mannwhitney` is in E1's runnable `stat_tests.py` catalog), so explanations of Mann-Whitney still come from the model rather than retrieved KB text.
+- **Dynamic E1 stat-test catalog:** `RUNNABLE_STAT_TESTS` in `model_grounding.py` is currently hardcoded; fetch E1's runnable test catalog at startup instead.
+- **Bare "Wilcoxon" disambiguation:** ensure bare `"Wilcoxon"` maps only to `wilcoxon_rank_sum` (when matching E1's runnable alias) or stays ungrounded, never silently aliasing to the paired signed-rank test.
+
 ---
 
 ## 5. Verification Plan
