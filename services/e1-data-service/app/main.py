@@ -695,6 +695,12 @@ def list_knowledge_algorithms(db: Session = Depends(get_db)):
     return knowledge.load_algorithms(db.connection())
 
 
+@app.get("/knowledge/documents", tags=["Statistics"])
+def list_knowledge_documents(db: Session = Depends(get_db)):
+    """Knowledge base documents, read-only; [] when the table is not loaded."""
+    return knowledge.load_documents(db.connection())
+
+
 @app.post("/dataset-versions/{version_id}/stat-tests/{test_id}", tags=["Statistics"])
 def run_stat_test(version_id: str, test_id: str, req: StatTestRequest, db: Session = Depends(get_db)):
     v = get_version_or_404(db, version_id)

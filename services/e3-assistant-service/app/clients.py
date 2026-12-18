@@ -87,6 +87,12 @@ class ServiceClients:
     def run_stat_test(self, dataset_version_id: str, test_id: str, body: Dict[str, Any]) -> Dict[str, Any]:
         return self.call("E1", "POST", f"/dataset-versions/{dataset_version_id}/stat-tests/{test_id}", json=body)
 
+    def knowledge_algorithms(self) -> List[Dict[str, Any]]:
+        return self.call("E1", "GET", "/knowledge/algorithms")
+
+    def knowledge_documents(self) -> List[Dict[str, Any]]:
+        return self.call("E1", "GET", "/knowledge/documents")
+
     # ---------------------------------------------------------------- Admin (shared declarations)
     def admin_catalog(self) -> Dict[str, Any]:
         return self.call("ADMIN", "GET", "/admin/catalog")

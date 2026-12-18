@@ -133,7 +133,7 @@ def init_db():
     """Prepare the database. Raises on failure so the container restarts instead of serving 500s."""
     try:
         ensure_database_exists()
-        from . import memory, models  # noqa: F401  (register tables on Base.metadata)
+        from . import knowledge_rag, memory, models  # noqa: F401  (register tables on Base.metadata)
         Base.metadata.create_all(bind=engine)
         add_missing_columns()
         with SessionLocal() as session:

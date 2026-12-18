@@ -1,4 +1,5 @@
 import datetime
+import hmac
 import json
 import os
 import logging
@@ -9,7 +10,7 @@ import uuid
 import httpx
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -17,6 +18,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import audit, goal_parser
+from .knowledge_rag import KnowledgeRAG
 from .memory import EMBED_MODEL, Memory, MessageEmbeddingModel, ollama_embedder, references_block
 from .agent import HISTORY_MESSAGES, Agent
 from .clients import ServiceClients, ServiceError
@@ -40,6 +42,10 @@ async def lifespan(app: FastAPI):
     if MEMORY.embedder is not None:
         slow = Memory(ollama_embedder(timeout=120.0))
         threading.Thread(target=lambda: logger.info(f"memory backfill: {slow.backfill(_history_entry)} messages"),
+                         daemon=True).start()
+    if KNOWLEDGE_RAG.embedder is not None:
+        slow_kb = KnowledgeRAG(ollama_embedder(timeout=120.0))
+        threading.Thread(target=lambda: logger.info(f"knowledge sync: {slow_kb.sync(CLIENTS)}"),
                          daemon=True).start()
     yield
 
@@ -107,8 +113,10 @@ def project_mode(db: Session, project_id: Optional[str]) -> str:
 # LLM agent (Ollama by default; LLM_PROVIDER=fake|replay|ollama)
 # -------------------------------------------------------------
 LLM = build_llm()
-# Conversation memory (embeddings): off with the fake LLM (tests) or EMBED_MODEL=off.
-MEMORY = Memory(ollama_embedder() if LLM.provider != "fake" and EMBED_MODEL != "off" else None)
+# Conversation memory & Knowledge RAG (embeddings): off with the fake LLM (tests) or EMBED_MODEL=off.
+_EMBEDDER = ollama_embedder() if LLM.provider != "fake" and EMBED_MODEL != "off" else None
+MEMORY = Memory(_EMBEDDER)
+KNOWLEDGE_RAG = KnowledgeRAG(_EMBEDDER)
 REGISTRY = build_registry()
 AGENT = Agent(LLM, REGISTRY)
 CLIENTS = ServiceClients()
@@ -144,6 +152,26 @@ def llm_status():
 def list_tools():
     """Typed tools the assistant may call: name, operation class, owner service, argument JSON Schema."""
     return [t.spec() for t in REGISTRY.all()]
+
+
+@app.get("/assistant/knowledge/status", tags=["Knowledge"])
+def knowledge_status():
+    """Chunk counts and last sync timestamp of E3's knowledge RAG index."""
+    return KNOWLEDGE_RAG.status()
+
+
+@app.post("/assistant/knowledge/reindex", tags=["Knowledge"])
+def knowledge_reindex(authorization: Optional[str] = Header(None)):
+    """Trigger an incremental re-index of E1's knowledge base. Requires Bearer ADMIN_SERVICE_TOKEN."""
+    token = os.getenv("ADMIN_SERVICE_TOKEN", "")
+    if not token:
+        raise HTTPException(status_code=503, detail={"code": "SERVICE_TOKEN_MISSING",
+                                                     "message": "ADMIN_SERVICE_TOKEN n'est pas configuré."})
+    if not hmac.compare_digest(authorization or "", f"Bearer {token}"):
+        raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED",
+                                                     "message": "Jeton de service requis."})
+    rag = KnowledgeRAG(ollama_embedder(timeout=120.0)) if KNOWLEDGE_RAG.embedder is not None and LLM.provider != "fake" else KNOWLEDGE_RAG
+    return rag.sync(CLIENTS)
 
 # -------------------------------------------------------------
 # Assistant Conversation Endpoints
