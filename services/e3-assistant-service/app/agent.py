@@ -138,6 +138,30 @@ def ungrounded_numbers(answer: str, corpus: str, user_text: str) -> List[str]:
     return bad
 
 
+# Platform identifiers: project, dataset/version, split, workflow/version, execution, run, job, preprocessing
+# spec, model version, component, and statistical tests written as "<test>_<suffix>" (e.g. anova_tenure_months).
+_STAT_TESTS = "anova|kruskal|ttest|mannwhitney|chi2|pearson|spearman|shapiro|ks"
+_ID = re.compile(rf"(?<![\w.-])(?:p|ds|dsv|split|wf|wfv|exec|run|job|prep|spec|mv|model|comp|custom|{_STAT_TESTS})"
+                 r"_[A-Za-z0-9][\w-]*", re.IGNORECASE)
+# Field names that share those prefixes but are not identifiers (p_value, model_id, test_ratio, split_spec…).
+_FIELD = re.compile(r"^\w+_(?:ids?|refs?|name|type|status|ratio|value|values|spec|version|versions|metrics|inputs|"
+                    r"size|count|class|classes|params|time|date|score|level)$", re.IGNORECASE)
+
+
+def ids_in(text: str) -> List[str]:
+    return [m.rstrip("-_") for m in _ID.findall(text or "") if not _FIELD.match(m.rstrip("-_"))]
+
+
+def ungrounded_ids(answer: str, known_text: str) -> List[str]:
+    """Identifiers in `answer` that no tool result, earlier message or page context contains."""
+    known = {t.lower() for t in re.findall(r"[\w-]+", known_text or "")}
+    return list(dict.fromkeys(i for i in ids_in(answer) if i.lower() not in known))
+
+
+# Messages of the conversation the model sees (5 exchanges): enough to chain several analyses in a row.
+HISTORY_MESSAGES = 10
+
+
 @dataclass
 class TurnResult:
     turn_id: str
@@ -148,6 +172,7 @@ class TurnResult:
     fallback_used: bool = False
     false_action_claim: bool = False   # the model claimed an edit that failed (caught and replaced)
     hallucinated_numbers: List[str] = field(default_factory=list)
+    hallucinated_ids: List[str] = field(default_factory=list)
     invocations: List[Dict[str, Any]] = field(default_factory=list)
     evidence: List[Dict[str, str]] = field(default_factory=list)
     refs: Dict[str, str] = field(default_factory=dict)
@@ -182,7 +207,7 @@ class Agent:
         # What the user actually said (this turn + earlier user turns): tools use it to refuse unconfirmed guesses.
         ctx.user_text = "\n".join([m["content"] for m in (history or []) if m.get("role") == "user"] + [user_text])
         usage = Usage(max_calls=self.limits.max_llm_calls, max_tokens=self.limits.max_tokens_turn)
-        msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt(ctx)}, *(history or [])[-6:],
+        msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt(ctx)}, *(history or [])[-HISTORY_MESSAGES:],
                                       {"role": "user", "content": user_text}]
         res = TurnResult(turn_id=ctx.turn_id, answer="", grounded=True)
         corpus: List[str] = []
@@ -232,7 +257,9 @@ class Agent:
                     res.answer, res.fallback_used, res.false_action_claim = (
                         f"Je n'ai pas pu effectuer la modification demandée : {failed_edit}", True, True)
                     break
-                bad = ungrounded_numbers(answer, "\n".join(corpus), user_text)
+                # numbers may come from this turn's tools, or from earlier verified answers/facts of the conversation
+                past = [m.get("content", "") for m in (history or [])][-HISTORY_MESSAGES:]
+                bad = ungrounded_numbers(answer, "\n".join(corpus + past), user_text)
                 if bad and grounding_repairs < self.limits.max_repairs:
                     grounding_repairs += 1
                     res.hallucinated_numbers = bad
@@ -242,6 +269,25 @@ class Agent:
                 if bad:   # still ungrounded after the repairs: never shown, replaced by verified facts
                     res.hallucinated_numbers = bad
                     self._fallback(res)
+                    break
+                # IDs must come from a tool result (this turn), the conversation, or the page context.
+                known = "\n".join(corpus + [m.get("content", "") for m in (history or [])] + [
+                    ctx.user_text, ctx.project_id or "", ctx.dataset_version_id or "", ctx.workflow_id or "",
+                    ctx.execution_id or "", " ".join(self.registry.names()), json.dumps(res.refs)])
+                bad_ids = ungrounded_ids(answer, known)
+                if bad_ids and grounding_repairs < self.limits.max_repairs:
+                    grounding_repairs += 1
+                    res.hallucinated_ids = bad_ids
+                    msgs.append({"role": "user", "content": f"Ces identifiants ne proviennent d'aucun résultat d'outil : "
+                                                            f"{', '.join(bad_ids)}. N'invente jamais d'identifiant : appelle "
+                                                            "l'outil qui le fournit, ou réponds sans lui."})
+                    continue
+                if bad_ids:   # still invented after the repairs: never shown, ask the user instead
+                    res.hallucinated_ids = bad_ids
+                    self._fallback(res)
+                    res.answer = (f"Je n'ai pas pu vérifier l'identifiant {', '.join(bad_ids)} : aucun outil ne l'a renvoyé. "
+                                  "Pouvez-vous préciser l'élément visé (nom ou identifiant affiché dans l'application) ?"
+                                  + ("\n\n" + res.answer if res.evidence else ""))
                     break
                 res.answer, res.grounded = answer, True
                 break

@@ -46,6 +46,13 @@ VERSIONS = {
                   "schema": [{"name": "surface", "dtype": "float", "nullable": False}, {"name": "rooms", "dtype": "int", "nullable": False},
                              {"name": "city", "dtype": "category", "nullable": True}, {"name": "price", "dtype": "float", "nullable": False}]},
 }
+HOUSE_PROFILE = {
+    "dataset_version_id": "dsv_house", "rows": 500, "status": "ready", "computed_by": "e1",
+    "columns": [{"name": "surface", "dtype": "float", "missing_pct": 0.0}, {"name": "rooms", "dtype": "int", "missing_pct": 0.0},
+                {"name": "city", "dtype": "category", "missing_pct": 4.0, "unique": 3},
+                {"name": "price", "dtype": "float", "missing_pct": 0.0}],
+    "alerts": [{"code": "MISSING_VALUES", "severity": "warning", "column": "city", "message": "4.0 % de valeurs manquantes."}],
+}
 RUNS = [{"id": "run_rf_01", "project_id": PROJECT, "model_id": "random_forest", "primary_metric": "f1",
          "metrics": {"accuracy": 0.842, "f1": 0.821}, "test_evaluated": False},
         {"id": "run_secret", "project_id": OTHER, "model_id": "knn", "primary_metric": "f1", "metrics": {"f1": 0.5}}]
@@ -77,7 +84,8 @@ class FakeE1:
             return _json(VERSIONS[m[1]]) if m[1] in VERSIONS else _err(404, "NOT_FOUND", f"Version introuvable : {m[1]}")
         m = re.fullmatch(r"/datasets/(\w+)/profile", p)
         if m:
-            return _json(PROFILE) if q.get("dataset_version_id") == DSV else _err(404, "NOT_FOUND", "Profil introuvable")
+            prof = {DSV: PROFILE, "dsv_house": HOUSE_PROFILE}.get(q.get("dataset_version_id"))
+            return _json(prof) if prof else _err(404, "NOT_FOUND", "Profil introuvable")
         body = json.loads(req.content) if req.content else {}
         if p == "/preprocessing/catalog":
             return _json(contracts.PREPROCESS_STEPS)
@@ -109,10 +117,12 @@ class FakeE1:
             self.stat_bodies.append(body)
             if m[2] == "nope":
                 return _err(422, "STAT_NOT_IMPLEMENTED", "Aucune implémentation pour le test « nope ».")
-            return _json({"test": "anova", "label": "ANOVA à un facteur", "h0": "moyennes égales",
-                          "columns": {"value": body.get("value"), "group": body.get("group")}, "n": 200,
-                          "statistic": 42.5, "p_value": 0.0001, "alpha": 0.05, "reject_h0": True,
-                          "decision": "p = 0.0001 < 0.05 : on rejette H0", "details": {"df_between": 1}, "on_sample": False})
+            label, stat, pv = {"kruskal": ("Kruskal-Wallis", 2.71, 0.2581), "chi2": ("Khi-deux", 7.42, 0.0245)}.get(
+                m[2], ("ANOVA à un facteur", 42.5, 0.0001))
+            return _json({"test": m[2], "label": label, "h0": "pas d'effet",
+                          "columns": {k: body.get(k) for k in ("value", "group", "x", "y") if body.get(k)}, "n": 200,
+                          "statistic": stat, "p_value": pv, "alpha": 0.05, "reject_h0": pv < 0.05,
+                          "decision": f"p = {pv} : {'on rejette' if pv < 0.05 else 'on ne rejette pas'} H0", "details": {"df_between": 1}, "on_sample": False})
         return _err(404, "NOT_FOUND", p)
 
 

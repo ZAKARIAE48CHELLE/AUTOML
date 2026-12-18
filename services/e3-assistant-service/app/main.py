@@ -17,7 +17,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import audit
-from .agent import Agent
+from .agent import HISTORY_MESSAGES, Agent
 from .clients import ServiceClients, ServiceError
 from .database import check_db_health, get_db, init_db
 from .llm import LLMCancelled, LLMUnavailable, build_llm
@@ -36,7 +36,8 @@ async def lifespan(app: FastAPI):
     init_db()
     yield
 
-from .contracts import contracts
+from .contracts import _DIR as CONTRACTS_DIR, contracts
+from .policy import policy
 
 E1_SERVICE_URL = os.getenv("E1_SERVICE_URL", "")
 
@@ -183,6 +184,16 @@ def _new_conversation(db: Session, project_id: str, user_email: Optional[str]) -
     return conv
 
 
+def _history_entry(m: MessageModel) -> Dict[str, str]:
+    """A past message as the model sees it. Assistant answers carry the verified facts they were built on
+    (tool evidence: ids and results), so follow-ups ("et avec kruskal ?", "compare les deux p-values")
+    keep the earlier columns, datasets and numbers instead of starting over."""
+    facts = [f"{e.get('source_id')} : {e.get('summary')}" for e in ((m.metadata_json or {}).get("evidence_refs") or [])[:6]]
+    content = m.content if m.role != "assistant" or not facts else \
+        m.content + "\n[Faits vérifiés de cette réponse : " + " ; ".join(facts) + "]"
+    return {"role": m.role, "content": content}
+
+
 def _message_to_chat(m: MessageModel) -> ChatMessage:
     meta = m.metadata_json or {}
     return ChatMessage(id=m.id, role=m.role, text=m.content, ts=_utc_iso(m.created_at),
@@ -290,8 +301,8 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
                       # the execution on screen (page context only: never carried over to later turns)
                       execution_id=next((r for r in refs if r.startswith("exec_")), None))
     recent = db.query(MessageModel).filter(MessageModel.conversation_id == conv.id) \
-        .order_by(MessageModel.created_at.desc()).limit(6).all()
-    history = [{"role": m.role, "content": m.content} for m in reversed(recent)]
+        .order_by(MessageModel.created_at.desc()).limit(HISTORY_MESSAGES).all()
+    history = [_history_entry(m) for m in reversed(recent)]
     try:
         turn = AGENT.run(req.message, ctx, history,
                          should_stop=(lambda: req.client_turn_id in CANCELLED_TURNS) if req.client_turn_id else None)
@@ -391,19 +402,11 @@ def parse_goal(req: GoalParseRequest):
 
 
 def required_approvals(spec: Dict[str, Any], mode: str, node_types: List[Dict[str, Any]]) -> List[RequiredApproval]:
-    """Same rules as E4 policy.requirements, so Review lists every approval E4 will ask for."""
-    cls = {t["type"]: t.get("operation_class", "L0") for t in node_types}
-    nodes = spec.get("nodes") or []
-    l2 = [n["id"] for n in nodes if cls.get(n.get("type"), "L0") == "L2"]
-    l3 = [n["id"] for n in nodes if cls.get(n.get("type"), "L0") == "L3"]
-    out: List[RequiredApproval] = []
-    if l2 and mode == "auto":
-        out.append(RequiredApproval(operation_class="L2", node_ids=l2, individual=False))
-    elif l2 and mode == "guided":
-        out += [RequiredApproval(operation_class="L2", node_ids=[i], individual=True) for i in l2]
-    # expert: clicking Run is the (journaled) L2 approval, nothing to ask beforehand
-    out += [RequiredApproval(operation_class="L3", node_ids=[i], individual=True) for i in l3]
-    return out
+    """The shared policy's requirements (what E4 will enforce), so Review lists every approval E4 will ask for.
+    Expert mode: clicking Run is the (journaled) L2 approval, nothing to ask beforehand."""
+    catalog = {t["type"]: t for t in node_types}
+    return [RequiredApproval(operation_class=r["operation_class"], node_ids=r["node_ids"], individual=r["individual"])
+            for r in policy.requirements(spec, mode, catalog) if r["kind"] != "click"]
 
 
 def upstream_error(e: ServiceError) -> HTTPException:
@@ -546,19 +549,12 @@ def get_audit(project_id: str, action: Optional[str] = None, actor_type: Optiona
 
 @app.get("/policy/matrix", response_model=PolicyMatrixResponse, tags=["Policy"])
 def get_policy_matrix():
+    """Served from packages/policy, the single source E4 enforces."""
+    # class labels/examples are display text from packages/contracts/policy.json (same file the web reads)
+    classes = {c["id"]: c for c in json.loads((CONTRACTS_DIR / "policy.json").read_text(encoding="utf-8"))["classes"]}
     return PolicyMatrixResponse(
-        classes=[
-            PolicyClass(id="L0", label="Lecture", examples="aperçu, profil existant, catalogues, métriques, explications"),
-            PolicyClass(id="L1", label="Calcul léger et déterministe", examples="profilage, recommandations de prétraitement, validation, création de version"),
-            PolicyClass(id="L2", label="Exécution coûteuse", examples="entraînement, tuning, enregistrement d'un modèle"),
-            PolicyClass(id="L3", label="Action engageante ou irréversible", examples="évaluation finale test, promotion de modèle, export avec données")
-        ],
-        modes=["auto", "guided", "expert"],
-        matrix=[
-            PolicyMatrixRow(cls="L0", auto="libre", guided="libre", expert="libre"),
-            PolicyMatrixRow(cls="L1", auto="libre, journalisé", guided="libre, journalisé", expert="libre (clic utilisateur)"),
-            PolicyMatrixRow(cls="L2", auto="approbation de plan avec budget", guided="approbation par étape d'exécution", expert="clic utilisateur = approbation implicite journalisée"),
-            PolicyMatrixRow(cls="L3", auto="approbation explicite individuelle", guided="approbation explicite individuelle", expert="approbation explicite individuelle")
-        ]
-    )
+        classes=[PolicyClass(**classes[c]) for c in policy.CLASSES],
+        modes=list(policy.MODES),
+        matrix=[PolicyMatrixRow(cls=c, **policy.MATRIX[c]) for c in policy.CLASSES])
+
 

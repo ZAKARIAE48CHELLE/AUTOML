@@ -120,8 +120,10 @@ services:
       - "8003:8003"
     volumes:
       - ./packages/contracts:/contracts:ro  # catalogue partagé (types de pipeline, modèles, métriques)
+      - ./packages/policy:/policy:ro  # politique d'approbation partagée (L0–L3 × modes)
     environment:
       - CONTRACTS_DIR=/contracts
+      - POLICY_DIR=/policy
       - E4_SERVICE_URL=http://e4-studio-service:8004
       - E1_SERVICE_URL=http://e1-data-service:8001
       - E2_SERVICE_URL=http://e2-training-service:8002
@@ -158,8 +160,10 @@ services:
       - "8004:8004"
     volumes:
       - ./packages/contracts:/contracts:ro  # catalogue partagé (types de pipeline, modèles, métriques)
+      - ./packages/policy:/policy:ro  # politique d'approbation partagée (L0–L3 × modes)
     environment:
       - CONTRACTS_DIR=/contracts
+      - POLICY_DIR=/policy
       - E1_SERVICE_URL=http://e1-data-service:8001
       - PORT=8004
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e4
