@@ -161,8 +161,8 @@ def knowledge_status():
 
 
 @app.post("/assistant/knowledge/reindex", tags=["Knowledge"])
-def knowledge_reindex(authorization: Optional[str] = Header(None)):
-    """Trigger an incremental re-index of E1's knowledge base. Requires Bearer ADMIN_SERVICE_TOKEN."""
+def knowledge_reindex(force: bool = False, authorization: Optional[str] = Header(None)):
+    """Trigger an incremental (or `force=true` full) re-index of E1's knowledge base. Requires Bearer ADMIN_SERVICE_TOKEN."""
     token = os.getenv("ADMIN_SERVICE_TOKEN", "")
     if not token:
         raise HTTPException(status_code=503, detail={"code": "SERVICE_TOKEN_MISSING",
@@ -171,7 +171,7 @@ def knowledge_reindex(authorization: Optional[str] = Header(None)):
         raise HTTPException(status_code=401, detail={"code": "UNAUTHORIZED",
                                                      "message": "Jeton de service requis."})
     rag = KnowledgeRAG(ollama_embedder(timeout=120.0)) if KNOWLEDGE_RAG.embedder is not None and LLM.provider != "fake" else KNOWLEDGE_RAG
-    return rag.sync(CLIENTS)
+    return rag.sync(CLIENTS, force=force)
 
 # -------------------------------------------------------------
 # Assistant Conversation Endpoints

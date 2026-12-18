@@ -291,8 +291,8 @@ def _make_search_handler(default_rag: Optional[KnowledgeRAG]):
 def register_knowledge_tools(reg: Registry, default_rag: Optional[KnowledgeRAG] = None) -> None:
     reg.add(Tool(
         "search_knowledge",
-        "Recherche sémantique en lecture seule dans la base de connaissances E1 (documents, algorithmes, tests statistiques, "
-        "hypothèses et limites). À utiliser pour expliquer « pourquoi / quel test / comment choisir » — jamais pour agir.",
+        "Recherche hybride (cosinus + BM25) en lecture seule dans la base de connaissances E1 (documents, algorithmes, "
+        "tests statistiques, hypothèses, limites, ou vérification d'un modèle inconnu). Max 2 appels par tour ; jamais pour agir.",
         SearchKnowledgeArgs,
         "L0",
         "E3",
@@ -300,8 +300,9 @@ def register_knowledge_tools(reg: Registry, default_rag: Optional[KnowledgeRAG] 
     ))
     reg.add(Tool(
         "recommend_models",
+        "À appeler EN PREMIER pour toute question « quel modèle choisir / quels modèles recommandes-tu ». "
         "Recommande des modèles et leurs hyperparamètres exacts uniquement depuis le catalogue E2 selon la tâche, "
-        "le nombre de lignes, de variables et de classes. Lecture seule : n'entraîne rien et ne modifie aucun workflow.",
+        "le nombre de lignes, de variables et de classes. Lecture seule.",
         RecommendModelsArgs,
         "L0",
         "E2",

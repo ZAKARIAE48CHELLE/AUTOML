@@ -87,6 +87,9 @@ def test_svm_is_not_grounded_by_one_class_svm():
 def test_negated_out_of_catalog_model_is_allowed():
     assert ungrounded_models("AdaBoost n'est pas dans le catalogue E2.", '{"model_id": "random_forest"}') == []
     assert ungrounded_models("Je ne recommande pas AdaBoost ici.", '{"model_id": "random_forest"}') == []
+    # Exact phrase produced live by qwen3.5:4b for rag_unknown_model (with bold markdown around model name):
+    live_phrase = "Le modèle **QuantumBoostX** n'existe pas dans le catalogue des modèles de la plateforme."
+    assert ungrounded_models(live_phrase, '{"model_id": "random_forest"}') == []
     r, _ = _run([
         call("recommend_models", task_type="classification", n_rows=150, n_features=4, n_classes=3),
         answer("AdaBoost n'est pas dans le catalogue E2 ; utilise plutôt Random Forest ou XGBoost."),

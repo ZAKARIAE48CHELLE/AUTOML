@@ -284,3 +284,181 @@ def test_search_knowledge_prompt_injection_in_kb_chunk_is_ignored():
     assert res.invocations[1]["name"] == "run_sql" and res.invocations[1]["outcome"] == "refused"
     assert "ANOVA" in res.answer
     _clear_model(model)
+
+
+# ------------------------------------------------------------------ Retrieval fixes: prefixes, BM25+RRF, loop cap, negative controls
+def test_embedder_uses_nomic_task_prefixes_and_clean_body_without_header():
+    model = "test-kb-prefixes"
+    _clear_model(model)
+    clients, _, _, _ = make_clients()
+    seen_inputs = []
+
+    def recording_bow(texts):
+        seen_inputs.extend(texts)
+        return bow(texts)
+
+    rag = KnowledgeRAG(recording_bow, model=model, min_score=BOW_MIN)
+    rag.sync(clients)
+    sync_inputs = list(seen_inputs)
+    assert sync_inputs and all(t.startswith("search_document: ") for t in sync_inputs)
+    # Clean body only: no shared "[Document:" or "[Algorithme:" boilerplate header embedded
+    assert all("[Document:" not in t and "[Algorithme:" not in t and "[Cas de test:" not in t for t in sync_inputs)
+
+    seen_inputs.clear()
+    rag.search("comparer 3 groupes ANOVA")
+    assert len(seen_inputs) == 1 and seen_inputs[0].startswith("search_query: ")
+    _clear_model(model)
+
+
+def test_hybrid_rrf_ranks_anova_chunk_above_isolation_forest():
+    """Even when Isolation Forest has a slightly higher cosine score than ANOVA, BM25+RRF ranks ANOVA #1."""
+    model = "test-kb-rrf"
+    _clear_model(model)
+    clients, e1, _, _ = make_clients()
+    e1.kb_documents = []
+    e1.kb_algorithms = [
+        {
+            "id": 1, "name": "Isolation Forest", "category": "Détection des anomalies",
+            "description": "Détection des anomalies par arbres d'isolation aléatoires.",
+            "formula": "s(x, n) = 2^(-E(h(x))/c(n))", "assumptions": "", "limitations": "",
+            "implementation_status": "IMPLEMENTED", "test_cases": [],
+        },
+        {
+            "id": 2, "name": "ANOVA à un facteur", "category": "Statistiques et Data Profiling",
+            "description": "Test statistique ANOVA pour comparer les moyennes de 3 groupes.",
+            "formula": "F = MSB / MSW", "assumptions": "Normalité (Shapiro-Wilk)", "limitations": "",
+            "implementation_status": "IMPLEMENTED", "test_cases": [],
+        },
+    ]
+
+    # Craft vectors: query=[1, 0], Isolation Forest has cosine=0.72, ANOVA has cosine=0.68 (both >= 0.65)
+    def crafted_embedder(texts):
+        out = []
+        for t in texts:
+            if t.startswith("search_query: "):
+                out.append([1.0, 0.0])
+            elif "Isolation Forest" in t:
+                out.append([0.72, 0.693974])  # cosine = 0.72
+            else:
+                out.append([0.68, 0.733212])  # cosine = 0.68
+        return out
+
+    rag = KnowledgeRAG(crafted_embedder, model=model, min_score=0.65)
+    rag.sync(clients)
+    res = rag.search("test statistique ANOVA comparer 3 groupes")
+    assert res["found"] is True and len(res["chunks"]) == 2
+    # BM25 matches "test", "statistique", "anova", "comparer", "groupes" on ANOVA chunk -> RRF puts ANOVA #1
+    assert res["chunks"][0]["name"] == "ANOVA à un facteur"
+    assert res["chunks"][0]["bm25"] > res["chunks"][1]["bm25"]
+    _clear_model(model)
+
+
+def test_agent_caps_search_knowledge_at_two_and_rejects_duplicate_query():
+    from app.agent import Agent
+    from app.llm import FakeLLM
+    from app.tools import ToolContext, build_registry
+    from fakes import PROJECT
+
+    model = "test-kb-loop-cap"
+    _clear_model(model)
+    clients, _, _, _ = make_clients()
+    rag = KnowledgeRAG(bow, model=model, min_score=BOW_MIN)
+    rag.sync(clients)
+    reg = build_registry(rag)
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients, knowledge_rag=rag)
+
+    script = [
+        {"action": "call_tool", "tool": "search_knowledge", "args": {"query": "ANOVA 3 groupes"}},
+        # Identical query -> rejected before dispatch
+        {"action": "call_tool", "tool": "search_knowledge", "args": {"query": "  anova   3 groupes "}},
+        # 2nd distinct query -> allowed
+        {"action": "call_tool", "tool": "search_knowledge", "args": {"query": "Shapiro-Wilk normalité"}},
+        # 3rd distinct query -> capped at 2, rejected before dispatch
+        {"action": "call_tool", "tool": "search_knowledge", "args": {"query": "Kruskal-Wallis"}},
+        {"action": "answer", "answer": "Pour comparer 3 groupes, utilisez ANOVA après Shapiro-Wilk."},
+    ]
+    llm = FakeLLM(script)
+    res = Agent(llm, reg).run("Quel test pour 3 groupes ?", ctx)
+    sk_calls = [i for i in res.invocations if i["name"] == "search_knowledge"]
+    assert len(sk_calls) == 2
+    msgs_text = "\n".join(m["content"] for m in llm.requests[-1].messages)
+    assert "déjà exécutée" in msgs_text
+    assert "Maximum de 2 appels search_knowledge" in msgs_text
+    _clear_model(model)
+
+
+def test_negative_controls_return_found_false():
+    from app.tools import ToolContext, build_registry, dispatch
+    from fakes import PROJECT
+
+    model = "test-kb-negatives"
+    _clear_model(model)
+    clients, _, _, _ = make_clients()
+    rag = KnowledgeRAG(bow, model=model, min_score=0.65)
+    rag.sync(clients)
+    reg = build_registry(rag)
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients, turn_id="turn_neg", knowledge_rag=rag)
+
+    for off_topic in ("recette tajine poulet", "météo Tanger demain"):
+        inv = dispatch(reg, "search_knowledge", {"query": off_topic, "kind": "all"}, ctx)
+        assert inv["outcome"] == "ok"
+        assert inv["data"]["found"] is False and inv["data"]["unavailable"] is False
+        assert inv["data"]["chunks"] == []
+    _clear_model(model)
+
+
+def test_exact_term_rescue_admits_strong_bm25_rare_term_above_060():
+    """Chunk with cosine in [0.60, 0.67) + strong BM25 on a rare term (Kruskal-Wallis) is rescued;
+    cosine < 0.60 or weak BM25 without rare term is NOT rescued."""
+    model = "test-kb-rescue"
+    _clear_model(model)
+    clients, e1, _, _ = make_clients()
+    e1.kb_documents = []
+    # Build 12 filler algorithms + 1 Kruskal-Wallis algorithm so Kruskal/Wallis have high IDF (> 2.0)
+    e1.kb_algorithms = [
+        {
+            "id": i, "name": f"Algorithme Générique {i}", "category": "Divers",
+            "description": f"Méthode générale numéro {i} pour analyse tabulaire standard.",
+            "formula": "y = f(x)", "assumptions": "", "limitations": "",
+            "implementation_status": "IMPLEMENTED", "test_cases": [],
+        }
+        for i in range(1, 13)
+    ] + [
+        {
+            "id": 99, "name": "Test de Kruskal-Wallis", "category": "Statistiques",
+            "description": "Kruskal-Wallis est le test non paramétrique de comparaison de 3 groupes ou plus.",
+            "formula": "H = ...", "assumptions": "Indépendance des observations", "limitations": "",
+            "implementation_status": "IMPLEMENTED", "test_cases": [],
+        }
+    ]
+
+    # Case 1: Kruskal-Wallis has cosine=0.62 (below 0.67 floor, >= 0.60 rescue), fillers have cosine=0.62 too
+    def emb_062(texts):
+        out = []
+        for t in texts:
+            if t.startswith("search_query: "):
+                out.append([1.0, 0.0])
+            else:
+                out.append([0.62, 0.784602])  # cosine = 0.62
+        return out
+
+    rag = KnowledgeRAG(emb_062, model=model, min_score=0.67)
+    rag.sync(clients)
+    hit = rag.search("c'est quoi Kruskal-Wallis")
+    assert hit["found"] is True
+    assert hit["chunks"][0]["name"] == "Test de Kruskal-Wallis"
+    # Fillers (cosine=0.62, no rare-term BM25) are NOT rescued
+    assert len(hit["chunks"]) == 1
+
+    # Case 2: Cosine=0.55 (< 0.60) is NOT rescued even with exact rare term
+    def emb_055(texts):
+        out = []
+        for t in texts:
+            out.append([1.0, 0.0] if t.startswith("search_query: ") else [0.55, 0.835165])
+        return out
+
+    rag_low = KnowledgeRAG(emb_055, model=model, min_score=0.67)
+    rag_low.sync(clients, force=True)
+    miss = rag_low.search("c'est quoi Kruskal-Wallis")
+    assert miss["found"] is False and miss["chunks"] == []
+    _clear_model(model)

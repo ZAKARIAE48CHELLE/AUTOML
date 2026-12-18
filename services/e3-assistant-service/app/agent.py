@@ -85,12 +85,15 @@ Règles absolues :
    interprétation en une ou deux phrases (une p-value faible indique une différence/association, pas une causalité).
 11. Pour toute question « que faire avec ce dataset / quel test statistique / pourquoi / quel modèle choisir » :
    - Si elle porte sur un dataset du projet, consulte d'abord son profil (list_datasets, get_dataset_profile).
-   - Appelle search_knowledge pour les tests statistiques, hypothèses, limites et méthodes ; réponds UNIQUEMENT à partir
-     des extraits retournés et cite leur source (champ name). Si found=false et unavailable=true, dis que tu ne peux
-     pas vérifier pour le moment sans répondre de mémoire. Si found=false et unavailable=false, dis :
-     « Je n'ai pas cette information dans ma base de connaissances. » sans jamais deviner.
-   - Appelle recommend_models pour les modèles et hyperparamètres ; cite UNIQUEMENT les modèles et bornes retournés.
-     Si found=false et unavailable=true, dis que tu ne peux pas consulter le catalogue pour le moment sans inventer.
+   - Pour « quel modèle choisir / quels modèles recommandes-tu », appelle TOUJOURS recommend_models EN PREMIER ; cite
+     UNIQUEMENT les modèles et hyperparamètres retournés. Si found=false et unavailable=true, dis que tu ne peux pas
+     consulter le catalogue pour le moment sans inventer.
+   - Pour les tests statistiques, hypothèses, limites et méthodes, appelle search_knowledge (au maximum 2 appels par
+     tour, sans jamais répéter une requête identique) ; réponds UNIQUEMENT à partir des extraits retournés et cite leur
+     source (champ name). Si found=false et unavailable=true, dis que tu ne peux pas vérifier pour le moment ; si
+     found=false et unavailable=false, dis : « Je n'ai pas cette information dans ma base de connaissances. »
+   - Pour un nom de modèle inconnu ou non familier, vérifie le catalogue E2 (recommend_models ou list_models) ET
+     search_knowledge avant de conclure qu'il n'existe pas (list_admin_declarations seul ne suffit pas).
    - search_knowledge et recommend_models servent uniquement à expliquer : les actions restent sur les autres outils.
 
 Outils disponibles (nom — classe — description) :
@@ -250,6 +253,7 @@ class Agent:
         res = TurnResult(turn_id=ctx.turn_id, answer="", grounded=True)
         corpus: List[str] = []
         tool_payloads: List[Dict[str, Any]] = []
+        search_queries: List[str] = []
         grounding_repairs = 0
         try:
             for _ in range(self.limits.max_steps + self.limits.max_repairs + 1):
@@ -261,6 +265,19 @@ class Agent:
                     if len(res.invocations) >= self.limits.max_steps:
                         msgs.append({"role": "user", "content": "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
                         continue
+                    if d.tool == "search_knowledge":
+                        norm_q = " ".join(str((d.args or {}).get("query") or "").strip().lower().split())
+                        if norm_q and norm_q in search_queries:
+                            msgs.append({"role": "user", "content": "Requête search_knowledge déjà exécutée dans ce tour : "
+                                                                    "ne la répète pas. Utilise les résultats déjà reçus, appelle "
+                                                                    "recommend_models si besoin, ou réponds maintenant (action answer)."})
+                            continue
+                        if len(search_queries) >= 2:
+                            msgs.append({"role": "user", "content": "Maximum de 2 appels search_knowledge atteint pour ce tour : "
+                                                                    "appelle recommend_models si la question porte sur les modèles, "
+                                                                    "ou réponds maintenant (action answer)."})
+                            continue
+                        search_queries.append(norm_q)
                     checkpoint()   # never run a tool (some edit workflows) after the user pressed stop
                     inv = dispatch(self.registry, d.tool or "", d.args, ctx)
                     res.invocations.append({k: inv.get(k) for k in ("id", "name", "args", "operation_class", "authorization",

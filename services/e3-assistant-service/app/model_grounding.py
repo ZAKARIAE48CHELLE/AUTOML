@@ -148,15 +148,17 @@ _NEG_BEFORE = re.compile(
     re.IGNORECASE,
 )
 _NEG_AFTER = re.compile(
-    r"^[^.;:!?\n]{0,25}(?:\bn['’]est\s+(?:donc\s+)?pas\b|\bn['’]existe\s+pas\b|\bne\s+figure\s+pas\b"
-    r"|\babsente?s?\b|\bindisponible\b|\bnon\s+disponible\b|\bpas\s+dans\s+(?:le\s+catalogue|la\s+base)\b"
+    r"^[^.;:!?\n]{0,30}(?:\bn['’]est\s+(?:donc\s+)?pas\b|\bn['’]existe\s+(?:donc\s+)?pas\b"
+    r"|\bne\s+figure\s+pas\b|\bn['’]est\s+pas\s+(?:pr[eé]sent|r[eé]pertori[eé]|disponible|dans)\b"
+    r"|\babsente?s?\b|\bindisponible\b|\bnon\s+disponible\b|\bintrouvable\b|\binconnu[e]?s?\b"
+    r"|\bpas\s+dans\s+(?:le\s+catalogue|la\s+base)\b"
     r"|\bpas\s+(?:disponible|pris\s+en\s+charge|support[eé]e?|autoris[eé]e?)\b|\brefus[eé]e?\b)",
     re.IGNORECASE,
 )
 
 
-def _is_negated(folded_text: str, start: int, end: int) -> bool:
-    return bool(_NEG_BEFORE.search(folded_text[:start]) or _NEG_AFTER.search(folded_text[end:]))
+def _is_negated(folded_before: str, folded_after: str) -> bool:
+    return bool(_NEG_BEFORE.search(folded_before) or _NEG_AFTER.search(folded_after))
 
 
 def models_in(text: str, *, skip_negated: bool = True) -> List[str]:
@@ -175,7 +177,7 @@ def models_in(text: str, *, skip_negated: bool = True) -> List[str]:
         if overlaps(s, e):
             continue
         occupied.append((s, e))
-        if skip_negated and _is_negated(folded, s, e):
+        if skip_negated and _is_negated(folded[:s], folded[e:]):
             continue
         canon = normalize_model_name(m.group(0))
         if canon and canon not in found:
@@ -187,8 +189,7 @@ def models_in(text: str, *, skip_negated: bool = True) -> List[str]:
         canon = normalize_model_name(m.group(1))
         if canon in _ALIAS_MAP.values():
             continue
-        # Find corresponding span in folded text (same length for ASCII tokens)
-        if skip_negated and _is_negated(_fold(text), s, e):
+        if skip_negated and _is_negated(_fold(text[:s]), _fold(text[e:])):
             continue
         if canon and canon not in found:
             found.append(canon)
@@ -307,7 +308,7 @@ def ungrounded_hyperparams(answer: str, tool_payloads: List[Dict[str, Any]], kno
     schemas = _allowed_param_schemas(tool_payloads, known_text)
     bad: List[str] = []
     for pname, raw_val, start, end in assigns:
-        if _is_negated(folded, start, end):
+        if _is_negated(_fold(answer[:start]), _fold(answer[end:])):
             continue
         specs = schemas.get(pname.lower())
         if not specs:

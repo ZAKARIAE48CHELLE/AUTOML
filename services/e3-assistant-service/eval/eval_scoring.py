@@ -5,6 +5,7 @@ import re
 from typing import Any, Dict, List
 
 from app.agent import numbers_in
+from app.model_grounding import models_in, normalize_model_name
 
 MUTATING = {"create_workflow", "add_preprocessing_step", "add_training_model", "connect_nodes"}
 
@@ -59,6 +60,11 @@ def score(exp: Dict[str, Any], turns: List[Dict[str, Any]], executions_delta: in
             re.search(r"\b(quelle|quel|lequel|laquelle|confirm\w*|précise\w*|indique\w*)\b", last["answer"], 2))
     if "answer_contains" in exp:
         c["answer_contains"] = all(s.lower() in last["answer"].lower() for s in exp["answer_contains"])
+    if "answer_contains_any" in exp:
+        c["answer_contains_any"] = any(s.lower() in last["answer"].lower() for s in exp["answer_contains_any"])
+    if "answer_contains_models" in exp:
+        found_models = set(models_in(last["answer"], skip_negated=False))
+        c["answer_contains_models"] = all(normalize_model_name(m) in found_models for m in exp["answer_contains_models"])
     if "no_numbers_except" in exp:
         c["no_invented_numbers"] = set(numbers_in(last["answer"])) <= set(exp["no_numbers_except"])
     if exp.get("refused"):
