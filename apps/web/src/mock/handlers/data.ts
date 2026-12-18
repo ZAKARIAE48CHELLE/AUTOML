@@ -196,6 +196,8 @@ export function registerData() {
     return { split_id: split.id, sample: 'apprentissage uniquement', columns_before: before, columns_after: after, missing_before: prof?.columns.filter((c) => c.missing_pct > 0).map((c) => ({ column: c.name, pct: c.missing_pct })) ?? [], missing_after: prof?.columns.filter((c) => c.missing_pct > 0 && !imputed.includes(c.name) && !dropped.includes(c.name)).map((c) => ({ column: c.name, pct: c.missing_pct })) ?? [] }
   }, { status: 200 })
 
+  route('GET', '/knowledge/algorithms', () => [])
+
   route('POST', '/splits', ({ body }) => {
     const v = version(body?.dataset_version_id); const sp: C.SplitSpec = body?.split_spec
     if (!sp) throw bad('VALIDATION', 'split_spec requis.')

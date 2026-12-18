@@ -38,7 +38,7 @@ from .schemas import (
 )
 from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, iter_rows, parse_csv,
                       read_records, split_counts, target_distribution)
-from . import stat_tests
+from . import knowledge, stat_tests
 
 logger = logging.getLogger(__name__)
 
@@ -687,6 +687,12 @@ class StatTestRequest(BaseModel):
 @app.get("/stat-tests", tags=["Statistics"])
 def list_stat_tests():
     return [{"id": k, **v} for k, v in stat_tests.TESTS.items()]
+
+
+@app.get("/knowledge/algorithms", tags=["Statistics"])
+def list_knowledge_algorithms(db: Session = Depends(get_db)):
+    """Knowledge base (algorithms + their test_cases), read-only; [] when the tables are not loaded."""
+    return knowledge.load_algorithms(db.connection())
 
 
 @app.post("/dataset-versions/{version_id}/stat-tests/{test_id}", tags=["Statistics"])
