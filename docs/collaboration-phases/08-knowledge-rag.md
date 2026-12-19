@@ -152,7 +152,7 @@ flowchart LR
       }
       ```
     - Embeds `QUERY + query` (`"search_query: "`), scores cosine similarity against `knowledge_embeddings` rows matching `model == self.model` (and `source_table == kind` if `kind != "all"`).
-    - Threshold: `KNOWLEDGE_MIN_SCORE` (default `0.65`, env-configurable; calibrated live after Step 1).
+    - Threshold: `KNOWLEDGE_MIN_SCORE` (default `0.67`, env-configurable; first set to `0.65`, then calibrated live after Step 1).
     - **Search-time caps only:** sort matches `>= min_score` descending, keep **at most 2 chunks per `(source_table, source_id)`** (`MAX_PER_DOC = 2`) and **at most 3 chunks total** (`TOP_K = 3`), each excerpt truncated to `900` chars.
     - **Below threshold:** returns `{"found": False, "unavailable": False, "chunks": [], "message": "Aucune entrée pertinente dans la base de connaissances. Dis à l'utilisateur que tu n'as pas cette information dans ta base de connaissances."}` — never fabricates content.
     - **Above threshold:** returns `{"found": True, "unavailable": False, "n_chunks": N, "chunks": [{"citation": "<source_table>:<source_id>", "source_table": ..., "name": ..., "category": ..., "score": 0.81, "excerpt": "..."}]}` + `EvidenceRef` (`source_type="rule"`, `source_id="kb:<source_table>:<source_id>"`, `summary="<name>"`).
