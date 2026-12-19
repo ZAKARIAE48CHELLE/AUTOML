@@ -106,6 +106,8 @@ Règles absolues :
    (champs runs et best_run_id) ou list_experiments, puis réponds avec les scores réels retournés (métrique
    principale de chaque run, meilleur run). Ne dis jamais qu'il faut relancer un entraînement pour voir des scores
    qui existent déjà. Pour un nœud en échec, cite uniquement le nœud et le message d'erreur de first_failure.
+   Si balanced_accuracy (ou f1_macro) est nettement plus bas que la métrique principale, dis-le : les classes sont
+   déséquilibrées et un score de 0.5 en balanced_accuracy équivaut au hasard ; ne qualifie jamais un tel modèle de bon.
 
 Outils disponibles (nom — classe — description) :
 {tools}
@@ -263,7 +265,7 @@ class Agent:
         # What the user actually said (this turn + earlier user turns): tools use it to refuse unconfirmed guesses.
         ctx.user_text = "\n".join([m["content"] for m in (history or []) if m.get("role") == "user"] + [user_text])
         ctx.user_message = user_text
-        ctx.last_question = next((m["content"] for m in reversed(history or []) if m.get("role") == "assistant"), None)
+        ctx.recent_replies = [m["content"] for m in reversed(history or []) if m.get("role") == "assistant"][:3]
         usage = Usage(max_calls=self.limits.max_llm_calls, max_tokens=self.limits.max_tokens_turn)
         # `references`: older messages retrieved by similarity (app/memory.py), a delimited DATA block
         msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt(ctx)},

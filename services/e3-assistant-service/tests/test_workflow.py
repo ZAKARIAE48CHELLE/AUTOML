@@ -215,17 +215,37 @@ def test_metric_training_cannot_use_yet_is_refused_not_swapped(env):
     assert inv["outcome"] == "invalid_args" and untrainable[0] in inv["error"]["message"]
 
 
-@pytest.mark.parametrize("answer,question,ok", [
-    ("oui", "La seule colonne candidate est churn. Voulez-vous que je l'utilise comme cible ?", True),
-    ("oui", "Voici le résumé du dataset churn.", False),          # not a question: no confirmation
-    ("oui", "Quelle colonne voulez-vous prédire ?", False),         # the question never named churn
-    ("non", "Voulez-vous utiliser churn comme cible ?", False),
+@pytest.mark.parametrize("answer,replies,ok", [
+    ("oui", ["La seule colonne candidate est churn. Voulez-vous que je l'utilise comme cible ?"], True),
+    # live Dec 19: proposed as a statement, then a models question came in between, then "oui"
+    ("oui", ["Souhaitez-vous que je crée un brouillon de workflow avec ces modèles ?",
+             "Pour ce dataset (`churn_e2e.csv`), la colonne **`churn`** est la seule candidate naturelle pour une cible de "
+             "classification, car elle est catégorielle.\n\nLes autres colonnes sont des variables explicatives potentielles : "
+             "`age`, `income`, `visits`, `plan`, `city`."], True),
+    ("oui", ["Voici le résumé du dataset churn."], False),             # churn named, but never put forward as the target
+    ("oui", ["Quelle colonne voulez-vous prédire ?"], False),          # no column proposed
+    ("non", ["Voulez-vous utiliser churn comme cible ?"], False),
 ])
-def test_short_yes_confirms_only_the_target_the_assistant_proposed(env, answer, question, ok):
+@pytest.mark.parametrize("sent_target", ["churn", None])            # live: the model sent no target at all
+def test_short_yes_confirms_only_the_target_the_assistant_proposed(env, answer, replies, ok, sent_target):
     reg, ctx, _ = env
-    ctx.user_text, ctx.user_message, ctx.last_question = f"Construis un workflow de classification\n{answer}", answer, question
-    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": "churn"}, ctx)
-    assert (inv["outcome"] == "ok") is ok
+    ctx.user_text, ctx.user_message, ctx.recent_replies = f"Je veux un modèle de classification.\n{answer}", answer, replies
+    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": sent_target}, ctx)
+    assert (inv["outcome"] == "ok") is ok, inv.get("error")
+    if ok:
+        assert inv["data"]["target"] == "churn"
+
+
+def test_live_f1_macro_with_a_final_dot_is_never_silently_swapped(env):
+    reg, ctx, e4 = env
+    ctx.user_text = ctx.user_message = ("Construis un workflow de classification sur le dataset churn_e2e.csv pour prédire "
+                                        "si un client part. Métrique principale : f1_macro.")
+    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": "churn", "primary_metric": "f1"}, ctx)
+    if "f1_macro" in wb.trainable_metrics("classification"):
+        spec = e4.versions[inv["data"]["version_id"]]["spec"]
+        assert spec["metadata"]["objective"]["primary_metric"] == "f1_macro"
+    else:   # catalog.json's train.model enum (not E3's file) doesn't list it yet: refuse and say so
+        assert inv["outcome"] == "invalid_args" and "f1_macro" in inv["error"]["message"]
 
 
 def test_get_execution_returns_the_trained_runs_scores_and_the_best_run(env, monkeypatch):

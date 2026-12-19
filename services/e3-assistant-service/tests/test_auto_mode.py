@@ -181,3 +181,26 @@ def test_only_metrics_the_training_node_accepts_are_offered(env):
     enum = reg.get("propose_auto_plan").args_schema()["properties"]["primary_metric"]["anyOf"][0]["enum"]
     assert "f1" in enum and "f1_macro" not in enum and "roc_auc" in enum
     assert e4.workflows == {}
+
+
+# ---------------------------------------------------------------- Dec 19 live retest: "Améliore le meilleur modèle."
+def test_improve_the_best_model_reuses_the_existing_target_and_keeps_the_best_model(env, monkeypatch):
+    import fakes
+    reg, ctx, e4, _ = env
+    first = plan(env)                                   # the project already has a workflow built with target churn
+    monkeypatch.setattr(fakes, "RUNS", [{**fakes.RUNS[0], "model_id": "knn", "metrics": {"f1": 0.95}},
+                                        {**fakes.RUNS[0], "id": "run_lr", "model_id": "logistic_regression", "metrics": {"f1": 0.5}}])
+    new_turn(ctx)
+    ctx.user_text = ctx.user_message = "Améliore le meilleur modèle."   # no target in what the user wrote
+    inv = dispatch(reg, "propose_auto_plan", {"task": "classification"}, ctx)
+    assert inv["outcome"] == "ok", inv.get("error")
+    d = inv["data"]
+    assert d["target"] == "churn" and d["auto_plan"]["portfolio"][0] == "knn" and d["best_run"]["model_id"] == "knn"
+    assert d["workflow_id"] != first["data"]["workflow_id"]
+
+
+def test_auto_mode_sends_improve_requests_from_create_workflow_to_the_auto_plan(env):
+    reg, ctx, _, _ = env
+    ctx.user_text = ctx.user_message = "Améliore le meilleur modèle."
+    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": "churn"}, ctx)
+    assert inv["outcome"] == "invalid_args" and "propose_auto_plan" in inv["error"]["message"]

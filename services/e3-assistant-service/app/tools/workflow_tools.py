@@ -89,38 +89,62 @@ def _saved(ctx: ToolContext, wf_id: str, v_id: str, parent: Optional[str], spec:
                       {"workflow_id": wf_id, "version_id": v_id})
 
 
+def _word(name: str, text: str) -> bool:
+    """`name` as a standalone word: "churn." ending a sentence counts, "churn.csv" or "churn_e2e" don't."""
+    return re.search(rf"(?<![\w.]){re.escape(name)}(?!\w|\.\w)", text or "", re.IGNORECASE) is not None
+
+
 def _named_columns(schema: List[Dict[str, Any]], text: str, dtypes: List[str]) -> List[str]:
     """Columns the user wrote as a standalone word (not part of a file name like churn.csv)."""
-    return [c["name"] for c in schema if c["dtype"] in dtypes
-            and re.search(rf"(?<![\w.]){re.escape(c['name'])}(?![\w.])", text, re.IGNORECASE)]
+    return [c["name"] for c in schema if c["dtype"] in dtypes and _word(c["name"], text)]
 
 
 _YES = re.compile(r"^\s*(oui|yes|ok|okay|d'accord|daccord|exact|exactement|c'est ça|c'est bon|vas-y|go|confirm[ée]?)\b", re.IGNORECASE)
 
 
-def _confirmed(target: str, ctx: ToolContext) -> bool:
-    """A short "oui" answering the assistant's own question that named this column (the user confirmed it)."""
-    q, msg = ctx.last_question or "", ctx.user_message or ""
-    return bool(_YES.match(msg)) and "?" in q and re.search(rf"(?<!\w){re.escape(target)}(?!\w)", q, re.IGNORECASE) is not None
+_TARGET_WORDS = re.compile(r"cible|target|label|à prédire|a predire|variable à expliquer", re.IGNORECASE)
+
+
+def _proposed_target(schema: List[Dict[str, Any]], ctx: ToolContext, dtypes: List[str]) -> Optional[str]:
+    """The one column the assistant itself put forward as the target in a recent reply ("la colonne churn est la
+    seule candidate … pour une cible", or "voulez-vous churn comme cible ?"), newest reply first."""
+    for reply in ctx.recent_replies or []:
+        if not _TARGET_WORDS.search(reply):
+            continue
+        # the sentence that talks about the target first, else the whole reply ("… est churn. Comme cible ?")
+        for part in [x for x in re.split(r"(?<=[.!?:])\s+|\n+", reply) if _TARGET_WORDS.search(x)] + [reply]:
+            named = _named_columns(schema, part, dtypes)
+            if len(named) == 1:
+                return named[0]
+    return None
+
+
+def _confirmed_target(schema: List[Dict[str, Any]], ctx: ToolContext, dtypes: List[str]) -> Optional[str]:
+    """A short yes ("oui", "ok", "vas-y") accepting the target the assistant proposed: the user confirmed it."""
+    return _proposed_target(schema, ctx, dtypes) if _YES.match(ctx.user_message or "") else None
 
 
 def _require_named_target(target: Optional[str], schema: List[Dict[str, Any]], ctx: ToolContext,
                           task: str) -> Optional[str]:
     """Spec §4: an ambiguous target triggers a question. The target must come from the user, not a guess.
 
-    If the model left it empty but the user named exactly one compatible column, that column is used
-    (extraction of what the user wrote, not a guess). Returns the target to use.
+    Accepted: a column the user named, or the one the assistant proposed and the user then confirmed ("oui").
+    If the model left it empty, that named or confirmed column is used (what the user said, not a guess).
     """
     cols = [c["name"] for c in schema]
+    role = next((r for r in contracts.pipeline_type(task)["roles"] if r["role"] == "target"), None)
+    dtypes = role["dtypes"] if role else [c["dtype"] for c in schema]
+    confirmed = _confirmed_target(schema, ctx, dtypes) if ctx.user_text is not None else None
     if not target and ctx.user_text:
-        role = next((r for r in contracts.pipeline_type(task)["roles"] if r["role"] == "target"), None)
-        named = _named_columns(schema, ctx.user_text, role["dtypes"] if role else [c["dtype"] for c in schema])
+        named = _named_columns(schema, ctx.user_text, dtypes)
         if len(named) == 1:
             return named[0]
+        if confirmed:
+            return confirmed
     if not target:
         raise wb.BuildError("Cible non précisée par l'utilisateur : pose-lui la question avant de créer le workflow "
                             f"(colonnes possibles : {', '.join(cols)}).")
-    if ctx.user_text is not None and target.lower() not in ctx.user_text.lower() and not _confirmed(target, ctx):
+    if ctx.user_text is not None and target.lower() not in ctx.user_text.lower() and target != confirmed:
         raise wb.BuildError(f"L'utilisateur n'a pas indiqué la cible « {target} » : demande-lui de confirmer la colonne "
                             f"à prédire (colonnes possibles : {', '.join(cols)}).")
     return target
@@ -130,8 +154,7 @@ def _user_metric(task: str, ctx: ToolContext) -> Optional[str]:
     """The one metric id the user wrote (latest message first), so the model can't swap f1_macro for f1.
     A metric of the pipeline that training doesn't accept yet is refused rather than silently replaced."""
     for text in (ctx.user_message, ctx.user_text):
-        named = {m for m in contracts.pipeline_type(task)["metrics"]
-                 if text and re.search(rf"(?<![\w.]){re.escape(m)}(?![\w.])", text, re.IGNORECASE)}
+        named = {m for m in contracts.pipeline_type(task)["metrics"] if _word(m, text)}
         if len(named) == 1:
             m = named.pop()
             if m not in wb.trainable_metrics(task):
@@ -142,9 +165,17 @@ def _user_metric(task: str, ctx: ToolContext) -> Optional[str]:
     return None
 
 
-def create_workflow(a: CreateWorkflowArgs, ctx: ToolContext, with_register: bool = True) -> ToolResult:
+_IMPROVE = re.compile(r"am[ée]liore|optimise|meilleur mod[eè]le|automl|tuning", re.IGNORECASE)
+
+
+def create_workflow(a: CreateWorkflowArgs, ctx: ToolContext, with_register: bool = True,
+                    confirmed_target: bool = False) -> ToolResult:
+    if with_register and ctx.mode == "auto" and _IMPROVE.search(ctx.user_message or ""):
+        raise wb.BuildError("Mode Auto : pour améliorer le meilleur modèle, appelle propose_auto_plan (il reprend la cible, "
+                            "le dataset et la métrique du workflow existant et garde le meilleur modèle) au lieu de create_workflow.")
     v = resolve_dsv(a.dataset_version_id, ctx)
-    a = a.model_copy(update={"target": _require_named_target(a.target, v.get("schema") or [], ctx, a.task),
+    target = a.target if confirmed_target else _require_named_target(a.target, v.get("schema") or [], ctx, a.task)
+    a = a.model_copy(update={"target": target,
                              "primary_metric": _user_metric(a.task, ctx) or a.primary_metric})
     available = {m["id"] for m in ctx.clients.model_catalog(a.task) if not m.get("disabled")}
     blocked = [m for m in a.models if m not in available]
