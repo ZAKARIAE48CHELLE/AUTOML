@@ -161,7 +161,12 @@ class Executor:
             return
         nodes, keys = {n["id"]: n for n in spec["nodes"]}, node_keys(spec)
         meta = spec.get("metadata") or {}
-        ctx = {"project_id": self.store[exec_id].get("project_id"), "task": meta.get("task"), "target": meta.get("target")}
+        ctx = {
+            "project_id": self.store[exec_id].get("project_id"),
+            "workflow_version_id": self.store[exec_id].get("workflow_version_id"),
+            "task": meta.get("task"),
+            "target": meta.get("target"),
+        }
         for nid in topo_order(spec):
             e = self.store[exec_id]
             if e["status"] in TERMINAL:

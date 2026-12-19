@@ -69,6 +69,10 @@ def _infer_input_schema_from_run(run: ExperimentRunModel, artifact_ref: str) -> 
             return loaded["input_schema"]
         loaded = loaded.get("pipeline") or loaded.get("estimator") or loaded
 
+    raw_schema = getattr(loaded, "_aistudio_input_schema", None)
+    if isinstance(raw_schema, list) and raw_schema:
+        return raw_schema
+
     feature_names = getattr(loaded, "feature_names_in_", None)
     if feature_names is not None:
         dtypes_map: Dict[str, str] = {}
@@ -78,9 +82,10 @@ def _infer_input_schema_from_run(run: ExperimentRunModel, artifact_ref: str) -> 
             for step in named_steps.values():
                 transformers = getattr(step, "transformers_", None)
                 if transformers:
-                    for name, _, cols in transformers:
+                    for name, trans, cols in transformers:
                         if isinstance(cols, (list, tuple)):
-                            inferred_dtype = "category" if "cat" in str(name).lower() else "float"
+                            t_str = str(trans).lower() + " " + str(name).lower()
+                            inferred_dtype = "category" if any(k in t_str for k in ("cat", "onehot", "ordinal")) else "float"
                             for c in cols:
                                 dtypes_map[str(c)] = inferred_dtype
         return [

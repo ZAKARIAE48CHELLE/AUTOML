@@ -38,7 +38,7 @@ try:
         load_train_val,
         train_model,
     )
-    from .engine.trainer import _fetch_split, build_split_preprocessor
+    from .engine.trainer import _fetch_split, build_split_preprocessor, get_split_metadata
     from .inference import run_inference
     from .inference.engine import _find_artifact_file, _load_artifact
     from .models import (
@@ -97,7 +97,7 @@ except (ImportError, ValueError):
         load_train_val,
         train_model,
     )
-    from engine.trainer import _fetch_split, build_split_preprocessor
+    from engine.trainer import _fetch_split, build_split_preprocessor, get_split_metadata
     from inference import run_inference
     from inference.engine import _find_artifact_file, _load_artifact
     from models import (
@@ -292,20 +292,30 @@ def validate_training(req: TrainingValidateRequest):
         # Validation des hyperparamètres contre le JSON Schema du modèle
         props = m.get("params_schema", {}).get("properties", {})
         for param_name, param_val in req.params.items():
-            if param_name in props:
-                spec = props[param_name]
-                if spec.get("type") == "integer" and not isinstance(param_val, int):
-                    issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
-                                                  message=f"Le paramètre '{param_name}' doit être un entier."))
-                elif spec.get("type") == "number" and not isinstance(param_val, (int, float)):
-                    issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
-                                                  message=f"Le paramètre '{param_name}' doit être un nombre."))
-                if "minimum" in spec and isinstance(param_val, (int, float)) and param_val < spec["minimum"]:
-                    issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
-                                                  message=f"Le paramètre '{param_name}' ({param_val}) est inférieur au minimum ({spec['minimum']})."))
-                if "maximum" in spec and isinstance(param_val, (int, float)) and param_val > spec["maximum"]:
-                    issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
-                                                  message=f"Le paramètre '{param_name}' ({param_val}) dépasse le maximum ({spec['maximum']})."))
+            if param_name not in props:
+                if param_name != "cv_folds":
+                    allowed_p = ", ".join(props.keys()) or "aucun"
+                    issues.append(ValidationIssue(
+                        code="T_PARAM",
+                        severity="error",
+                        path=f"params.{param_name}",
+                        message=f"Paramètre inconnu pour {m.get('label', req.model_id)} : '{param_name}'.",
+                        hint=f"Paramètres acceptés : {allowed_p}.",
+                    ))
+                continue
+            spec = props[param_name]
+            if spec.get("type") == "integer" and not isinstance(param_val, int):
+                issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
+                                              message=f"Le paramètre '{param_name}' doit être un entier."))
+            elif spec.get("type") == "number" and not isinstance(param_val, (int, float)):
+                issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
+                                              message=f"Le paramètre '{param_name}' doit être un nombre."))
+            if "minimum" in spec and isinstance(param_val, (int, float)) and param_val < spec["minimum"]:
+                issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
+                                              message=f"Le paramètre '{param_name}' ({param_val}) est inférieur au minimum ({spec['minimum']})."))
+            if "maximum" in spec and isinstance(param_val, (int, float)) and param_val > spec["maximum"]:
+                issues.append(ValidationIssue(code="T_PARAM", severity="error", path=f"params.{param_name}",
+                                              message=f"Le paramètre '{param_name}' ({param_val}) dépasse le maximum ({spec['maximum']})."))
 
     if req.task and req.primary_metric not in contracts.pipeline_type(req.task)["metrics"]:
         allowed = ", ".join(contracts.pipeline_type(req.task)["metrics"])
@@ -359,6 +369,7 @@ def _to_experiment_run(r: ExperimentRunModel) -> ExperimentRun:
         test_evaluated=r.test_evaluated,
         artifacts=r.artifacts or [],
         curve=r.curve,
+        confusion_matrix=r.confusion_matrix,
         mlflow_run_id=r.mlflow_run_id or "",
         execution_id=r.execution_id,
         workflow_version_id=r.workflow_version_id,
@@ -412,6 +423,11 @@ def _idempotent(db: Session, key: str | None, kind: str, current: Any, run: Any)
 def _extract_execution_id(req: Any) -> str | None:
     ref = getattr(req, "execution_ref", None) or {}
     return getattr(req, "execution_id", None) or (ref.get("execution_id") if isinstance(ref, dict) else None)
+
+
+def _extract_workflow_version_id(req: Any) -> str | None:
+    ref = getattr(req, "execution_ref", None) or {}
+    return getattr(req, "workflow_version_id", None) or (ref.get("workflow_version_id") if isinstance(ref, dict) else None)
 
 
 def _require_orchestrator(authorization: str | None, req: Any = None) -> None:
@@ -503,8 +519,11 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
+    split = _fetch_split(req.split_id)
     X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target, req.preprocess_spec_id)
-    preprocessor = build_split_preprocessor(_fetch_split(req.split_id), req.preprocess_spec_id, req.target)
+    preprocessor = build_split_preprocessor(split, req.preprocess_spec_id, req.target)
+    raw_input_schema, class_labels = get_split_metadata(split, req.target)
+    cv_folds = int(((split or {}).get("split_spec") or {}).get("cv_folds") or req.params.get("cv_folds") or 1)
 
     result = train_model(
         model_id=req.model_id,
@@ -516,9 +535,12 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
         params=req.params,
         seed=req.seed,
         run_id=run_id,
+        cv_folds=cv_folds,
         preprocessor=preprocessor,
         allow_custom=bool(m.get("custom")),
         extra_metrics=admin_catalog.custom_metrics(),
+        input_schema=raw_input_schema,
+        class_labels=class_labels,
     )
 
     config_hash = calculate_config_hash(req.model_id, req.params, req.seed)
@@ -549,8 +571,10 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
         metrics_std=result.get("metrics_std"),
         test_evaluated=False,
         artifacts=[{"name": result["artifact_filename"], "kind": "joblib", "checksum": result["checksum"]}],
+        confusion_matrix=result["diagnostics"].get("confusion_matrix"),
         mlflow_run_id=mlflow_run_id,
         execution_id=_extract_execution_id(req),
+        workflow_version_id=_extract_workflow_version_id(req),
         duration_s=result["duration_s"],
         seed=req.seed,
         created_at=now_str
@@ -642,8 +666,11 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
+    split = _fetch_split(req.split_id)
     X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target, req.preprocess_spec_id)
-    preprocessor = build_split_preprocessor(_fetch_split(req.split_id), req.preprocess_spec_id, req.target)
+    preprocessor = build_split_preprocessor(split, req.preprocess_spec_id, req.target)
+    raw_input_schema, class_labels = get_split_metadata(split, req.target)
+    cv_folds = int(((split or {}).get("split_spec") or {}).get("cv_folds") or 1)
     if preprocessor is not None:
         from sklearn.base import clone
         _hpo_prep = clone(preprocessor)
@@ -693,9 +720,12 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
         params=best_params,
         seed=req.seed,
         run_id=run_id,
+        cv_folds=cv_folds,
         preprocessor=preprocessor,
         allow_custom=bool(m.get("custom")),
         extra_metrics=admin_catalog.custom_metrics(),
+        input_schema=raw_input_schema,
+        class_labels=class_labels,
     )
 
     config_hash = calculate_config_hash(req.model_id, best_params, req.seed)
@@ -725,8 +755,10 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
         metrics=final_model_res["metrics"],
         test_evaluated=False,
         artifacts=[{"name": final_model_res["artifact_filename"], "kind": "joblib", "checksum": final_model_res["checksum"]}],
+        confusion_matrix=final_model_res["diagnostics"].get("confusion_matrix"),
         mlflow_run_id=mlflow_run_id,
         execution_id=_extract_execution_id(req),
+        workflow_version_id=_extract_workflow_version_id(req),
         duration_s=final_model_res["duration_s"],
         seed=req.seed,
         created_at=now_str
@@ -830,6 +862,9 @@ def final_evaluate(db: Session, r: ExperimentRunModel) -> Dict[str, float]:
     r.test_metrics = {k: float(v) for k, v in evaluate_on_test(_load_artifact(path), _run_task(r), r.seed, r.split_id, extra_metrics=admin_catalog.custom_metrics()).items()
                       if isinstance(v, (int, float))}
     r.test_evaluated = True
+    db.query(ModelRegistryModel).filter(ModelRegistryModel.run_id == r.id).update(
+        {ModelRegistryModel.test_evaluated: True}, synchronize_session=False
+    )
     db.commit()
     db.refresh(r)
     return r.test_metrics

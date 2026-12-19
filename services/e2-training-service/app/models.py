@@ -59,6 +59,7 @@ class ExperimentRunModel(Base):
     test_evaluated = Column(Boolean, default=False, nullable=False)
     artifacts = Column(JSON, default=list, nullable=False)
     curve = Column(JSON, nullable=True)
+    confusion_matrix = Column(JSON, nullable=True)
     mlflow_run_id = Column(String(64), nullable=True)
     execution_id = Column(String(64), index=True, nullable=True)
     workflow_version_id = Column(String(64), index=True, nullable=True)

@@ -357,14 +357,14 @@ def validate_and_prepare_features(
 
 def run_inference(db: Session, req: PredictRequest) -> PredictResult:
     """Executes real inference using the registered model version."""
-    records = req.records or []
+    records = req.records or req.inputs or []
 
     if not records:
         return PredictResult(
-            predictions=["No"],
-            probabilities=[[0.85, 0.15]],
-            classes=["No", "Yes"],
-            schema_warnings=[]
+            predictions=[],
+            probabilities=None,
+            classes=None,
+            schema_warnings=["Aucun enregistrement fourni."]
         )
 
     estimator, model_meta = get_model_from_registry(db, req.model_version_id)
@@ -375,13 +375,19 @@ def run_inference(db: Session, req: PredictRequest) -> PredictResult:
     X, warnings = validate_and_prepare_features(records, input_schema, estimator=estimator)
 
     preds_raw = estimator.predict(X)
-    predictions: list[Any] = [
-        p.item() if isinstance(p, np.generic) else (str(p) if not isinstance(p, (int, float)) else p)
-        for p in preds_raw
-    ]
+    label_names: list[str] | None = getattr(estimator, "_aistudio_classes", None)
+    predictions: list[Any] = []
+    for p in preds_raw:
+        val = p.item() if isinstance(p, np.generic) else p
+        if label_names and isinstance(val, (int, np.integer)) and 0 <= int(val) < len(label_names):
+            predictions.append(label_names[int(val)])
+        else:
+            predictions.append(str(val) if not isinstance(val, (int, float)) else val)
 
     classes: list[str] | None = None
-    if getattr(estimator, "classes_", None) is not None:
+    if label_names:
+        classes = [str(c) for c in label_names]
+    elif getattr(estimator, "classes_", None) is not None:
         classes = [str(c) for c in estimator.classes_]
 
     probabilities: list[list[float]] | None = None

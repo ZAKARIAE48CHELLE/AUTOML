@@ -109,7 +109,7 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
     train = {"split_id": one("split") if "split" in inputs else None, "preprocess_spec_id": one("spec") if "spec" in inputs else None,
              "model_id": p.get("model_id"), "primary_metric": p.get("primary_metric"), "seed": p.get("seed"),
              # E2 falls back to its own defaults (project p_churn, classification) when these are missing.
-             **{k: v for k, v in (ctx or {}).items() if k in ("project_id", "task", "target") and v}}
+             **{k: v for k, v in (ctx or {}).items() if k in ("project_id", "workflow_version_id", "task", "target") and v}}
     if t == "train.model":
         r = post("E2", "/training/jobs", {**train, "params": p.get("params") or {}})
         return _job("E2", "/training/jobs", r.get("job_id") or r["id"], "run")
@@ -130,8 +130,8 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
         r = post("E2", f"/experiments/{quote(one('run'), safe='')}/final-evaluation", {})
         return {"outputs": {"run": r.get("run_id") or one("run")}}
     if t == "model.register":
-        r = post("E2", "/models/registry", {"run_id": one("run"), "name": p.get("name") or node["id"],
-                                            **({"project_id": ctx["project_id"]} if (ctx or {}).get("project_id") else {})})
+        reg_extra = {k: v for k, v in (ctx or {}).items() if k in ("project_id", "workflow_version_id") and v}
+        r = post("E2", "/models/registry", {"run_id": one("run"), "name": p.get("name") or node["id"], **reg_extra})
         return {"outputs": {"version": r.get("model_version_id") or r["id"]}}
     raise AdapterError("NO_ADAPTER", f"Aucun adaptateur pour le type {t}.")
 

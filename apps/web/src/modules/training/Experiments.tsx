@@ -8,6 +8,7 @@ import { Button, Card, EmptyState, ErrorBanner, PageHeader, Spinner, Table } fro
 import { MetricBars } from '@/components/charts'
 import { fmtDate, fmtNum, shortId } from '@/lib/format'
 import { RowActions } from '@/components/RowActions'
+import { ConfusionMatrixTable } from './ConfusionMatrixTable'
 
 export function Experiments() {
   const { projectId } = useSession(); const [sel, setSel] = useState<string[]>([]); const [modelF, setModelF] = useState('')
@@ -25,6 +26,29 @@ export function Experiments() {
       {cmp.data && <Card className="mb-4" title={`Classement — ${cmp.data.primary_metric} (${cmp.data.direction === 'maximize' ? 'à maximiser' : 'à minimiser'})`}>
         <MetricBars keys={[cmp.data.primary_metric]} rows={cmp.data.entries.map((e) => ({ name: byId[e.run_id]?.name ?? e.run_id, [cmp.data!.primary_metric]: e.metrics[cmp.data!.primary_metric] }))} />
         <Table head={['Rang', 'Run', ...Object.keys(cmp.data.entries[0].metrics)]}>{cmp.data.entries.map((e) => <tr key={e.run_id}><td className="td font-semibold">{e.rank}</td><td className="td"><Link className="text-brand-700 hover:underline" to={`/training/experiments/${e.run_id}`}>{byId[e.run_id]?.name}</Link></td>{Object.values(e.metrics).map((v, i) => <td key={i} className="td">{fmtNum(v)}</td>)}</tr>)}</Table>
+        {cmp.data.entries.some((e) => byId[e.run_id]?.confusion_matrix?.length) && (
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Matrices de confusion</h4>
+            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+              {cmp.data.entries.map((e) => {
+                const run = byId[e.run_id]
+                const cm = run?.confusion_matrix
+                if (!cm?.length) return null
+                return (
+                  <div key={e.run_id} className="rounded-md border border-slate-200 p-3">
+                    <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+                      <Link className="font-semibold text-brand-700 hover:underline truncate" to={`/training/experiments/${e.run_id}`}>
+                        #{e.rank} {run?.name ?? e.run_id}
+                      </Link>
+                      <span className="shrink-0 font-mono text-[11px] text-slate-500">{run?.model_id}</span>
+                    </div>
+                    <ConfusionMatrixTable matrix={cm} />
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
         <p className="mt-2 text-xs text-slate-400">protocole {cmp.data.protocol_hash}</p></Card>}
       <div className="mb-3 flex items-center gap-2"><label className="text-xs text-slate-500" htmlFor="mf">Modèle</label><select id="mf" className="input w-48" value={modelF} onChange={(e) => setModelF(e.target.value)}><option value="">Tous</option>{[...new Set((q.data ?? []).map((r) => r.model_id))].map((m) => <option key={m}>{m}</option>)}</select></div>
       {q.isLoading ? <Spinner shape="table" /> : !runs.length ? <EmptyState title="Aucune expérience" hint="Les runs apparaissent après une exécution d'entraînement." /> : (

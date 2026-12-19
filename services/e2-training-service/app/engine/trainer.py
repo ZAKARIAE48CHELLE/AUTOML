@@ -401,6 +401,8 @@ def train_model(
     preprocessor: Any = None,
     allow_custom: bool = False,
     extra_metrics: Optional[List[str]] = None,
+    input_schema: Optional[List[Dict[str, Any]]] = None,
+    class_labels: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Trains a model on training data, validates on validation data, and serializes artifact."""
     start_time = time.time()
@@ -466,6 +468,11 @@ def train_model(
         diagnostics["feature_importances"] = [round(float(v), 4) for v in inner_est.feature_importances_]
 
     duration_s = round(time.time() - start_time, 3)
+
+    if input_schema is not None:
+        setattr(estimator, "_aistudio_input_schema", input_schema)
+    if class_labels:
+        setattr(estimator, "_aistudio_classes", list(class_labels))
 
     artifact_filename = f"{run_id}_{model_id}.joblib"
     artifact_path = ARTIFACTS_DIR / artifact_filename
@@ -616,6 +623,20 @@ def _split_part_xy(
     y = pd.to_numeric(df[target], errors="coerce")
     keep = y.notna().to_numpy()
     return X.to_numpy(dtype=float)[keep], y.to_numpy(dtype=float)[keep]
+
+
+def get_split_metadata(split: Optional[Dict[str, Any]], target: Optional[str] = None) -> tuple[Optional[List[Dict[str, Any]]], Optional[List[str]]]:
+    """Extracts raw feature input_schema and sorted class labels from E1 split metadata."""
+    if split is None:
+        return None, None
+    effective_target = (split.get("split_spec") or {}).get("target") or target
+    raw_schema = [
+        {"name": c["name"], "dtype": c["dtype"], "nullable": bool(c.get("nullable", True))}
+        for c in (split.get("schema") or [])
+        if c.get("name") and c["name"] != effective_target
+    ]
+    labels = sorted(str(d["label"]) for d in (split.get("target_distribution") or []) if "label" in d)
+    return (raw_schema or None), (labels or None)
 
 
 def build_split_preprocessor(split: Optional[Dict[str, Any]], preprocess_spec_id: Optional[str], target: Optional[str]) -> Any:

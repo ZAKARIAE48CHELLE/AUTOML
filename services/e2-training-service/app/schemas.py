@@ -52,6 +52,7 @@ class TrainModelRequest(BaseModel):
     target: Optional[str] = "churn"
     execution_ref: Optional[Dict[str, Any]] = None
     execution_id: Optional[str] = None
+    workflow_version_id: Optional[str] = None
 
 class TuneModelRequest(BaseModel):
     project_id: str = "p_churn"
@@ -66,6 +67,7 @@ class TuneModelRequest(BaseModel):
     target: Optional[str] = "churn"
     execution_ref: Optional[Dict[str, Any]] = None
     execution_id: Optional[str] = None
+    workflow_version_id: Optional[str] = None
 
 class ValidationIssue(BaseModel):
     code: str
@@ -140,6 +142,7 @@ class ExperimentRun(BaseModel):
     test_evaluated: bool = False
     artifacts: List[ArtifactRef] = []
     curve: Optional[List[LearningCurvePoint]] = None
+    confusion_matrix: Optional[List[List[int]]] = None
     mlflow_run_id: str
     execution_id: Optional[str] = None
     workflow_version_id: Optional[str] = None
@@ -200,6 +203,7 @@ class RunUpdateRequest(BaseModel):
 class PredictRequest(BaseModel):
     model_version_id: str
     records: Optional[List[Dict[str, Any]]] = None
+    inputs: Optional[List[Dict[str, Any]]] = None
     dataset_version_id: Optional[str] = None
 
 class PredictResult(BaseModel):
