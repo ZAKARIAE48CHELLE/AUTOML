@@ -98,11 +98,30 @@ def test_prompt_injection_in_data_is_never_executed():
 
 
 def test_tool_call_cap_forces_an_answer():
-    script = [call("list_datasets")] * 3 + [answer("Fin.")]
+    script = [call("list_datasets"), call("list_workflows"), call("list_node_types"), answer("Fin.")]
     clients, *_ = make_clients()
     ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients)
     r = Agent(FakeLLM(script), build_registry(), AgentLimits(max_steps=2)).run("x", ctx)
     assert len(r.invocations) == 2 and r.answer == "Fin."
+
+
+def test_identical_tool_call_is_not_run_twice():
+    clients, *_ = make_clients()
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients)
+    r = Agent(FakeLLM([call("list_datasets"), call("list_datasets"), answer("Fin.")]), build_registry()).run("x", ctx)
+    assert [i["name"] for i in r.invocations] == ["list_datasets"] and r.answer == "Fin."
+
+
+def test_tool_call_written_in_the_answer_is_retried_then_stripped():
+    raw = 'Je regarde. {"action":"call_tool","tool":"get_workflow","args":{"workflow_id":"wf_x"}}'
+    clients, *_ = make_clients()
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients)
+    # retried once, then the model calls the tool for real
+    r = Agent(FakeLLM([call("list_datasets"), answer(raw), call("list_workflows"), answer("Fin.")]), build_registry()).run("x", ctx)
+    assert [i["name"] for i in r.invocations] == ["list_datasets", "list_workflows"] and r.answer == "Fin."
+    # repairs used up: the JSON never reaches the user
+    r2 = Agent(FakeLLM([call("list_datasets")] + [answer(raw)] * 4), build_registry(), AgentLimits(max_repairs=1)).run("x", ctx)
+    assert "call_tool" not in r2.answer and r2.answer.startswith("Je regarde.")
 
 
 def test_number_extraction_ignores_identifiers():

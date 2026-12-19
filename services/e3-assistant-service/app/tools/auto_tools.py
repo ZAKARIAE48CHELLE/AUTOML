@@ -54,7 +54,7 @@ def propose_auto_plan(a: AutoPlanArgs, ctx: ToolContext) -> ToolResult:
     if len(models) < 2:
         raise wb.BuildError(f"Pas assez de modèles disponibles pour un portefeuille ({', '.join(models) or 'aucun'}).")
     res = create_workflow(CreateWorkflowArgs(task=a.task, dataset_version_id=a.dataset_version_id, target=a.target,
-                                             primary_metric=a.primary_metric, models=models), ctx)
+                                             primary_metric=a.primary_metric, models=models), ctx, with_register=False)
     budget = plan_budget(len(models))
     res.data["auto_plan"] = {
         "portfolio": models, "plan_budget": budget,

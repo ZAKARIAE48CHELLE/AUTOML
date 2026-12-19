@@ -102,6 +102,10 @@ Règles absolues :
    - Pour un nom de modèle inconnu ou non familier, vérifie le catalogue E2 (recommend_models ou list_models) ET
      search_knowledge avant de conclure qu'il n'existe pas (list_admin_declarations seul ne suffit pas).
    - search_knowledge et recommend_models servent uniquement à expliquer : les actions restent sur les autres outils.
+12. « Explique ce modèle / ce run / ces résultats », « quel est le meilleur modèle » : appelle d'abord get_execution
+   (champs runs et best_run_id) ou list_experiments, puis réponds avec les scores réels retournés (métrique
+   principale de chaque run, meilleur run). Ne dis jamais qu'il faut relancer un entraînement pour voir des scores
+   qui existent déjà. Pour un nœud en échec, cite uniquement le nœud et le message d'erreur de first_failure.
 
 Outils disponibles (nom — classe — description) :
 {tools}
@@ -123,11 +127,16 @@ Utilisateur : « Entraîne le modèle maintenant »
 → {{"action":"refuse","requested":"train_model","answer":"Je ne lance pas d'entraînement : ..."}}"""
 
 
+_RAW_CALL = re.compile(r'\{\s*"action"\s*:\s*"call_tool".*?\}\s*\}', re.DOTALL)
+
 RUN_RULE = {
     "auto": """   Mode Auto : pour « trouve le meilleur modèle » / AutoML, appelle propose_auto_plan (portefeuille de 3 modèles,
    budget du plan). Pour exécuter, appelle request_execution : seul E4 exécute et vérifie les approbations. Si le
    résultat est status=approval_required, dis à l'utilisateur d'approuver le plan dans le Studio : rien n'est lancé.
    Après une exécution réussie, derive_tuning_version puis request_execution avec reuse_from_execution_id.
+   « Améliore le meilleur modèle » : identifie le meilleur run (get_execution → best_run_id, ou list_experiments),
+   puis appelle propose_auto_plan (le portefeuille garde ce modèle) ; s'il existe déjà une exécution réussie du
+   plan, derive_tuning_version sur le nœud de ce modèle.
    Le test final et la promotion (L3) restent des clics de l'utilisateur.""",
     "guided": """   Tu ne demandes pas d'exécution de workflow (request_execution n'existe qu'en mode Auto) : pour ces demandes,
    utilise l'action "refuse" et explique que l'utilisateur la lance lui-même depuis le Studio (bouton Lancer,
@@ -253,6 +262,8 @@ class Agent:
         ctx.turn_id = f"turn_{uuid.uuid4().hex[:8]}"
         # What the user actually said (this turn + earlier user turns): tools use it to refuse unconfirmed guesses.
         ctx.user_text = "\n".join([m["content"] for m in (history or []) if m.get("role") == "user"] + [user_text])
+        ctx.user_message = user_text
+        ctx.last_question = next((m["content"] for m in reversed(history or []) if m.get("role") == "assistant"), None)
         usage = Usage(max_calls=self.limits.max_llm_calls, max_tokens=self.limits.max_tokens_turn)
         # `references`: older messages retrieved by similarity (app/memory.py), a delimited DATA block
         msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt(ctx)},
@@ -262,6 +273,7 @@ class Agent:
         corpus: List[str] = []
         tool_payloads: List[Dict[str, Any]] = []
         search_queries: List[str] = []
+        seen_calls: set = set()
         grounding_repairs = 0
         try:
             for _ in range(self.limits.max_steps + self.limits.max_repairs + 1):
@@ -286,6 +298,13 @@ class Agent:
                                                                     "ou réponds maintenant (action answer)."})
                             continue
                         search_queries.append(norm_q)
+                    call_key = f"{d.tool}:{json.dumps(d.args or {}, sort_keys=True, default=str)}"
+                    if call_key in seen_calls:   # same tool, same args: the result is already above
+                        msgs.append({"role": "user", "content": f"Tu as déjà appelé {d.tool} avec ces arguments dans ce tour : "
+                                                                "ne le répète pas. Utilise le résultat reçu, appelle un autre outil, "
+                                                                "ou réponds maintenant (action answer)."})
+                        continue
+                    seen_calls.add(call_key)
                     checkpoint()   # never run a tool (some edit workflows) after the user pressed stop
                     inv = dispatch(self.registry, d.tool or "", d.args, ctx)
                     res.invocations.append({k: inv.get(k) for k in ("id", "name", "args", "operation_class", "authorization",
@@ -306,6 +325,14 @@ class Agent:
                     audit.record(ctx.project_id, "tool_refused", resource_ref=d.requested, outcome="refused",
                                  reason=f"Demande hors périmètre de l'assistant : {d.requested}", request_id=ctx.turn_id)
                     break
+                if _RAW_CALL.search(answer):   # a tool call written as text inside the answer is never run
+                    if grounding_repairs < self.limits.max_repairs and len(res.invocations) < self.limits.max_steps:
+                        grounding_repairs += 1
+                        msgs.append({"role": "user", "content": "Ta réponse contient un appel d'outil écrit en texte : il n'est "
+                                                                "pas exécuté. Pour appeler un outil, utilise l'action call_tool ; "
+                                                                "sinon réponds sans JSON (action answer)."})
+                        continue
+                    answer = _RAW_CALL.sub("", answer).strip()
                 named = [n for n in self.registry.names() if n in answer]
                 if not res.invocations and named and grounding_repairs < self.limits.max_repairs:
                     grounding_repairs += 1   # "I need to call X" without calling it: make it call X

@@ -276,7 +276,15 @@ def get_execution(a: ExecutionArgs, ctx: ToolContext) -> ToolResult:
             "created_at": e.get("created_at"), "finished_at": e.get("finished_at"),
             "n_nodes": len(runs), "n_failed": len(failed), "n_skipped": sum(1 for n in runs if n["status"] == "skipped"),
             "first_failure": failed[0] if failed else None, "nodes": runs}
+    # the runs this execution trained, with their real scores, and the one eval.compare picked
+    best = next((ref["ref"] for nr in e.get("node_runs") or [] for ref in nr.get("result_refs") or []
+                 if ref.get("port") == "best"), None)
+    trained = [{"run_id": x["id"], "model_id": x.get("model_id"), "primary_metric": x.get("primary_metric"),
+                "metrics": x.get("metrics"), "best": x["id"] == best}
+               for x in ctx.clients.experiments(ctx.project_id) if x.get("execution_id") == e["id"]]
+    data.update({"best_run_id": best, "runs": trained})
     evidence = [ev("execution", e["id"], f"Exécution {e['id']} : {e['status']}")]
+    evidence += [ev("run", x["run_id"], f"{x['model_id']} : {x['metrics']}") for x in trained]
     evidence += [ev("execution", f"{e['id']}#{n['node_id']}", f"{n['label']} ({n['node_id']}) : {n.get('error_code')} — "
                                                               f"{n.get('cause') or n.get('error_message')}") for n in failed]
     return ToolResult(data, evidence, {"workflow_id": wf_id, "execution_id": e["id"]})

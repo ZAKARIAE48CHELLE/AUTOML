@@ -95,6 +95,15 @@ def _named_columns(schema: List[Dict[str, Any]], text: str, dtypes: List[str]) -
             and re.search(rf"(?<![\w.]){re.escape(c['name'])}(?![\w.])", text, re.IGNORECASE)]
 
 
+_YES = re.compile(r"^\s*(oui|yes|ok|okay|d'accord|daccord|exact|exactement|c'est ça|c'est bon|vas-y|go|confirm[ée]?)\b", re.IGNORECASE)
+
+
+def _confirmed(target: str, ctx: ToolContext) -> bool:
+    """A short "oui" answering the assistant's own question that named this column (the user confirmed it)."""
+    q, msg = ctx.last_question or "", ctx.user_message or ""
+    return bool(_YES.match(msg)) and "?" in q and re.search(rf"(?<!\w){re.escape(target)}(?!\w)", q, re.IGNORECASE) is not None
+
+
 def _require_named_target(target: Optional[str], schema: List[Dict[str, Any]], ctx: ToolContext,
                           task: str) -> Optional[str]:
     """Spec §4: an ambiguous target triggers a question. The target must come from the user, not a guess.
@@ -111,26 +120,45 @@ def _require_named_target(target: Optional[str], schema: List[Dict[str, Any]], c
     if not target:
         raise wb.BuildError("Cible non précisée par l'utilisateur : pose-lui la question avant de créer le workflow "
                             f"(colonnes possibles : {', '.join(cols)}).")
-    if ctx.user_text is not None and target.lower() not in ctx.user_text.lower():
+    if ctx.user_text is not None and target.lower() not in ctx.user_text.lower() and not _confirmed(target, ctx):
         raise wb.BuildError(f"L'utilisateur n'a pas indiqué la cible « {target} » : demande-lui de confirmer la colonne "
                             f"à prédire (colonnes possibles : {', '.join(cols)}).")
     return target
 
 
-def create_workflow(a: CreateWorkflowArgs, ctx: ToolContext) -> ToolResult:
+def _user_metric(task: str, ctx: ToolContext) -> Optional[str]:
+    """The one metric id the user wrote (latest message first), so the model can't swap f1_macro for f1.
+    A metric of the pipeline that training doesn't accept yet is refused rather than silently replaced."""
+    for text in (ctx.user_message, ctx.user_text):
+        named = {m for m in contracts.pipeline_type(task)["metrics"]
+                 if text and re.search(rf"(?<![\w.]){re.escape(m)}(?![\w.])", text, re.IGNORECASE)}
+        if len(named) == 1:
+            m = named.pop()
+            if m not in wb.trainable_metrics(task):
+                raise wb.BuildError(f"La métrique « {m} » demandée n'est pas encore acceptée par le nœud d'entraînement "
+                                    f"(possibles : {', '.join(wb.trainable_metrics(task))}) : dis-le à l'utilisateur "
+                                    "et demande-lui laquelle utiliser, sans en choisir une à sa place.")
+            return m
+    return None
+
+
+def create_workflow(a: CreateWorkflowArgs, ctx: ToolContext, with_register: bool = True) -> ToolResult:
     v = resolve_dsv(a.dataset_version_id, ctx)
-    a = a.model_copy(update={"target": _require_named_target(a.target, v.get("schema") or [], ctx, a.task)})
+    a = a.model_copy(update={"target": _require_named_target(a.target, v.get("schema") or [], ctx, a.task),
+                             "primary_metric": _user_metric(a.task, ctx) or a.primary_metric})
     available = {m["id"] for m in ctx.clients.model_catalog(a.task) if not m.get("disabled")}
     blocked = [m for m in a.models if m not in available]
     if blocked:
         raise wb.BuildError(f"Modèle(s) indisponible(s) dans le catalogue E2 : {', '.join(blocked)}.")
-    spec = wb.build_workflow(a.task, v["id"], v.get("schema") or [], a.target, a.primary_metric, list(a.models))
+    spec = wb.build_workflow(a.task, v["id"], v.get("schema") or [], a.target, a.primary_metric, list(a.models),
+                            with_register=with_register)
     target = spec["metadata"].get("target")
     name = a.name or f"Plan IA — {target or a.task} ({v.get('name')})"
     r = ctx.clients.create_workflow(ctx.project_id, name, spec)
     models = [n["params"]["model_id"] for n in wb.nodes_of(spec, "train.model")]
     return _saved(ctx, r["workflow_id"], r["version_id"], None, spec,
-                  f"Workflow {a.task} créé : cible {target}, modèles {', '.join(models)}", name)
+                  f"Workflow {a.task} créé : cible {target}, métrique {spec['metadata']['objective']['primary_metric']}, "
+                  f"modèles {', '.join(models)}" + (", puis test final et enregistrement (à approuver)" if with_register else ""), name)
 
 
 def _edit(ctx: ToolContext, wf_id: Optional[str], op) -> ToolResult:

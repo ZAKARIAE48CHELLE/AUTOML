@@ -147,8 +147,10 @@ def ensure_valid(spec: Dict[str, Any]) -> None:
 
 # ------------------------------------------------------------------ operations
 def build_workflow(task: str, dsv_id: str, schema: List[Dict[str, Any]], target: Optional[str],
-                   metric: Optional[str], models: List[str], goal_id: Optional[str] = None) -> Dict[str, Any]:
-    """dataset → split → preprocess → K models → compare (no final test / register: L3 steps stay manual)."""
+                   metric: Optional[str], models: List[str], goal_id: Optional[str] = None,
+                   with_register: bool = False) -> Dict[str, Any]:
+    """dataset → split → preprocess → K models → compare, then with_register: → final test → register.
+    The final test (L3) needs its own approval before any run (so Auto plans leave it out); promotion stays a click."""
     pt = contracts.pipeline_type(task)
     cols = {c["name"]: c for c in schema}
     needs_target = any(r["role"] == "target" and r["required"] for r in pt["roles"])
@@ -194,6 +196,11 @@ def build_workflow(task: str, dsv_id: str, schema: List[Dict[str, Any]], target:
     cmp_ = _node(spec, "eval.compare", {"min_succeeded": 1})
     for t in trains:
         _edge(spec, t["id"], "run", cmp_["id"], "runs")
+    if with_register:   # register is fed by the final test (rule V8), not by compare
+        final = _node(spec, "eval.final_test", {})
+        reg = _node(spec, "model.register", {"name": f"{roles.get('target') or task}-{task}"})
+        _edge(spec, cmp_["id"], "best", final["id"], "run")
+        _edge(spec, final["id"], "run", reg["id"], "run")
     ensure_valid(spec)
     return spec
 
