@@ -50,6 +50,8 @@ class TrainModelRequest(BaseModel):
     task: Optional[Task] = "classification"
     seed: int = 42
     target: Optional[str] = "churn"
+    execution_ref: Optional[Dict[str, Any]] = None
+    execution_id: Optional[str] = None
 
 class TuneModelRequest(BaseModel):
     project_id: str = "p_churn"
@@ -62,6 +64,8 @@ class TuneModelRequest(BaseModel):
     max_minutes: int = 2
     seed: int = 42
     target: Optional[str] = "churn"
+    execution_ref: Optional[Dict[str, Any]] = None
+    execution_id: Optional[str] = None
 
 class ValidationIssue(BaseModel):
     code: str

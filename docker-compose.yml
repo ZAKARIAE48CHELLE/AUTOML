@@ -93,11 +93,14 @@ services:
       - "8002:8002"
     volumes:
       - ./packages/contracts:/contracts:ro  # catalogue partagé (types de pipeline, modèles, métriques)
+      - ./packages/prep:/prep:ro  # preprocessing partagé (fit par fold dans E2)
     environment:
       - CONTRACTS_DIR=/contracts
+      - PREP_DIR=/prep
       - PORT=8002
       - E1_SERVICE_URL=http://e1-data-service:8001  # training reads split partitions from E1
       - ADMIN_SERVICE_URL=http://admin-service:8005  # shared declarations (GET /admin/catalog)
+      - E4_SERVICE_TOKEN=${E4_SERVICE_TOKEN:-dev-e4-service-token}
       - DATABASE_URL=postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/ai_studio_e2
     depends_on:
       postgres:
@@ -170,6 +173,7 @@ services:
       # Governance mode (E3) and model registry (E2) lookups
       - E2_SERVICE_URL=http://e2-training-service:8002
       - E3_SERVICE_URL=http://e3-assistant-service:8003
+      - E4_SERVICE_TOKEN=${E4_SERVICE_TOKEN:-dev-e4-service-token}
       # Admin declarations (custom components, metrics) and the sandbox that runs component code
       - ADMIN_SERVICE_URL=http://admin-service:8005
       - SANDBOX_URL=http://sandbox-runner:8006

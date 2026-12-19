@@ -316,6 +316,15 @@ def validate_and_prepare_features(
     # Build schema-aligned DataFrame (no truncation, no sorted-key scrambling)
     aligned_rows = [{col: r.get(col, None) for col in expected_cols} for r in records]
     df = pd.DataFrame(aligned_rows, columns=expected_cols)
+    if input_schema:
+        _bool_map = {True: 1.0, False: 0.0, "true": 1.0, "false": 0.0, "1": 1.0, "0": 0.0, "yes": 1.0, "no": 0.0}
+        _dtypes = {c["name"]: c.get("dtype") for c in input_schema}
+        for col in expected_cols:
+            dt = _dtypes.get(col)
+            if dt == "bool":
+                df[col] = df[col].map(lambda v: _bool_map.get(v.lower() if isinstance(v, str) else v, np.nan))
+            elif dt in ("int", "float"):
+                df[col] = pd.to_numeric(df[col], errors="coerce")
 
     # If estimator is a Pipeline / ColumnTransformer / Bundle, pass DataFrame directly
     accepts_dataframe = (

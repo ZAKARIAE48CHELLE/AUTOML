@@ -8,11 +8,17 @@ from sklearn.metrics import (
     balanced_accuracy_score,
     brier_score_loss,
     calinski_harabasz_score,
+    cohen_kappa_score,
     davies_bouldin_score,
+    explained_variance_score,
     f1_score,
+    jaccard_score,
     log_loss,
+    matthews_corrcoef,
+    max_error,
     mean_absolute_error,
     mean_squared_error,
+    median_absolute_error,
     precision_score,
     r2_score,
     recall_score,
@@ -88,6 +94,38 @@ def compute_regression_metrics(
         "mape": round(mape, 4),
         "smape": round(smape, 4),
     }
+
+
+def compute_extra_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    task: str,
+    metric_ids: list[str],
+) -> dict[str, float]:
+    """Computes Admin-declared custom metrics when requested."""
+    out: dict[str, float] = {}
+    if not metric_ids:
+        return out
+    is_clf = task in ("classification", "text_classification")
+    clf_scorers = {
+        "cohen_kappa": lambda: cohen_kappa_score(y_true, y_pred),
+        "matthews_corrcoef": lambda: matthews_corrcoef(y_true, y_pred),
+        "jaccard": lambda: jaccard_score(y_true, y_pred, average="weighted", zero_division=0),
+    }
+    reg_scorers = {
+        "explained_variance": lambda: explained_variance_score(y_true, y_pred),
+        "median_absolute_error": lambda: median_absolute_error(y_true, y_pred),
+        "max_error": lambda: max_error(y_true, y_pred),
+    }
+    scorers = clf_scorers if is_clf else reg_scorers
+    for mid in metric_ids:
+        fn = scorers.get(mid)
+        if fn is not None:
+            try:
+                out[mid] = round(float(fn()), 4)
+            except (ValueError, TypeError) as exc:
+                logging.getLogger(__name__).debug("Custom metric %s unavailable: %s", mid, exc)
+    return out
 
 
 def compute_clustering_metrics(

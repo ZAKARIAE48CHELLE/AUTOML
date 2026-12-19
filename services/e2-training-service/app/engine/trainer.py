@@ -1,15 +1,21 @@
 import hashlib
 import importlib.util
+import inspect
 import logging
 import os
+import sys
 from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional
 
 import joblib
 import numpy as np
+from sklearn.base import clone
 from sklearn.cluster import AgglomerativeClustering, DBSCAN, KMeans
+from sklearn.pipeline import Pipeline
 from sklearn.ensemble import (
+    AdaBoostClassifier,
+    AdaBoostRegressor,
     GradientBoostingClassifier,
     GradientBoostingRegressor,
     IsolationForest,
@@ -29,6 +35,7 @@ try:
         compute_anomaly_metrics,
         compute_classification_metrics,
         compute_clustering_metrics,
+        compute_extra_metrics,
         compute_regression_metrics,
     )
     from .dl_models import (
@@ -42,6 +49,7 @@ except (ImportError, ValueError):
         compute_anomaly_metrics,
         compute_classification_metrics,
         compute_clustering_metrics,
+        compute_extra_metrics,
         compute_regression_metrics,
     )
     from engine.dl_models import (
@@ -50,6 +58,19 @@ except (ImportError, ValueError):
         TabPFNTabularEstimator,
         export_model_to_onnx,
     )
+
+_PREP_ENV = os.getenv("PREP_DIR")
+_trainer_parents = Path(__file__).resolve().parents
+_PREP_DIR = (
+    Path(_PREP_ENV)
+    if _PREP_ENV
+    else ((_trainer_parents[4] if len(_trainer_parents) > 4 else _trainer_parents[-1]) / "packages" / "prep")
+)
+for _p in [str(_PREP_DIR / "py"), str(_PREP_DIR)]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from aistudio_prep import build_preprocessor
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +91,7 @@ SUPPORTED_CORE_MODELS = {
     "logistic_regression",
     "random_forest",
     "gradient_boosting",
+    "adaboost",
     "knn",
     "linear_regression",
     "ridge",
@@ -96,7 +118,59 @@ def is_model_available(model_id: str) -> bool:
     return False
 
 
-def get_estimator(model_id: str, task: str = "classification", params: Optional[Dict[str, Any]] = None, seed: int = 42) -> Any:
+def _instantiate_filtered(cls: Any, params: Dict[str, Any], seed: int) -> Any:
+    """Instantiates an sklearn-compatible estimator filtering params to accepted __init__ kwargs."""
+    sig = inspect.signature(cls.__init__)
+    accepted = set(sig.parameters) - {"self"}
+    has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    filtered = dict(params) if has_kwargs else {k: v for k, v in params.items() if k in accepted}
+    if "random_state" in accepted:
+        filtered.setdefault("random_state", seed)
+    return cls(**filtered)
+
+
+def _build_custom_estimator(model_id: str, task: str, params: Dict[str, Any], seed: int) -> Any:
+    """Instantiates an Admin-declared custom model using matching sklearn estimators."""
+    from sklearn.ensemble import (
+        BaggingClassifier,
+        BaggingRegressor,
+        ExtraTreesClassifier,
+        ExtraTreesRegressor,
+        HistGradientBoostingClassifier,
+        HistGradientBoostingRegressor,
+    )
+    from sklearn.linear_model import ElasticNet, Lasso, SGDClassifier, SGDRegressor
+    from sklearn.svm import SVR
+    from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+
+    if task == "clustering":
+        return _instantiate_filtered(KMeans, {"n_clusters": 3, **params}, seed)
+    if task == "anomaly_detection":
+        return _instantiate_filtered(IsolationForest, params, seed)
+
+    is_clf = task in ("classification", "text_classification")
+    custom_map: Dict[str, Any] = {
+        "extra_trees": ExtraTreesClassifier if is_clf else ExtraTreesRegressor,
+        "decision_tree": DecisionTreeClassifier if is_clf else DecisionTreeRegressor,
+        "hist_gradient_boosting": HistGradientBoostingClassifier if is_clf else HistGradientBoostingRegressor,
+        "bagging": BaggingClassifier if is_clf else BaggingRegressor,
+        "sgd": SGDClassifier if is_clf else SGDRegressor,
+        "elastic_net": ElasticNet,
+        "lasso": Lasso,
+        "svc": SVC,
+        "svr": SVR,
+    }
+    cls = custom_map.get(model_id) or (HistGradientBoostingClassifier if is_clf else HistGradientBoostingRegressor)
+    return _instantiate_filtered(cls, params, seed)
+
+
+def get_estimator(
+    model_id: str,
+    task: str = "classification",
+    params: Optional[Dict[str, Any]] = None,
+    seed: int = 42,
+    allow_custom: bool = False,
+) -> Any:
     """Instantiates an ML/DL estimator for the requested model_id and task."""
     params = params.copy() if params else {}
     params.pop("cv_folds", None)
@@ -117,6 +191,11 @@ def get_estimator(model_id: str, task: str = "classification", params: Optional[
         params.setdefault("random_state", seed)
         params.setdefault("n_estimators", 100)
         return GradientBoostingClassifier(**params) if is_classification else GradientBoostingRegressor(**params)
+
+    elif model_id == "adaboost":
+        params.setdefault("random_state", seed)
+        params.setdefault("n_estimators", 50)
+        return AdaBoostClassifier(**params) if is_classification else AdaBoostRegressor(**params)
 
     elif model_id == "knn":
         params.setdefault("n_neighbors", 5)
@@ -237,6 +316,9 @@ def get_estimator(model_id: str, task: str = "classification", params: Optional[
     elif model_id == "one_class_svm":
         return OneClassSVM(**params)
 
+    if allow_custom:
+        return _build_custom_estimator(model_id, task, params, seed)
+
     raise ValueError(f"Unsupported model_id: {model_id}")
 
 
@@ -245,6 +327,7 @@ def _evaluate_supervised(
     X: np.ndarray,
     y: np.ndarray,
     task: str,
+    extra_metrics: Optional[List[str]] = None,
 ) -> Dict[str, float]:
     preds = estimator.predict(X)
     if task in ("classification", "text_classification"):
@@ -254,18 +337,28 @@ def _evaluate_supervised(
                 probs = estimator.predict_proba(X)
             except Exception:
                 probs = None
-        return compute_classification_metrics(y, preds, probs)
-    return compute_regression_metrics(y, preds)
+        res = compute_classification_metrics(y, preds, probs)
+    else:
+        res = compute_regression_metrics(y, preds)
+    if extra_metrics:
+        res.update(compute_extra_metrics(y, preds, task, extra_metrics))
+    return res
+
+
+def _index_rows(X: Any, idx: np.ndarray) -> Any:
+    return X.iloc[idx] if hasattr(X, "iloc") else X[idx]
 
 
 def _run_cross_validation(
     model_id: str,
-    X: np.ndarray,
+    X: Any,
     y: np.ndarray,
     task: str,
     params: Optional[Dict[str, Any]],
     seed: int,
     cv_folds: int,
+    preprocessor: Any = None,
+    allow_custom: bool = False,
 ) -> Optional[Dict[str, float]]:
     if cv_folds <= 1 or task not in ("classification", "regression"):
         return None
@@ -280,9 +373,14 @@ def _run_cross_validation(
 
     fold_scores: Dict[str, List[float]] = {}
     for tr_idx, va_idx in splitter.split(X, y):
-        est = get_estimator(model_id=model_id, task=task, params=params, seed=seed)
-        est.fit(X[tr_idx], y[tr_idx])
-        m = _evaluate_supervised(est, X[va_idx], y[va_idx], task)
+        X_tr, X_va = _index_rows(X, tr_idx), _index_rows(X, va_idx)
+        est = get_estimator(model_id=model_id, task=task, params=params, seed=seed, allow_custom=allow_custom)
+        if preprocessor is not None:
+            fold_est: Any = Pipeline([("prep", clone(preprocessor)), ("model", est)])
+        else:
+            fold_est = est
+        fold_est.fit(X_tr, y[tr_idx])
+        m = _evaluate_supervised(fold_est, X_va, y[va_idx], task)
         for k, v in m.items():
             fold_scores.setdefault(k, []).append(float(v))
 
@@ -291,21 +389,30 @@ def _run_cross_validation(
 
 def train_model(
     model_id: str,
-    X_train: np.ndarray,
+    X_train: Any,
     y_train: np.ndarray,
-    X_val: np.ndarray,
+    X_val: Any,
     y_val: np.ndarray,
     task: str = "classification",
     params: Optional[Dict[str, Any]] = None,
     seed: int = 42,
     run_id: str = "run_default",
     cv_folds: int = 1,
+    preprocessor: Any = None,
+    allow_custom: bool = False,
+    extra_metrics: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Trains a model on training data, validates on validation data, and serializes artifact."""
     start_time = time.time()
     effective_cv = int((params or {}).get("cv_folds", cv_folds))
 
-    estimator = get_estimator(model_id=model_id, task=task, params=params, seed=seed)
+    base_estimator = get_estimator(model_id=model_id, task=task, params=params, seed=seed, allow_custom=allow_custom)
+    can_pipeline = hasattr(base_estimator, "predict")
+    estimator: Any = (
+        Pipeline([("prep", clone(preprocessor)), ("model", base_estimator)])
+        if (preprocessor is not None and can_pipeline)
+        else base_estimator
+    )
     diagnostics: Dict[str, Any] = {}
     metrics_std: Optional[Dict[str, float]] = None
 
@@ -314,11 +421,16 @@ def train_model(
             estimator.fit(X_train)
             train_labels = estimator.predict(X_train)
             val_labels = estimator.predict(X_val)
+            X_val_eval = estimator.named_steps["prep"].transform(X_val) if isinstance(estimator, Pipeline) else X_val
+            X_tr_eval = estimator.named_steps["prep"].transform(X_train) if isinstance(estimator, Pipeline) else X_train
         else:
-            train_labels = estimator.fit_predict(X_train)
-            val_labels = estimator.fit_predict(X_val)
-        val_metrics = compute_clustering_metrics(X_val, val_labels)
-        train_metrics = compute_clustering_metrics(X_train, train_labels)
+            prep_fit = clone(preprocessor).fit(X_train) if preprocessor is not None else None
+            X_tr_eval = prep_fit.transform(X_train) if prep_fit is not None else X_train
+            X_val_eval = prep_fit.transform(X_val) if prep_fit is not None else X_val
+            train_labels = estimator.fit_predict(X_tr_eval)
+            val_labels = estimator.fit_predict(X_val_eval)
+        val_metrics = compute_clustering_metrics(X_val_eval, val_labels)
+        train_metrics = compute_clustering_metrics(X_tr_eval, train_labels)
         diagnostics["n_clusters_val"] = int(len(set(val_labels) - {-1}))
 
     elif task == "anomaly_detection":
@@ -334,21 +446,24 @@ def train_model(
         estimator.fit(X_train, y_train)
         train_pred = estimator.predict(X_train)
         val_pred = estimator.predict(X_val)
-        val_metrics = _evaluate_supervised(estimator, X_val, y_val, task)
+        val_metrics = _evaluate_supervised(estimator, X_val, y_val, task, extra_metrics=extra_metrics)
         train_metrics = (
             compute_classification_metrics(y_train, train_pred)
             if task in ("classification", "text_classification")
             else compute_regression_metrics(y_train, train_pred)
         )
-        metrics_std = _run_cross_validation(model_id, X_train, y_train, task, params, seed, effective_cv)
+        metrics_std = _run_cross_validation(
+            model_id, X_train, y_train, task, params, seed, effective_cv, preprocessor=preprocessor, allow_custom=allow_custom
+        )
         if task in ("classification", "text_classification"):
             try:
                 diagnostics["confusion_matrix"] = confusion_matrix(y_val, val_pred).tolist()
             except Exception:
                 pass
 
-    if hasattr(estimator, "feature_importances_"):
-        diagnostics["feature_importances"] = [round(float(v), 4) for v in estimator.feature_importances_]
+    inner_est = estimator.named_steps["model"] if isinstance(estimator, Pipeline) else estimator
+    if hasattr(inner_est, "feature_importances_"):
+        diagnostics["feature_importances"] = [round(float(v), 4) for v in inner_est.feature_importances_]
 
     duration_s = round(time.time() - start_time, 3)
 
@@ -357,10 +472,11 @@ def train_model(
     joblib.dump(estimator, artifact_path)
 
     onnx_path = None
-    if hasattr(estimator, "network_") and estimator.network_ is not None:
+    if hasattr(inner_est, "network_") and inner_est.network_ is not None:
         try:
             onnx_file = ARTIFACTS_DIR / f"{run_id}_{model_id}.onnx"
-            onnx_path = export_model_to_onnx(estimator, input_dim=X_train.shape[1], output_path=onnx_file)
+            X_onnx_sample = estimator.named_steps["prep"].transform(X_train) if isinstance(estimator, Pipeline) else X_train
+            onnx_path = export_model_to_onnx(inner_est, input_dim=X_onnx_sample.shape[1], output_path=onnx_file)
         except Exception as e:
             logger.warning(f"Could not export ONNX companion for {model_id}: {e}")
 
@@ -429,9 +545,28 @@ def _fetch_split(split_id: Optional[str]) -> Optional[Dict[str, Any]]:
     return {**split, "schema": v.json().get("schema", [])}
 
 
-def _split_part_xy(split: Dict[str, Any], part: str, task: str, target: Optional[str]) -> tuple:
-    """Rows of one partition as (X float matrix, y). Feature columns and class labels come from E1's schema and split
-    metadata, not from the partition, so train, validation and test always line up."""
+def _fetch_preprocess_spec(preprocess_spec_id: Optional[str]) -> Optional[List[Dict[str, Any]]]:
+    """Fetches E1 PreprocessSpec steps if E1_SERVICE_URL and preprocess_spec_id are set."""
+    import httpx
+    if not _e1_url() or not preprocess_spec_id:
+        return None
+    r = httpx.get(f"{_e1_url()}/preprocessing/specs/{preprocess_spec_id}", timeout=10)
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    spec = r.json().get("spec") or {}
+    return spec.get("steps") or []
+
+
+def _split_part_xy(
+    split: Dict[str, Any],
+    part: str,
+    task: str,
+    target: Optional[str],
+    raw_df: bool = False,
+) -> tuple:
+    """Rows of one partition as (X matrix or DataFrame, y). Feature columns and class labels come from E1's schema
+    and split metadata, not from the partition, so train, validation and test always line up."""
     import io
     import httpx
     import pandas as pd
@@ -443,7 +578,29 @@ def _split_part_xy(split: Dict[str, Any], part: str, task: str, target: Optional
     if task not in UNSUPERVISED and (not target or target not in df.columns):
         raise ValueError(f"Colonne cible introuvable dans le split {split['id']} : {target!r}")
     dtypes = {c["name"]: c["dtype"] for c in split["schema"]}
-    # shortcut: only int/float/bool columns are features (category/string/text dropped); add encoders when needed.
+
+    if raw_df:
+        feat_cols = [c for c in dtypes if c != target and c in df.columns]
+        X_df = pd.DataFrame(
+            {
+                c: (
+                    df[c].str.lower().map(BOOL_VALUES)
+                    if dtypes[c] == "bool"
+                    else (pd.to_numeric(df[c], errors="coerce") if dtypes[c] in NUMERIC_DTYPES else df[c])
+                )
+                for c in feat_cols
+            }
+        )
+        if task in UNSUPERVISED:
+            return X_df, np.zeros(len(X_df))
+        if task in ("classification", "text_classification"):
+            labels = sorted(str(d["label"]) for d in split.get("target_distribution") or []) or sorted(df[target].dropna().unique())
+            keep = df[target].isin(labels).to_numpy()
+            return X_df.loc[keep].reset_index(drop=True), df[target][keep].map({l: i for i, l in enumerate(labels)}).to_numpy(dtype=int)
+        y = pd.to_numeric(df[target], errors="coerce")
+        keep = y.notna().to_numpy()
+        return X_df.loc[keep].reset_index(drop=True), y.to_numpy(dtype=float)[keep]
+
     cols = [c for c, t in dtypes.items() if t in NUMERIC_DTYPES and c != target and c in df.columns]
     if not cols:
         raise ValueError(f"Aucune colonne numérique exploitable dans le split {split['id']}.")
@@ -461,7 +618,24 @@ def _split_part_xy(split: Dict[str, Any], part: str, task: str, target: Optional
     return X.to_numpy(dtype=float)[keep], y.to_numpy(dtype=float)[keep]
 
 
-def load_train_val(split_id: Optional[str], task: str, seed: int, target: Optional[str] = None) -> tuple:
+def build_split_preprocessor(split: Optional[Dict[str, Any]], preprocess_spec_id: Optional[str], target: Optional[str]) -> Any:
+    """Returns an unfitted packages/prep ColumnTransformer when an E1 split is used, else None."""
+    if split is None:
+        return None
+    steps = _fetch_preprocess_spec(preprocess_spec_id)
+    effective_target = (split.get("split_spec") or {}).get("target") or target
+    dtypes = {c["name"]: c["dtype"] for c in split.get("schema", [])}
+    feat_cols = [c for c in dtypes if c != effective_target]
+    return build_preprocessor(steps=steps, feature_columns=feat_cols, dtypes=dtypes)
+
+
+def load_train_val(
+    split_id: Optional[str],
+    task: str,
+    seed: int,
+    target: Optional[str] = None,
+    preprocess_spec_id: Optional[str] = None,
+) -> tuple:
     """(X_train, y_train, X_val, y_val): E1's train and validation partitions of split_id, or the synthetic draw cut 70/30
     when E1 has no such split."""
     split = _fetch_split(split_id)
@@ -469,26 +643,38 @@ def load_train_val(split_id: Optional[str], task: str, seed: int, target: Option
         X, y = synthetic_dataset(task, seed)
         cut = int(len(X) * 0.7)
         return X[:cut], y[:cut], X[cut:], y[cut:]
-    X_train, y_train = _split_part_xy(split, "train", task, target)
-    X_val, y_val = _split_part_xy(split, "validation", task, target)
+    X_train, y_train = _split_part_xy(split, "train", task, target, raw_df=True)
+    X_val, y_val = _split_part_xy(split, "validation", task, target, raw_df=True)
     if len(X_val) == 0:  # val_ratio 0: hold out the tail of train so validation metrics still exist
         cut = max(1, int(len(X_train) * 0.8))
-        X_train, y_train, X_val, y_val = X_train[:cut], y_train[:cut], X_train[cut:], y_train[cut:]
+        X_train, y_train, X_val, y_val = (
+            _index_rows(X_train, np.arange(cut)),
+            y_train[:cut],
+            _index_rows(X_train, np.arange(cut, len(X_train))),
+            y_train[cut:],
+        )
     return X_train, y_train, X_val, y_val
 
 
 def load_test(split_id: Optional[str], task: str, seed: int) -> tuple:
     split = _fetch_split(split_id)
-    return synthetic_dataset(task, seed, part="test") if split is None else _split_part_xy(split, "test", task, None)
+    return synthetic_dataset(task, seed, part="test") if split is None else _split_part_xy(split, "test", task, None, raw_df=True)
 
 
-def evaluate_on_test(estimator: Any, task: str, seed: int, split_id: Optional[str] = None) -> Dict[str, float]:
+def evaluate_on_test(
+    estimator: Any,
+    task: str,
+    seed: int,
+    split_id: Optional[str] = None,
+    extra_metrics: Optional[List[str]] = None,
+) -> Dict[str, float]:
     """Scores a trained estimator on the sealed test partition of its split (synthetic test rows without E1)."""
     X, y = load_test(split_id, task, seed)
     if task == "clustering":
         labels = estimator.predict(X) if hasattr(estimator, "predict") else estimator.fit_predict(X)
-        return compute_clustering_metrics(X, labels)
+        X_eval = estimator.named_steps["prep"].transform(X) if isinstance(estimator, Pipeline) else X
+        return compute_clustering_metrics(X_eval, labels)
     if task == "anomaly_detection":
         scores = estimator.decision_function(X) if hasattr(estimator, "decision_function") else None
         return compute_anomaly_metrics(X, estimator.predict(X), scores)
-    return _evaluate_supervised(estimator, X, y, task)
+    return _evaluate_supervised(estimator, X, y, task, extra_metrics=extra_metrics)

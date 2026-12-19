@@ -1,5 +1,6 @@
 import datetime
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ for _p in [str(_CURRENT_DIR), str(_SERVICE_DIR), str(_REPO_ROOT / "packages" / "
         sys.path.insert(0, _p)
 
 try:
+    from . import admin_catalog
     from .contracts import contracts
     from .database import SessionLocal, check_db_health, get_db, init_db
     from .engine import (
@@ -36,6 +38,7 @@ try:
         load_train_val,
         train_model,
     )
+    from .engine.trainer import _fetch_split, build_split_preprocessor
     from .inference import run_inference
     from .inference.engine import _find_artifact_file, _load_artifact
     from .models import (
@@ -82,6 +85,7 @@ try:
     )
     from .tracking import check_mlflow_health, log_training_run
 except (ImportError, ValueError):
+    import admin_catalog
     from contracts import contracts
     from database import SessionLocal, check_db_health, get_db, init_db
     from engine import (
@@ -93,6 +97,7 @@ except (ImportError, ValueError):
         load_train_val,
         train_model,
     )
+    from engine.trainer import _fetch_split, build_split_preprocessor
     from inference import run_inference
     from inference.engine import _find_artifact_file, _load_artifact
     from models import (
@@ -238,13 +243,13 @@ def health_ready():
 def get_catalog(task: str | None = None, modality: str | None = None):
     res = []
     gate_open = is_gate_dl_open()
-    for m in MODELS_CATALOG:
+    for m in admin_catalog.all_models():
         if task and task not in m["task"]:
             continue
         if modality and m.get("modality") != modality:
             continue
         item = dict(m)
-        disabled = not is_model_available(item["id"])
+        disabled = False if item.get("custom") else not is_model_available(item["id"])
         if item.get("deep_learning") and not gate_open:
             disabled = True
         item["disabled"] = disabled
@@ -273,7 +278,8 @@ def get_resources():
 def validate_training(req: TrainingValidateRequest):
     """Couche « training » : modèle connu, compatible avec le type de pipeline, métrique adaptée, porte G-DL, budget, hyperparamètres."""
     issues: list[ValidationIssue] = []
-    m = contracts.MODEL_BY_ID.get(req.model_id)
+    admin_catalog._sync()
+    m = admin_catalog.model_by_id(req.model_id)
     if m is None:
         issues.append(ValidationIssue(code="T_MODEL", severity="error", path="model_id", message=f"Modèle inconnu : {req.model_id}."))
     else:
@@ -403,16 +409,34 @@ def _idempotent(db: Session, key: str | None, kind: str, current: Any, run: Any)
 
 
 
+def _extract_execution_id(req: Any) -> str | None:
+    ref = getattr(req, "execution_ref", None) or {}
+    return getattr(req, "execution_id", None) or (ref.get("execution_id") if isinstance(ref, dict) else None)
+
+
+def _require_orchestrator(authorization: str | None, req: Any = None) -> None:
+    """Enforce rule D2: when E4_SERVICE_TOKEN is configured, training/tuning jobs must come from E4."""
+    expected = os.getenv("E4_SERVICE_TOKEN", "")
+    if not expected:
+        return
+    if not hmac.compare_digest(authorization or "", f"Bearer {expected}"):
+        raise api_error(403, "FORBIDDEN_INTERNAL", "L'entraînement ne peut être lancé que par l'orchestrateur E4 (règle D2).")
+    if req is not None and not _extract_execution_id(req):
+        raise api_error(403, "FORBIDDEN_INTERNAL", "execution_ref.execution_id requis pour lancer un entraînement (règle D2).")
+
+
 @app.post("/training/jobs", response_model=TrainingJob, tags=["Training"])
 def create_training_job(req: TrainModelRequest, background: BackgroundTasks, db: Session = DB_DEP,
-                        idempotency_key: str | None = IDEM_HEADER):
+                        idempotency_key: str | None = IDEM_HEADER,
+                        authorization: str | None = Header(default=None)):
     """Returns the job at once (status queued); training runs in the background, poll GET /training/jobs/{id}."""
+    _require_orchestrator(authorization, req)
     return _idempotent(db, idempotency_key, "training_job", lambda i: get_training_job(i, db),
                        lambda: _queue_training_job(req, db, background))
 
 
 def _check_model(model_id: str) -> Dict[str, Any]:
-    m = contracts.MODEL_BY_ID.get(model_id)
+    m = admin_catalog.model_by_id(model_id)
     if m is None:
         raise api_error(404, "NOT_FOUND", f"Modèle inconnu : {model_id}")
     if m.get("deep_learning") and not is_gate_dl_open():
@@ -475,11 +499,12 @@ def _fail_interrupted_jobs() -> None:
 
 
 def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, study: Any) -> None:
-    m = contracts.MODEL_BY_ID[req.model_id]
+    m = admin_catalog.model_by_id(req.model_id) or contracts.MODEL_BY_ID[req.model_id]
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
-    X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target)
+    X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target, req.preprocess_spec_id)
+    preprocessor = build_split_preprocessor(_fetch_split(req.split_id), req.preprocess_spec_id, req.target)
 
     result = train_model(
         model_id=req.model_id,
@@ -490,7 +515,10 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
         task=task,
         params=req.params,
         seed=req.seed,
-        run_id=run_id
+        run_id=run_id,
+        preprocessor=preprocessor,
+        allow_custom=bool(m.get("custom")),
+        extra_metrics=admin_catalog.custom_metrics(),
     )
 
     config_hash = calculate_config_hash(req.model_id, req.params, req.seed)
@@ -522,6 +550,7 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
         test_evaluated=False,
         artifacts=[{"name": result["artifact_filename"], "kind": "joblib", "checksum": result["checksum"]}],
         mlflow_run_id=mlflow_run_id,
+        execution_id=_extract_execution_id(req),
         duration_s=result["duration_s"],
         seed=req.seed,
         created_at=now_str
@@ -588,8 +617,10 @@ def delete_training_job(id: str, db: Session = DB_DEP):
 
 @app.post("/tuning/studies", response_model=Study, tags=["Tuning"])
 def create_tuning_study(req: TuneModelRequest, background: BackgroundTasks, db: Session = DB_DEP,
-                        idempotency_key: str | None = IDEM_HEADER):
+                        idempotency_key: str | None = IDEM_HEADER,
+                        authorization: str | None = Header(default=None)):
     """Returns the study at once (status queued); Optuna runs in the background, poll GET /tuning/studies/{id}."""
+    _require_orchestrator(authorization, req)
     return _idempotent(db, idempotency_key, "tuning_study", lambda i: get_study(i, db),
                        lambda: _queue_tuning_study(req, db, background))
 
@@ -606,20 +637,28 @@ def _queue_tuning_study(req: TuneModelRequest, db: Session, background: Backgrou
 
 
 def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, study: TuningStudyModel) -> None:
-    m = contracts.MODEL_BY_ID[req.model_id]
+    m = admin_catalog.model_by_id(req.model_id) or contracts.MODEL_BY_ID[req.model_id]
     study_id = study.id
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
-    X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target)
+    X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target, req.preprocess_spec_id)
+    preprocessor = build_split_preprocessor(_fetch_split(req.split_id), req.preprocess_spec_id, req.target)
+    if preprocessor is not None:
+        from sklearn.base import clone
+        _hpo_prep = clone(preprocessor)
+        X_train_hpo = _hpo_prep.fit_transform(X_train)
+        X_val_hpo = _hpo_prep.transform(X_val)
+    else:
+        X_train_hpo, X_val_hpo = X_train, X_val
 
     # Run Optuna study
     hpo_res = run_optuna_study(
         model_id=req.model_id,
         params_schema=m.get("params_schema", {}),
-        X_train=X_train,
+        X_train=X_train_hpo,
         y_train=y_train,
-        X_val=X_val,
+        X_val=X_val_hpo,
         y_val=y_val,
         task=task,
         primary_metric=req.primary_metric,
@@ -653,7 +692,10 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
         task=task,
         params=best_params,
         seed=req.seed,
-        run_id=run_id
+        run_id=run_id,
+        preprocessor=preprocessor,
+        allow_custom=bool(m.get("custom")),
+        extra_metrics=admin_catalog.custom_metrics(),
     )
 
     config_hash = calculate_config_hash(req.model_id, best_params, req.seed)
@@ -684,6 +726,7 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
         test_evaluated=False,
         artifacts=[{"name": final_model_res["artifact_filename"], "kind": "joblib", "checksum": final_model_res["checksum"]}],
         mlflow_run_id=mlflow_run_id,
+        execution_id=_extract_execution_id(req),
         duration_s=final_model_res["duration_s"],
         seed=req.seed,
         created_at=now_str
@@ -766,8 +809,13 @@ def get_experiment_run(id: str, db: Session = DB_DEP):
     return _to_experiment_run(r)
 
 def _run_task(r: ExperimentRunModel) -> str:
-    """Runs don't store their task: it is the pipeline type whose metric list holds the run's primary metric."""
-    return next((t for t, p in contracts.PIPELINE_TYPES.items() if r.primary_metric in p["metrics"]), "classification")
+    """Infer the run's task from its model's supported tasks and primary_metric."""
+    model_tasks = (admin_catalog.model_by_id(r.model_id) or {}).get("task") or []
+    candidates = model_tasks if model_tasks else list(contracts.PIPELINE_TYPES.keys())
+    return next(
+        (t for t in candidates if r.primary_metric in (contracts.PIPELINE_TYPES.get(t) or {}).get("metrics", [])),
+        candidates[0] if candidates else "classification",
+    )
 
 
 def final_evaluate(db: Session, r: ExperimentRunModel) -> Dict[str, float]:
@@ -779,7 +827,7 @@ def final_evaluate(db: Session, r: ExperimentRunModel) -> Dict[str, float]:
     path = _find_artifact_file(name, r.id) if name else None
     if path is None:
         raise FileNotFoundError(f"Artefact du modèle introuvable pour le run {r.id} : {name}")
-    r.test_metrics = {k: float(v) for k, v in evaluate_on_test(_load_artifact(path), _run_task(r), r.seed, r.split_id).items()
+    r.test_metrics = {k: float(v) for k, v in evaluate_on_test(_load_artifact(path), _run_task(r), r.seed, r.split_id, extra_metrics=admin_catalog.custom_metrics()).items()
                       if isinstance(v, (int, float))}
     r.test_evaluated = True
     db.commit()

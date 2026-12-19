@@ -114,6 +114,41 @@
       "deep_learning": false
     },
     {
+      "id": "adaboost",
+      "version": "1.0",
+      "family": "Boosting",
+      "label": "AdaBoost",
+      "task": [
+        "classification",
+        "regression"
+      ],
+      "modality": "tabular",
+      "params_schema": {
+        "type": "object",
+        "properties": {
+          "n_estimators": {
+            "type": "integer",
+            "title": "Itérations",
+            "default": 50,
+            "minimum": 10,
+            "maximum": 1000
+          },
+          "learning_rate": {
+            "type": "number",
+            "title": "Taux d'apprentissage",
+            "default": 1.0,
+            "minimum": 0.01,
+            "maximum": 2.0
+          }
+        }
+      },
+      "dependencies": [
+        "scikit-learn==1.5.2"
+      ],
+      "determinism": "tolerance",
+      "deep_learning": false
+    },
+    {
       "id": "xgboost",
       "version": "1.0",
       "family": "Boosting",
