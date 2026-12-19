@@ -41,3 +41,43 @@ def test_audit_endpoint_reads_the_persisted_log():
         assert r.json()[0]["resource_ref"] == "expert" and r.json()[0]["ts"].endswith("+00:00")
         assert [e["action"] for e in c.get("/assistant/audit", params={"project_id": "p_audit_api", "request_id": "turn_api"}).json()] == ["tool_invoked"]
         assert c.get("/assistant/audit", params={"project_id": "p_audit_api", "limit": 0}).status_code == 422
+
+
+class _StubE4:
+    """E4's existing read endpoints: GET /approvals (every project) and GET /executions?project_id=."""
+    def __init__(self, fail=False):
+        self.fail = fail
+
+    def list_approvals(self):
+        if self.fail:
+            raise RuntimeError("E4 down")
+        return [{"id": "appr_1", "project_id": "p_st", "user_id": "u1", "workflow_version_id": "wfv_1", "status": "active",
+                 "operation_classes": ["L2"], "node_ids": ["n4"], "method": "explicit_click", "created_at": "2026-12-19T10:00:01Z"},
+                {"id": "appr_x", "project_id": "p_other", "created_at": "2026-12-19T10:00:00Z"}]
+
+    def call(self, owner, method, path, params=None, **_):
+        assert (owner, method, path, params) == ("E4", "GET", "/executions", {"project_id": "p_st"})
+        return [{"id": "exec_1", "workflow_id": "wf_1", "workflow_version_id": "wfv_1", "approval_ids": ["appr_1"],
+                 "status": "failed", "requested_by": "u1", "created_at": "2026-12-19T10:00:02Z",
+                 "finished_at": "2026-12-19T10:00:09Z", "node_runs": [{"node_id": "n8", "status": "failed"}]}]
+
+
+def test_studio_approvals_and_executions_become_audit_events_of_that_project_only():
+    evs = audit.studio_events(_StubE4(), "p_st")
+    assert [(e["action"], e["resource_ref"], e["outcome"]) for e in evs] == [
+        ("approval_created", "wfv_1", "ok"), ("execution_requested", "exec_1", "ok"), ("execution_finished", "exec_1", "error")]
+    assert {e["source"] for e in evs} == {"studio"} and "n8" in evs[-1]["reason"]
+    assert audit.studio_events(_StubE4(fail=True), "p_st") == []     # E4 down: the page keeps the assistant's events
+
+
+def test_audit_route_merges_both_sources_sorted_and_filters_by_source(monkeypatch):
+    from app import main
+    monkeypatch.setattr(main, "CLIENTS", _StubE4())
+    audit.record("p_st", "mode_changed", actor_type="user", actor_id="u1", resource_ref="auto")   # now, after the stub's times
+    c = TestClient(main.app)
+    rows = c.get("/assistant/audit", params={"project_id": "p_st"}).json()
+    assert [(r["source"], r["action"]) for r in rows] == [("studio", "approval_created"), ("studio", "execution_requested"),
+                                                          ("studio", "execution_finished"), ("assistant", "mode_changed")]
+    assert {r["source"] for r in c.get("/assistant/audit", params={"project_id": "p_st", "source": "assistant"}).json()} == {"assistant"}
+    only = c.get("/assistant/audit", params={"project_id": "p_st", "action": "execution_finished"}).json()
+    assert [r["request_id"] for r in only] == ["exec_1"]
