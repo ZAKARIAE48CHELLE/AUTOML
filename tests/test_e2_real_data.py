@@ -36,10 +36,15 @@ def test_train_val_test_come_from_e1_with_aligned_columns_and_labels(monkeypatch
     monkeypatch.setattr(httpx, "get", fake_e1)
     X_tr, y_tr, X_va, y_va = trainer.load_train_val("split_real", "classification", 42)
     X_te, y_te = trainer.load_test("split_real", "classification", 42)
-    assert X_tr.shape == (3, 3) and X_va.shape == (1, 3)  # age, spend, vip; string/category columns dropped
-    assert X_tr[1].tolist() == [40.0, 6.75, 0.0]  # missing spend filled with the partition median
+    assert X_tr.shape == (3, 5) and X_va.shape == (1, 5)  # raw DataFrame preserves all feature columns for packages/prep
     assert y_tr.tolist() == [1, 0, 0] and y_va.tolist() == [1]  # labels from split metadata: No=0, Yes=1
-    assert X_te.shape == (1, 3) and y_te.tolist() == [0]  # unknown label "Maybe" dropped
+    assert X_te.shape == (1, 5) and y_te.tolist() == [0]  # unknown label "Maybe" dropped
+
+    prep = trainer.build_split_preprocessor(trainer._fetch_split("split_real"), None, "churn")
+    X_tr_t = prep.fit_transform(X_tr)
+    X_va_t = prep.transform(X_va)
+    assert X_tr_t.shape == (3, 3) and X_va_t.shape == (1, 3)  # fallback drops unencoded string/category cols
+    assert X_tr_t[1].tolist() == [40.0, 6.75, 0.0]  # missing spend filled with train median only
 
 
 def test_unknown_split_or_no_e1_falls_back_to_synthetic(monkeypatch):

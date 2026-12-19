@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 from sqlalchemy.orm import Session
 
 try:
+    from app import admin_catalog
     from app.models import ExperimentRunModel, TuningStudyModel, StudyTrialModel
     from app.schemas import NodeExecutionRequest, NodeExecutionResult
     from app.engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, load_train_val
@@ -14,6 +15,7 @@ try:
     from app.registry import register_model_version
     from app.schemas import ModelRegisterRequest
 except (ImportError, ValueError):
+    import admin_catalog
     from models import ExperimentRunModel, TuningStudyModel, StudyTrialModel
     from schemas import NodeExecutionRequest, NodeExecutionResult
     from engine import train_model, run_optuna_study, calculate_config_hash, calculate_protocol_hash, load_train_val
@@ -43,7 +45,7 @@ def handle_train_model(db: Session, req: NodeExecutionRequest) -> NodeExecutionR
     preprocess_spec_id = req.inputs.get("preprocess_spec_id") or p.get("preprocess_spec_id", "prep_01")
     target = p.get("target", "churn")
 
-    m_spec = contracts.MODEL_BY_ID.get(model_id, {})
+    m_spec = admin_catalog.model_by_id(model_id) or {}
     if m_spec.get("deep_learning") and not _is_gate_dl_open():
         return NodeExecutionResult(
             node_id=req.node_id,
@@ -134,7 +136,7 @@ def handle_train_tune(db: Session, req: NodeExecutionRequest) -> NodeExecutionRe
     preprocess_spec_id = req.inputs.get("preprocess_spec_id") or p.get("preprocess_spec_id", "prep_01")
     target = p.get("target", "churn")
 
-    m_spec = contracts.MODEL_BY_ID.get(model_id, {})
+    m_spec = admin_catalog.model_by_id(model_id) or {}
     if m_spec.get("deep_learning") and not _is_gate_dl_open():
         return NodeExecutionResult(
             node_id=req.node_id,
@@ -142,7 +144,7 @@ def handle_train_tune(db: Session, req: NodeExecutionRequest) -> NodeExecutionRe
             error=f"Le modèle '{model_id}' requiert l'activation de la porte Deep Learning (GATE_DL_OPEN=true)."
         )
 
-    m_spec = contracts.MODEL_BY_ID.get(model_id, {})
+    m_spec = admin_catalog.model_by_id(model_id) or {}
     params_schema = m_spec.get("params_schema", {})
 
     study_id = f"study_{uuid.uuid4().hex[:8]}"
