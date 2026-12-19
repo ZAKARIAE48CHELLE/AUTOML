@@ -16,9 +16,9 @@ export function EvidenceChip({ e }: { e: EvidenceRef }) {
   const cls = 'inline-flex max-w-xs items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600'
   return h ? <Link to={h} className={cls + ' hover:bg-slate-100'} title={e.source_id}>{inner}</Link> : <span className={cls} title={e.source_id}>{inner}</span>
 }
-/** One chip per thing shown: same type, same target page id and same text appear once. */
+/** One chip per thing shown: the same type and text appear once (4 runs of one model with equal scores look identical). */
 export const uniqueEvidence = (items: EvidenceRef[] = []): EvidenceRef[] => {
   const seen = new Set<string>()
-  return items.filter((e) => { const k = `${e.source_type}|${e.source_id.split('#')[0]}|${e.summary}`; return seen.has(k) ? false : (seen.add(k), true) })
+  return items.filter((e) => { const k = `${e.source_type}|${e.summary || e.source_id.split('#')[0]}`; return seen.has(k) ? false : (seen.add(k), true) })
 }
 export const EvidenceList = ({ items }: { items?: EvidenceRef[] }) => { const u = uniqueEvidence(items); return u.length ? <div className="mt-2 flex flex-wrap gap-1">{u.map((e, i) => <EvidenceChip key={i} e={e} />)}</div> : null }

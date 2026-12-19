@@ -158,9 +158,9 @@ def _user_metric(task: str, ctx: ToolContext) -> Optional[str]:
         if len(named) == 1:
             m = named.pop()
             if m not in wb.trainable_metrics(task):
-                raise wb.BuildError(f"La métrique « {m} » demandée n'est pas encore acceptée par le nœud d'entraînement "
-                                    f"(possibles : {', '.join(wb.trainable_metrics(task))}) : dis-le à l'utilisateur "
-                                    "et demande-lui laquelle utiliser, sans en choisir une à sa place.")
+                # shown to the user as is (agent fallback): a plain question, no instruction to the model
+                raise wb.BuildError(f"La métrique « {m} » n'est pas encore acceptée pour l'entraînement. Métriques possibles : "
+                                    f"{', '.join(wb.trainable_metrics(task))}. Laquelle voulez-vous utiliser ?")
             return m
     return None
 

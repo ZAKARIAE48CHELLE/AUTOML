@@ -21,6 +21,6 @@ export const assistantApi = {
   explain: (subject_ref: string, project_id: string) => post<C.Explanation>('/assistant/explanations', { subject_ref, project_id }),
   mode: (project_id: string) => get<{ project_id: string; mode: C.Mode }>('/assistant/mode', { project_id }),
   setMode: (project_id: string, mode: C.Mode) => put<{ project_id: string; mode: C.Mode }>('/assistant/mode', { project_id, mode }),
-  audit: (project_id: string, f: { action?: string; actor_type?: string } = {}) => get<C.AuditEvent[]>('/assistant/audit', { project_id, ...f }),
+  audit: (project_id: string, f: { action?: string; actor_type?: string; source?: string } = {}) => get<C.AuditEvent[]>('/assistant/audit', { project_id, ...f }),
   policy: () => get<{ classes: { id: C.OpClass; label: string; examples: string }[]; modes: string[]; matrix: { cls: C.OpClass; auto: string; guided: string; expert: string }[] }>('/policy/matrix'),
 }

@@ -106,8 +106,10 @@ Règles absolues :
    (champs runs et best_run_id) ou list_experiments, puis réponds avec les scores réels retournés (métrique
    principale de chaque run, meilleur run). Ne dis jamais qu'il faut relancer un entraînement pour voir des scores
    qui existent déjà. Pour un nœud en échec, cite uniquement le nœud et le message d'erreur de first_failure.
-   Si balanced_accuracy (ou f1_macro) est nettement plus bas que la métrique principale, dis-le : les classes sont
-   déséquilibrées et un score de 0.5 en balanced_accuracy équivaut au hasard ; ne qualifie jamais un tel modèle de bon.
+   Si balanced_accuracy (ou f1_macro) est nettement plus bas que la métrique principale, dis-le : 0.5 en
+   balanced_accuracy veut dire que le modèle prédit surtout la classe majoritaire (pas mieux que le hasard) ; ne
+   qualifie jamais un tel modèle de bon. N'affirme jamais un nombre de classes ni une répartition que tu n'as pas lus
+   dans un résultat d'outil (get_dataset_profile) : sans eux, dis seulement que le modèle prédit la classe majoritaire.
 
 Outils disponibles (nom — classe — description) :
 {tools}
@@ -127,6 +129,26 @@ Utilisateur : « Y a-t-il des valeurs manquantes ? » (dataset courant = aucun)
 → {{"action":"answer","answer":"Le dataset compte <rows du résultat> lignes ; ..."}}
 Utilisateur : « Entraîne le modèle maintenant »
 → {{"action":"refuse","requested":"train_model","answer":"Je ne lance pas d'entraînement : ..."}}"""
+
+
+_TO_MODEL = re.compile(r"\s*[:;,]\s*(?:dis-le|demande-lui|pose-lui|appelle|réponds)\b[^.]*\.?", re.IGNORECASE)
+
+
+def unique_evidence(refs: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """One chip per thing shown: same id, or same type and text (4 runs of one model with equal scores look identical)."""
+    seen: set = set()
+    out = []
+    for e in refs:
+        key = (e.get("source_type"), e.get("summary") or e["source_id"])
+        if e["source_id"] not in seen and key not in seen:
+            seen.update({e["source_id"], key})
+            out.append(e)
+    return out
+
+
+def for_user(message: str) -> str:
+    """A tool error as the user may read it: clauses addressed to the model ("pose-lui la question…") removed."""
+    return _TO_MODEL.sub(".", message).replace("..", ".").strip()
 
 
 _RAW_CALL = re.compile(r'\{\s*"action"\s*:\s*"call_tool".*?\}\s*\}', re.DOTALL)
@@ -350,7 +372,7 @@ class Agent:
                                                                 "corrige l'appel d'outil ou explique l'échec."})
                         continue
                     res.answer, res.fallback_used, res.false_action_claim = (
-                        f"Je n'ai pas pu effectuer la modification demandée : {failed_edit}", True, True)
+                        f"Je n'ai pas pu effectuer la modification demandée : {for_user(failed_edit)}", True, True)
                     break
                 started = any(i["name"] == "request_execution" and i["outcome"] == "ok"
                               and (i.get("data") or {}).get("execution_id") for i in res.invocations)
@@ -457,12 +479,13 @@ class Agent:
             self._fallback(res)
         res.usage = usage.summary()
         res.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
-        seen, ev = set(), []
-        for e in res.evidence:
-            if e["source_id"] not in seen:
-                seen.add(e["source_id"])
-                ev.append(e)
-        res.evidence = ev[:12]
+        created = [i for i in res.invocations if i["name"] in ("create_workflow", "propose_auto_plan") and i["outcome"] == "ok"]
+        if created:   # also when the turn ends refusing a run: the draft exists and the user must know
+            d = created[-1].get("data") or {}
+            if d.get("workflow_id") and d["workflow_id"] not in res.answer:   # the user must hear that a workflow exists
+                res.answer = (res.answer + "\n\n" if res.answer else "") + (
+                    f"Workflow créé : **{d.get('name') or d['workflow_id']}** (`{d['workflow_id']}`), à valider et approuver dans le Studio.")
+        res.evidence = unique_evidence(res.evidence)[:12]
         return res
 
     def _failed_edit(self, res: TurnResult) -> Optional[str]:
