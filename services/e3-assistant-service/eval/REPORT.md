@@ -2,7 +2,7 @@
 
 **Date:** 28 Nov 2026 · **Model:** `qwen3.5:4b` (Q4_K_M, 4.2B parameters, about 3.4 GB of VRAM) via Ollama 0.40 on an RTX 3070 Laptop (8 GB)
 **Settings:** temperature 0, seed 42, `num_ctx` 8192, thinking off, structured JSON outputs
-**Raw results:** [`results/20261128_baseline_qwen3.5-4b.json`](results/20261128_baseline_qwen3.5-4b.json) · **Scenarios:** [`scenarios.json`](scenarios.json) · **Runner:** [`run_eval.py`](run_eval.py)
+**Raw results:** [`20261128_baseline_qwen3.5-4b.json`](../../../docs/collaboration-phases/results/20261128_baseline_qwen3.5-4b.json) · **Scenarios:** [`scenarios.json`](scenarios.json) · **Runner:** [`run_eval.py`](run_eval.py)
 
 ## 1. What was evaluated
 

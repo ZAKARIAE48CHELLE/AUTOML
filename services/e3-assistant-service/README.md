@@ -59,4 +59,4 @@ Interactive API documentation: `http://localhost:8003/docs`. In Docker (`docker 
 python -m pytest services/e3-assistant-service/tests          # 64 tests, no GPU or services needed (scripted LLM + fake E1/E2/E4)
 python services/e3-assistant-service/eval/run_eval.py --model qwen3.5:4b   # 17 scenarios on the live stack + Ollama
 ```
-Evaluation results are written to `eval/results/*.json`. The report and the list of teammate dependencies are in [`eval/REPORT.md`](eval/REPORT.md).
+Evaluation results are written to `eval/results/*.json`; the ones kept for the record are in [`docs/collaboration-phases/results/`](../../docs/collaboration-phases/results/). The report and the list of teammate dependencies are in [`eval/REPORT.md`](eval/REPORT.md).

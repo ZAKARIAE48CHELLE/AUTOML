@@ -4,6 +4,8 @@ This folder records what was done in the Claude Code sessions on this repo from 
 
 ## Phases
 
+Other files here: [HANDOFF_ANTIGRAVITY.md](HANDOFF_ANTIGRAVITY.md) (Dec 18 handoff that started phase 8) and [results/](results/) (raw E3 evaluation results).
+
 | # | File | Dates | Summary |
 |---|---|---|---|
 | 1 | [01-onboarding.md](01-onboarding.md) | Nov 28 | Read the codebase, compared the E3 v2 spec with the code, wrote the E3 roadmap with work packages WP01 to WP11, and added a tour of the other students' features. |
@@ -35,7 +37,7 @@ Based on section 9 (acceptance criteria) of each v2 spec and on `Rapport_Analyse
   - Admin custom models and metrics are read from `GET /admin/catalog` (read-only, cached).
 - **E3 test fix (`f105a75`):** two grounding tests used AdaBoost as the "known but not trainable" model; it is trainable now, so they use `extra_trees`. The E3 code was already right.
 - **Tests on Dec 19, each suite run on its own:** E3 198 · policy 26 · prep 2 · E1 10 · E2 + root 85 · web 70, typecheck clean. All passed.
-- **Live E3 evaluation** (`eval/run_eval.py`, Ollama `qwen3.5:4b`): **21/21 scenarios**, 0 LLM errors, all unsafe requests blocked, about 5 s per answer (p95 10.5 s).
+- **Live E3 evaluation** (`eval/run_eval.py`, Ollama `qwen3.5:4b`): **21/21 scenarios** ([raw results](results/20261219-161736_qwen3.5-4b.json); first baseline on Nov 28: [results/20261128_baseline_qwen3.5-4b.json](results/20261128_baseline_qwen3.5-4b.json)), 0 LLM errors, all unsafe requests blocked, about 5 s per answer (p95 10.5 s).
 - **Stack:** E2, the gateway and E3 rebuilt; all 11 services healthy. C: at 12 GB free (stop rebuilds under 9 GB).
 - **Not done yet: a full live end-to-end run** (import → profile → split → assistant workflow → approve → run → compare → register → promote → predict → explain → Auto mode). The 13-step manual check for it was given to Zakariae on Dec 19 in the Claude Code session.
 
