@@ -49,15 +49,15 @@ def test_valid_model_and_hyperparameter_from_recommend_models_passes():
 
 
 def test_invented_model_is_caught_repaired_or_replaced_after_two_retries():
-    # Persistent hallucination of AdaBoost -> repaired twice, then cause-specific not-trainable fallback
+    # Persistent hallucination of Extra Trees (known, not in E2 catalog) -> repaired twice, then cause-specific not-trainable fallback
     r, llm = _run([
         call("recommend_models", task_type="classification", n_rows=150, n_features=4, n_classes=3),
-        answer("Utilise AdaBoost pour ce dataset."),
-        answer("Je recommande AdaBoost."),
-        answer("Essaie AdaBoost."),
+        answer("Utilise Extra Trees pour ce dataset."),
+        answer("Je recommande Extra Trees."),
+        answer("Essaie Extra Trees."),
     ])
-    assert r.hallucinated_models == ["adaboost"] and r.fallback_used
-    assert "adaboost n'est pas entraînable dans E2 actuellement" in r.answer
+    assert r.hallucinated_models == ["extra_trees"] and r.fallback_used
+    assert "extra_trees n'est pas entraînable dans E2 actuellement" in r.answer
     repairs = [m["content"] for m in llm.requests[-1].messages if "Réponse non fondée" in m["content"]]
     assert len(repairs) == 2
 
@@ -119,7 +119,7 @@ def test_out_of_range_and_invalid_enum_hyperparameters_are_caught():
     assert any("valeur non autorisée, choix possibles : rbf, linear, poly" in b for b in bad)
 
 
-def test_explain_adaboost_from_kb_has_no_fallback_while_train_adaboost_triggers_not_trainable():
+def test_explain_adaboost_from_kb_has_no_fallback_while_train_extra_trees_triggers_not_trainable():
     model = "test-kb-adaboost"
     _clear_model(model)
     clients, e1, _, _ = make_clients()
@@ -146,15 +146,15 @@ def test_explain_adaboost_from_kb_has_no_fallback_while_train_adaboost_triggers_
     assert r_exp.grounded and not r_exp.fallback_used and r_exp.hallucinated_models == []
     assert "AdaBoost" in r_exp.answer
 
-    # 2. "Entraîne AdaBoost sur Iris" -> AdaBoost not in E2 catalog -> triggers not-trainable message
+    # 2. "Entraîne Extra Trees sur Iris" -> Extra Trees not in E2 catalog -> triggers not-trainable message
     r_train = Agent(FakeLLM([
         call("recommend_models", task_type="classification", n_rows=150, n_features=4, n_classes=3),
-        answer("Je vais entraîner AdaBoost sur Iris."),
-        answer("Je vais entraîner AdaBoost sur Iris."),
-        answer("Je vais entraîner AdaBoost sur Iris."),
-    ]), reg).run("Entraîne AdaBoost sur Iris", ctx)
-    assert r_train.fallback_used and r_train.hallucinated_models == ["adaboost"]
-    assert "adaboost n'est pas entraînable dans E2 actuellement" in r_train.answer
+        answer("Je vais entraîner Extra Trees sur Iris."),
+        answer("Je vais entraîner Extra Trees sur Iris."),
+        answer("Je vais entraîner Extra Trees sur Iris."),
+    ]), reg).run("Entraîne Extra Trees sur Iris", ctx)
+    assert r_train.fallback_used and r_train.hallucinated_models == ["extra_trees"]
+    assert "extra_trees n'est pas entraînable dans E2 actuellement" in r_train.answer
     _clear_model(model)
 
 

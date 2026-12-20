@@ -49,12 +49,56 @@ def portfolio(task: str, available: List[Dict[str, Any]]) -> List[str]:
     return [m for m in dict.fromkeys(order) if m in ok][:policy.AUTO_PORTFOLIO_SIZE]
 
 
+def best_run(ctx: ToolContext) -> Optional[Dict[str, Any]]:
+    """The project's best run on its own primary metric (direction from the shared catalog)."""
+    scored = [r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id
+              and isinstance((r.get("metrics") or {}).get(r.get("primary_metric")), (int, float))]
+    if not scored:
+        return None
+    sign = lambda r: -1 if contracts.metric_direction(r["primary_metric"]) == "minimize" else 1   # noqa: E731
+    return max(scored, key=lambda r: sign(r) * r["metrics"][r["primary_metric"]])
+
+
+def _inherited(ctx: ToolContext, run: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Target, dataset, task and metric of the workflow that trained `run` (else the project's latest workflow with a
+    target): the user already confirmed them when that workflow was built, so "improve the best model" needs no re-ask."""
+    wf_ids: List[str] = []
+    if run and run.get("execution_id"):
+        try:
+            wf_ids.append(ctx.clients.execution(run["execution_id"])["workflow_id"])
+        except Exception:   # noqa: BLE001 - fall back to the project's workflows
+            pass
+    wf_ids += [w["id"] for w in sorted(ctx.clients.list_workflows(ctx.project_id), key=lambda w: w.get("created_at") or "", reverse=True)]
+    for wf_id in dict.fromkeys(wf_ids):
+        try:
+            spec = resolve_workflow(wf_id, ctx)["version"].get("spec") or {}
+        except Exception:   # noqa: BLE001
+            continue
+        meta = spec.get("metadata") or {}
+        ds = wb.nodes_of(spec, "data.dataset")
+        if meta.get("target") and ds:
+            return {"target": meta["target"], "task": meta.get("task"), "dataset_version_id": ds[0]["params"].get("dataset_version_id"),
+                    "primary_metric": (meta.get("objective") or {}).get("primary_metric"), "workflow_id": wf_id}
+    return {}
+
+
 def propose_auto_plan(a: AutoPlanArgs, ctx: ToolContext) -> ToolResult:
-    models = portfolio(a.task, ctx.clients.model_catalog(a.task))
+    run = best_run(ctx)
+    inh = {} if a.target and a.dataset_version_id else _inherited(ctx, run)
+    task = inh.get("task") or a.task
+    models = portfolio(task, ctx.clients.model_catalog(task))
+    if run and run.get("model_id") in {m["id"] for m in ctx.clients.model_catalog(task) if not m.get("disabled")}:
+        models = list(dict.fromkeys([run["model_id"], *models]))[:policy.AUTO_PORTFOLIO_SIZE]   # the best model stays in
     if len(models) < 2:
         raise wb.BuildError(f"Pas assez de modèles disponibles pour un portefeuille ({', '.join(models) or 'aucun'}).")
-    res = create_workflow(CreateWorkflowArgs(task=a.task, dataset_version_id=a.dataset_version_id, target=a.target,
-                                             primary_metric=a.primary_metric, models=models), ctx)
+    target = a.target or inh.get("target")
+    res = create_workflow(CreateWorkflowArgs(task=task, dataset_version_id=a.dataset_version_id or inh.get("dataset_version_id"),
+                                             target=target, primary_metric=a.primary_metric or inh.get("primary_metric"),
+                                             models=models), ctx, with_register=False,
+                          confirmed_target=bool(inh.get("target")) and not a.target)
+    if run:
+        res.data["best_run"] = {"run_id": run["id"], "model_id": run.get("model_id"), "primary_metric": run.get("primary_metric"),
+                                "score": run["metrics"][run["primary_metric"]]}
     budget = plan_budget(len(models))
     res.data["auto_plan"] = {
         "portfolio": models, "plan_budget": budget,

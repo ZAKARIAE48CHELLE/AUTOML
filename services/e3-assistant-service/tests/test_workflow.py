@@ -144,7 +144,7 @@ def test_get_and_validate_workflow(env):
     reg, ctx, _ = env
     wf = created(env)["data"]
     g = dispatch(reg, "get_workflow", {"workflow_id": wf["workflow_id"]}, ctx)
-    assert g["outcome"] == "ok" and g["data"]["target"] == "churn" and g["data"]["n_nodes"] == 6
+    assert g["outcome"] == "ok" and g["data"]["target"] == "churn" and g["data"]["n_nodes"] == 8
     v = dispatch(reg, "validate_workflow", {"workflow_id": wf["workflow_id"]}, ctx)
     assert v["outcome"] == "ok" and v["data"]["validation"]["valid"]
 
@@ -181,3 +181,90 @@ def test_workflow_of_another_project_cannot_be_edited(env):
     e4.workflows[wf["workflow_id"]]["project_id"] = "p_other"
     inv = dispatch(reg, "add_training_model", {"workflow_id": wf["workflow_id"], "model_id": "knn"}, ctx)
     assert inv["outcome"] == "refused" and inv["error"]["code"] == "FORBIDDEN_SCOPE"
+
+
+# ---------------------------------------------------------------- Dec 19 e2e fixes
+def test_created_workflow_ends_with_final_test_then_register(env):
+    _, _, e4 = env
+    spec = e4.versions[created(env)["data"]["version_id"]]["spec"]
+    ids = {n["type"]: n["id"] for n in spec["nodes"]}
+    edges = {(e["from"]["node"], e["to"]["node"]) for e in spec["edges"]}
+    assert (ids["eval.compare"], ids["eval.final_test"]) in edges and (ids["eval.final_test"], ids["model.register"]) in edges
+    assert (ids["eval.compare"], ids["model.register"]) not in edges          # V8: never register straight from compare
+    assert wb.check_structure(spec) == []
+
+
+def test_metric_named_by_the_user_wins_over_the_models_choice(env):
+    reg, ctx, e4 = env
+    ctx.user_text = ctx.user_message = "Construis un workflow de classification, cible = churn, métrique accuracy"
+    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": "churn", "primary_metric": "f1"}, ctx)
+    assert inv["outcome"] == "ok", inv.get("error")
+    spec = e4.versions[inv["data"]["version_id"]]["spec"]
+    assert {n["params"]["primary_metric"] for n in wb.nodes_of(spec, "train.model")} == {"accuracy"}
+    assert spec["metadata"]["objective"]["primary_metric"] == "accuracy"
+
+
+def test_metric_training_cannot_use_yet_is_refused_not_swapped(env):
+    reg, ctx, _ = env
+    untrainable = [m for m in wb.contracts.pipeline_type("classification")["metrics"]
+                   if m not in wb.trainable_metrics("classification")]
+    if not untrainable:
+        pytest.skip("the catalog's train.model enum accepts every classification metric")
+    ctx.user_text = ctx.user_message = f"workflow de classification, cible churn, métrique {untrainable[0]}"
+    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": "churn", "primary_metric": "f1"}, ctx)
+    assert inv["outcome"] == "invalid_args" and untrainable[0] in inv["error"]["message"]
+
+
+@pytest.mark.parametrize("answer,replies,ok", [
+    ("oui", ["La seule colonne candidate est churn. Voulez-vous que je l'utilise comme cible ?"], True),
+    # live Dec 19: proposed as a statement, then a models question came in between, then "oui"
+    ("oui", ["Souhaitez-vous que je crée un brouillon de workflow avec ces modèles ?",
+             "Pour ce dataset (`churn_e2e.csv`), la colonne **`churn`** est la seule candidate naturelle pour une cible de "
+             "classification, car elle est catégorielle.\n\nLes autres colonnes sont des variables explicatives potentielles : "
+             "`age`, `income`, `visits`, `plan`, `city`."], True),
+    ("oui", ["Voici le résumé du dataset churn."], False),             # churn named, but never put forward as the target
+    ("oui", ["Quelle colonne voulez-vous prédire ?"], False),          # no column proposed
+    ("non", ["Voulez-vous utiliser churn comme cible ?"], False),
+])
+@pytest.mark.parametrize("sent_target", ["churn", None])            # live: the model sent no target at all
+def test_short_yes_confirms_only_the_target_the_assistant_proposed(env, answer, replies, ok, sent_target):
+    reg, ctx, _ = env
+    ctx.user_text, ctx.user_message, ctx.recent_replies = f"Je veux un modèle de classification.\n{answer}", answer, replies
+    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": sent_target}, ctx)
+    assert (inv["outcome"] == "ok") is ok, inv.get("error")
+    if ok:
+        assert inv["data"]["target"] == "churn"
+
+
+def test_live_f1_macro_with_a_final_dot_is_never_silently_swapped(env):
+    reg, ctx, e4 = env
+    ctx.user_text = ctx.user_message = ("Construis un workflow de classification sur le dataset churn_e2e.csv pour prédire "
+                                        "si un client part. Métrique principale : f1_macro.")
+    inv = dispatch(reg, "create_workflow", {"task": "classification", "target": "churn", "primary_metric": "f1"}, ctx)
+    if "f1_macro" in wb.trainable_metrics("classification"):
+        spec = e4.versions[inv["data"]["version_id"]]["spec"]
+        assert spec["metadata"]["objective"]["primary_metric"] == "f1_macro"
+    else:   # catalog.json's train.model enum (not E3's file) doesn't list it yet: refuse and say so
+        assert inv["outcome"] == "invalid_args" and "f1_macro" in inv["error"]["message"]
+
+
+def test_get_execution_returns_the_trained_runs_scores_and_the_best_run(env, monkeypatch):
+    import fakes
+    reg, ctx, e4 = env
+    d = created(env)["data"]
+    spec = e4.versions[d["version_id"]]["spec"]
+    trains = [n["id"] for n in wb.nodes_of(spec, "train.model")]
+    cmp_ = wb.nodes_of(spec, "eval.compare")[0]["id"]
+    e4.executions["exec_t1"] = {"id": "exec_t1", "workflow_id": d["workflow_id"], "workflow_version_id": d["version_id"],
+                                "status": "succeeded", "created_at": "2026-12-19T17:00:00",
+                                "node_runs": [{"node_id": t, "status": "succeeded", "result_refs": [{"port": "run", "ref": f"run_{t}"}]}
+                                              for t in trains]
+                                + [{"node_id": cmp_, "status": "succeeded", "result_refs": [{"port": "best", "ref": f"run_{trains[0]}"}]}]}
+    monkeypatch.setattr(fakes, "RUNS", fakes.RUNS + [
+        {"id": f"run_{t}", "project_id": PROJECT, "model_id": f"m{i}", "primary_metric": "f1", "metrics": {"f1": 0.9 - i / 10},
+         "execution_id": "exec_t1"} for i, t in enumerate(trains)])
+    g = dispatch(reg, "get_execution", {"execution_id": "exec_t1"}, ctx)
+    assert g["outcome"] == "ok", g.get("error")
+    assert g["data"]["best_run_id"] == f"run_{trains[0]}"
+    assert [(r["run_id"], r["best"]) for r in g["data"]["runs"]] == [(f"run_{t}", i == 0) for i, t in enumerate(trains)]
+    assert g["data"]["runs"][0]["metrics"] == {"f1": 0.9}

@@ -150,6 +150,7 @@ class AuditEvent(BaseModel):
     reason: Optional[str] = None
     approval_id: Optional[str] = None
     request_id: str
+    source: Literal["assistant", "studio"] = "assistant"   # studio = approvals/executions read from E4
 
 class PolicyClass(BaseModel):
     id: OpClass

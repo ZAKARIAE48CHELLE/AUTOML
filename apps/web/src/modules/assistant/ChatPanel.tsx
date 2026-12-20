@@ -15,6 +15,7 @@ import { useSession } from '@/lib/session'
 import { Button, ErrorBanner, SimBadge, Spinner } from '@/components/ui'
 import { EvidenceList } from '@/components/Evidence'
 import { PlanProposalCard } from './PlanProposalCard'
+import { answersQuestion } from './pendingQuestion'
 
 const SUGGESTIONS = ['Quelle est la qualité de mes données ?', 'Je veux prédire churn avec un budget de 10 min', 'Lance le test final maintenant']
 
@@ -78,7 +79,8 @@ export function ChatPanel({ compact }: { compact?: boolean }) {
   const [local, setLocal] = useState<ChatMessage[]>([])
   useEffect(() => setLocal([]), [projectId, conv])
   const ask = (t: string) => {
-    const hit = autoBus.listening() ? locateRequest(t) : null
+    // a reply to the assistant's own question ("churn", "oui") always goes to the assistant, never to the page helper
+    const hit = autoBus.listening() && !answersQuestion([...(msgs.data ?? []), ...local]) ? locateRequest(t) : null
     if (!hit) { send.mutate(t); return }
     const um: ChatMessage = { id: `local-${Date.now()}`, role: 'user', text: t, ts: new Date().toISOString() }
     setLocal((l) => [...l, um]); setText('')

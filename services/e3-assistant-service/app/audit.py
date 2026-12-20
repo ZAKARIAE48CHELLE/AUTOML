@@ -62,3 +62,36 @@ def events(project_id: str, *, action: Optional[str] = None, actor_type: Optiona
 def latest(project_id: str) -> Optional[Dict[str, Any]]:
     ev = events(project_id, limit=1)
     return ev[0] if ev else None
+
+
+def studio_events(clients, project_id: str) -> List[Dict[str, Any]]:
+    """The project's Studio approvals and executions, read from E4 (read-only) as audit events with source=studio.
+    Best effort: if E4 can't be reached the page still shows the assistant's own events."""
+    out: List[Dict[str, Any]] = []
+    try:
+        # shortcut: GET /approvals has no project filter, so E3 filters the full list; ask E4 for ?project_id= if it grows
+        approvals = [a for a in clients.list_approvals() if a.get("project_id") == project_id]
+        executions = clients.call("E4", "GET", "/executions", params={"project_id": project_id})
+    except Exception as e:   # noqa: BLE001 - an unreachable E4 must not break the audit page
+        logger.warning(f"studio audit events unavailable: {e}")
+        return out
+    for a in approvals:
+        what = f"{', '.join(a.get('operation_classes') or [])} · nœuds {', '.join(a.get('node_ids') or []) or '—'}"
+        out.append({"id": f"studio_{a['id']}", "project_id": project_id, "source": "studio",
+                    "actor": {"type": "user", "id": a.get("user_id") or "user"}, "ts": a.get("created_at") or "",
+                    "action": "approval_revoked" if a.get("status") == "revoked" else "approval_created",
+                    "resource_ref": a.get("workflow_version_id"), "outcome": "ok",
+                    "reason": f"{what} ({a.get('method') or a.get('scope') or 'approbation'})",
+                    "approval_id": a["id"], "request_id": a["id"]})
+    for x in executions:
+        actor = {"type": "user", "id": x.get("requested_by") or "user"}
+        base = {"project_id": project_id, "source": "studio", "actor": actor, "resource_ref": x["id"], "request_id": x["id"]}
+        out.append({**base, "id": f"studio_{x['id']}_req", "ts": x.get("created_at") or "", "action": "execution_requested",
+                    "outcome": "ok", "reason": f"workflow {x.get('workflow_id')} · version {x.get('workflow_version_id')}",
+                    "approval_id": (x.get("approval_ids") or [None])[0]})
+        if x.get("finished_at"):
+            failed = [n["node_id"] for n in x.get("node_runs") or [] if n.get("status") == "failed"]
+            out.append({**base, "id": f"studio_{x['id']}_end", "ts": x["finished_at"], "action": "execution_finished",
+                        "outcome": "ok" if x.get("status") == "succeeded" else "error",
+                        "reason": f"statut {x.get('status')}" + (f" · nœuds en échec : {', '.join(failed)}" if failed else "")})
+    return out

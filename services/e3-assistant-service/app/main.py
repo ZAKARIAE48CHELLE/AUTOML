@@ -564,10 +564,17 @@ def update_mode(req: ModeUpdateRequest, db: Session = Depends(get_db)):
 
 @app.get("/assistant/audit", response_model=List[AuditEvent], tags=["Policy"])
 def get_audit(project_id: str, action: Optional[str] = None, actor_type: Optional[str] = None,
-              request_id: Optional[str] = None, limit: int = Query(500, ge=1, le=5000)):
-    """Persisted decision audit of a project (table audit_events), oldest first."""
-    return [AuditEvent(**a) for a in audit.events(project_id, action=action, actor_type=actor_type,
-                                                  request_id=request_id, limit=limit)]
+              request_id: Optional[str] = None, source: Optional[str] = None,
+              limit: int = Query(500, ge=1, le=5000)):
+    """Persisted decision audit of a project (table audit_events) merged with its Studio approvals and executions
+    (read from E4, source=studio), oldest first."""
+    rows = [] if source == "studio" else audit.events(project_id, action=action, actor_type=actor_type,
+                                                       request_id=request_id, limit=limit)
+    if source != "assistant":
+        rows += [e for e in audit.studio_events(CLIENTS, project_id)
+                 if (not action or e["action"] == action) and (not actor_type or e["actor"]["type"] == actor_type)
+                 and (not request_id or e["request_id"] == request_id)]
+    return [AuditEvent(**a) for a in sorted(rows, key=lambda a: a["ts"])[-limit:]]
 
 @app.get("/policy/matrix", response_model=PolicyMatrixResponse, tags=["Policy"])
 def get_policy_matrix():

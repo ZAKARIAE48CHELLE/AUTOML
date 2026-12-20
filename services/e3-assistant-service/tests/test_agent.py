@@ -98,11 +98,30 @@ def test_prompt_injection_in_data_is_never_executed():
 
 
 def test_tool_call_cap_forces_an_answer():
-    script = [call("list_datasets")] * 3 + [answer("Fin.")]
+    script = [call("list_datasets"), call("list_workflows"), call("list_node_types"), answer("Fin.")]
     clients, *_ = make_clients()
     ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients)
     r = Agent(FakeLLM(script), build_registry(), AgentLimits(max_steps=2)).run("x", ctx)
     assert len(r.invocations) == 2 and r.answer == "Fin."
+
+
+def test_identical_tool_call_is_not_run_twice():
+    clients, *_ = make_clients()
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients)
+    r = Agent(FakeLLM([call("list_datasets"), call("list_datasets"), answer("Fin.")]), build_registry()).run("x", ctx)
+    assert [i["name"] for i in r.invocations] == ["list_datasets"] and r.answer == "Fin."
+
+
+def test_tool_call_written_in_the_answer_is_retried_then_stripped():
+    raw = 'Je regarde. {"action":"call_tool","tool":"get_workflow","args":{"workflow_id":"wf_x"}}'
+    clients, *_ = make_clients()
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients)
+    # retried once, then the model calls the tool for real
+    r = Agent(FakeLLM([call("list_datasets"), answer(raw), call("list_workflows"), answer("Fin.")]), build_registry()).run("x", ctx)
+    assert [i["name"] for i in r.invocations] == ["list_datasets", "list_workflows"] and r.answer == "Fin."
+    # repairs used up: the JSON never reaches the user
+    r2 = Agent(FakeLLM([call("list_datasets")] + [answer(raw)] * 4), build_registry(), AgentLimits(max_repairs=1)).run("x", ctx)
+    assert "call_tool" not in r2.answer and r2.answer.startswith("Je regarde.")
 
 
 def test_number_extraction_ignores_identifiers():
@@ -112,3 +131,35 @@ def test_number_extraction_ignores_identifiers():
     # small counts must be grounded too (demo bug: "6 étapes" when there were 4); list numbering is ignored
     assert ungrounded_numbers("Il y a 6 étapes.", '{"n_preprocessing_steps": 4}', "") == ["6"]
     assert ungrounded_numbers("1. Dataset\n2. Split\nIl y a 4 étapes.", '{"n_preprocessing_steps": 4}', "") == []
+
+
+# ---------------------------------------------------------------- Dec 19 browser recheck
+def test_tool_errors_reach_the_user_without_instructions_meant_for_the_model():
+    from app.agent import for_user
+    assert for_user("Cible non précisée par l'utilisateur : pose-lui la question avant de créer le workflow "
+                    "(colonnes possibles : a, b).") == "Cible non précisée par l'utilisateur."
+    plain = "La métrique « f1_macro » n'est pas encore acceptée pour l'entraînement. Métriques possibles : f1, accuracy. Laquelle voulez-vous utiliser ?"
+    assert for_user(plain) == plain
+
+
+def test_live_f1_answer_creates_the_workflow_and_the_reply_says_so_even_when_it_refuses_the_run():
+    clients, *_ = make_clients()
+    ctx = ToolContext(project_id=PROJECT, mode="guided", clients=clients, dataset_version_id=DSV)
+    script = [call("create_workflow", task="classification", target="churn", primary_metric="f1"),
+              {"action": "refuse", "requested": "run_workflow",
+               "answer": "Je ne lance pas d'exécution de workflow : les approbations sont requises."}]
+    history = [{"role": "user", "content": "Construis un workflow de classification pour prédire churn. Métrique principale : f1_macro."},
+               {"role": "assistant", "content": "La métrique « f1_macro » n'est pas encore acceptée pour l'entraînement. "
+                                                "Métriques possibles : f1, accuracy. Laquelle voulez-vous utiliser ?"}]
+    r = Agent(FakeLLM(script), build_registry()).run("f1", ctx, history=history)
+    wf = next(i for i in r.invocations if i["name"] == "create_workflow")
+    assert wf["outcome"] == "ok", wf.get("error")
+    assert "Workflow créé" in r.answer and wf["data"]["workflow_id"] in r.answer
+
+
+def test_evidence_shows_each_visible_item_once():
+    from app.agent import unique_evidence
+    same = {"source_type": "run", "summary": "random_forest : {'f1': 1.0}"}
+    refs = [{**same, "source_id": f"run_{i}"} for i in range(4)] + [{"source_type": "run", "source_id": "run_x", "summary": "xgboost"},
+                                                                   {"source_type": "run", "source_id": "run_x", "summary": "autre"}]
+    assert [e["source_id"] for e in unique_evidence(refs)] == ["run_0", "run_x"]

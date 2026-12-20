@@ -29,6 +29,8 @@ class ToolContext:
     execution_id: Optional[str] = None   # execution the user is looking at (from the page)
     turn_id: Optional[str] = None
     user_text: Optional[str] = None   # user messages of the conversation (None = no such check, e.g. direct API use)
+    recent_replies: Optional[List[str]] = None   # the assistant's last replies, newest first (what "oui" answers)
+    user_message: Optional[str] = None    # the user's current message alone
     knowledge_rag: Optional[Any] = None   # KnowledgeRAG instance for search_knowledge (L0 read-only)
 
 

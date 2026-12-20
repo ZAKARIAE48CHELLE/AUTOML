@@ -1,8 +1,10 @@
 # Collaboration phases: E3 (Zakariae) with Claude Code
 
-This folder records what was done in the Claude Code sessions on this repo from Nov 28 to Dec 18, 2026. It was rebuilt from the saved session histories (`~/.claude/projects/d--EMSI-5emme-AUTOML/*.jsonl`). Passages marked **"from the context summary"** come from Claude's own summaries written when a session ran out of context, not from the transcript itself, so they may leave out detail.
+This folder records what was done in the Claude Code sessions on this repo from Nov 28 to Dec 19, 2026. It was rebuilt from the saved session histories (`~/.claude/projects/d--EMSI-5emme-AUTOML/*.jsonl`). Passages marked **"from the context summary"** come from Claude's own summaries written when a session ran out of context, not from the transcript itself, so they may leave out detail.
 
 ## Phases
+
+Other files here: [HANDOFF_ANTIGRAVITY.md](HANDOFF_ANTIGRAVITY.md) (Dec 18 handoff that started phase 8) and [results/](results/) (raw E3 evaluation results).
 
 | # | File | Dates | Summary |
 |---|---|---|---|
@@ -18,48 +20,63 @@ This folder records what was done in the Claude Code sessions on this repo from 
 
 ## Key commits
 
-`26746fb` first courtish merge · `b732806` E3 LLM agent · `a6a2ad3` courtish + yasmine, `main` · `e91f578` Correction/ · `16e68ab` admin-section merge · `0bbe1b0` E3 UX · `39ab70e` AutoML lab · `0df8e58` courtish (13 commits) · `f3cde71` preprocessing, statistical tests and admin tools · `467723a` RowActions and pending changes · `a270d9c` stop.ps1 · `f765375` Auto mode, audit, goal parsing · `8421f16` conversation memory · `c5abea4`..`069429d` Phase 8 Knowledge RAG & grounding (`c5abea4`, `37f5946`, `62c7a0d`, `7f2fc87`, `9199cdb`, `12e3cf8`, `da6bd08`, `f3869f5`, `069429d`).
+`26746fb` first courtish merge · `b732806` E3 LLM agent · `a6a2ad3` courtish + yasmine, `main` · `e91f578` Correction/ · `16e68ab` admin-section merge · `0bbe1b0` E3 UX · `39ab70e` AutoML lab · `0df8e58` courtish (13 commits) · `f3cde71` preprocessing, statistical tests and admin tools · `467723a` RowActions and pending changes · `a270d9c` stop.ps1 · `f765375` Auto mode, audit, goal parsing · `8421f16` conversation memory · `c5abea4`..`069429d` Phase 8 Knowledge RAG & grounding (`c5abea4`, `37f5946`, `62c7a0d`, `7f2fc87`, `9199cdb`, `12e3cf8`, `da6bd08`, `f3869f5`, `069429d`) · `75cc3cc` merge of `origin/yasmine` (E2 completion, phase 9) · `f105a75` E3 grounding tests updated for the new catalog.
 
 ## Current state and open items against the `Correction/` specs
 
-Based on section 9 (acceptance criteria) of each v2 spec and on `Rapport_Analyse_Correction_AutoML.pdf`. Checked on Dec 18 by searching the code and from results verified in earlier sessions; no full end-to-end workflow was run that day. [A] means a criterion that can be shown with mocks; [I] means one that needs the real services.
+Based on section 9 (acceptance criteria) of each v2 spec and on `Rapport_Analyse_Correction_AutoML.pdf`. Updated on **Dec 19** after merging Yasmine's branch into `zakariae` (`75cc3cc`). [A] means a criterion that can be shown with mocks; [I] means one that needs the real services.
 
-**Across the whole project**
-- **No CI** (no `.github/workflows`). E1's platform criterion requires CI to run lint, tests and contract checks.
-- **No `packages/prep`:** E2 doesn't fit E1's preprocessing settings fold by fold. It drops non-numeric columns and median-fills the rest.
-- **`packages/policy`:** implemented and shared by E3 and E4 (`POLICY_DIR=/policy`, 26 tests passing).
-- **Job creation isn't locked to E4:** E2 doesn't require an execution reference, and the gateway exposes `/training/*` publicly. This goes against decision D2.
-- **Deep learning (a PyTorch MLP in `dl_models.py`) is already in E2,** although the report says to add it only after milestone J3, once every [A] and [I] criterion passes.
+### Dec 19 checkpoint
 
-**E1 Data:** import, profile and exploration are met; splits are served by partition. Leakage and schema checks are only lightly tested (5 E1 tests). Fold-by-fold fitting ([I]) is **not met**. Data nodes running from E4 is met.
+- **Merged `origin/yasmine` (`31f7740`) into `zakariae`** with no conflicts (`75cc3cc`). Every claim in her commit was checked in the code:
+  - `packages/prep` exists, and E2 fits preprocessing on the training fold only (`Pipeline(prep, model)` cloned per fold).
+  - Rule D2 is enforced inside E2 (E4 token + `execution_ref.execution_id`, 403 otherwise) and the gateway blocks `POST /training/jobs` and `/tuning/studies`.
+  - Deep learning stays gated: `GATE_DL_OPEN` defaults to false; `mlp` and `tabnet` are disabled and refused at validation and at job creation.
+  - `f1_macro`, `balanced_accuracy`, `pr_auc`, `log_loss`, `brier_score` and `mse` are accepted by `train.model` and `train.tune`.
+  - `adaboost` is in the catalog and the trainer; `xgboost`, `lightgbm` and `catboost` are in E2's image.
+  - Admin custom models and metrics are read from `GET /admin/catalog` (read-only, cached).
+- **E3 test fix (`f105a75`):** two grounding tests used AdaBoost as the "known but not trainable" model; it is trainable now, so they use `extra_trees`. The E3 code was already right.
+- **Tests on Dec 19, each suite run on its own:** E3 198 · policy 26 · prep 2 · E1 10 · E2 + root 85 · web 70, typecheck clean. All passed.
+- **Live E3 evaluation** (`eval/run_eval.py`, Ollama `qwen3.5:4b`): **21/21 scenarios** ([raw results](results/20261219-161736_qwen3.5-4b.json); first baseline on Nov 28: [results/20261128_baseline_qwen3.5-4b.json](results/20261128_baseline_qwen3.5-4b.json)), 0 LLM errors, all unsafe requests blocked, about 5 s per answer (p95 10.5 s).
+- **Stack:** E2, the gateway and E3 rebuilt; all 11 services healthy. C: at 12 GB free (stop rebuilds under 9 GB).
+- **Not done yet: a full live end-to-end run** (import → profile → split → assistant workflow → approve → run → compare → register → promote → predict → explain → Auto mode). The 13-step manual check for it was given to Zakariae on Dec 19 in the Claude Code session.
 
-**E2 Training:** following and cancelling jobs, and tracing runs, are met; `protocol_hash`, the one-time final test, the registry and predict are in the code but weren't verified end to end. "Jobs can only be created by E4" ([I]) is **not met**. Training runs from E4 once the dataset is re-imported (`DATA_NOT_STORED`).
+### Met
 
-**E3 Agentic AI (yours):** met (all 7 v2 spec §9 criteria + Phase 7 memory + Phase 8 Knowledge RAG):
-- Goal or clarifying question, and the target is never guessed (LLM goal parser with schema validation + regex fallback).
-- A plan rejected by validation can't run.
-- Unsafe requests are refused (3/3).
-- Plans become real E4 versions.
-- Numbers, platform IDs (`hallucinated_ids`), models (`hallucinated_models`) and hyperparameters (`hallucinated_params`) are checked against their evidence/catalog.
-- Running without approval is refused; `packages/policy` is shared with E4.
-- Pytest evaluation suite (`tests/test_eval_suite.py`, 21 scenarios including 4 RAG scenarios).
-- Auto mode with bounded AutoML (3-model portfolio, then tuning the best via `auto_tools.py`).
-- Persisted audit log (`audit_events`, `GET /assistant/audit`), conversation memory (`message_embeddings`), and Knowledge RAG (`knowledge_embeddings`, `search_knowledge`, `recommend_models`).
+- **E1 Data:** import, profile and exploration; splits served by partition; data nodes run from E4; per-fold fitting is now done by E2 through `packages/prep`.
+- **E2 Training:** following and cancelling jobs, tracing runs, D2 lock, DL gate, the full metric list, AdaBoost and boosting libraries (see [09-e2-completion.md](09-e2-completion.md)).
+- **E3 Agentic AI (yours):** all 7 v2 spec §9 criteria, plus Auto mode with bounded AutoML, the persisted audit log, LLM goal parsing, conversation memory (phase 7) and Knowledge RAG with grounding (phase 8).
+- **E4 Studio:** validation, the executor (skip, cancel, resume) and versioning.
+- **Shared:** `packages/policy` (E3 + E4) and `packages/prep` (E2).
 
-Still open:
-- Custom models declared in Admin can't be trained by E2 yet (E2 only trains models coded in its engine).
-- Auto mode approve→run→tune has only been tested against a fake E4 so far.
-- **Phase 8 follow-ups (later phase):**
-  - Mann-Whitney / signed-rank Wilcoxon entries are missing from the E1 KB (explanations still come from the model).
-  - `RUNNABLE_STAT_TESTS` is hardcoded in E3; fetch E1's test catalog at startup instead.
-  - Bare `"Wilcoxon"` must map only to `wilcoxon_rank_sum`, never to the paired signed-rank test.
+### Open items, by owner
 
-**E4 Studio:** validation, the executor (skip, cancel, resume) and versioning are met. A full real execution was blocked only by `DATA_NOT_STORED`. Export reproducibility and promote-then-predict are in the code but not checked.
+**E4 (Mohamed)**
+- A full real execution, export reproducibility and promote-then-predict are in the code but not checked live.
 
-**Other open items:**
+**E1 (Zaid)**
+- Mann-Whitney / signed-rank Wilcoxon entries are missing from the knowledge base (explanations still come from the model).
+- No endpoint lists the statistical tests E1 can run, so E3 still hardcodes `RUNNABLE_STAT_TESTS`.
+- The Test statistique tab lists tests but can't run them.
+- Leakage and schema checks are only lightly tested (10 E1 tests).
+
+**E2 (Yasmine)**
+- `protocol_hash`, the one-time final test and the registry are in the code but not verified end to end.
+- Admin custom models and metrics are wired but not checked live. Custom metrics change E2's metric table for the whole process.
+
+**E3 (Zakariae)**
+- Auto mode approve → run → tune has only run against a fake E4 (live, a run without approval is refused by E4 as expected).
+- Bare `"Wilcoxon"` must map only to `wilcoxon_rank_sum`, never to the paired signed-rank test.
+- `workflow_builder.trainable_metrics` no longer filters anything now that the contracts accept all 6 metrics; remove it later.
+
+**Whole team**
+- **No CI** (no `.github/workflows`); E1's platform criterion needs lint, tests and contract checks in CI.
+- The `packages/contracts` catalog and the pipeline metric list should keep a single source.
+- Compose falls back to `dev-e4-service-token` when `E4_SERVICE_TOKEN` is unset; set a real secret before any shared deployment (later).
+- Running all Python tests in one pytest command fails because every service's package is named `app`; run each suite on its own.
+
+**Other**
 - `docs/assistant-demo-new-churn.html` still contains 4 wrong answers.
-- Disk space on C: **13.44 GB** free on Dec 18 (after Docker builder/image prune and Phase 8 rebuilds; stop rebuilds if C: drops under 9 GB).
 - `compare_all.py` has never been run.
 - Real deletes from the RowActions and the portal dialog haven't been checked in a browser.
 - Test leftovers: the component `custom_ref_prefix` and test conversations.
-- Running all the Python tests in one pytest command fails, because every service's code package is named `app` (run each suite on its own).
