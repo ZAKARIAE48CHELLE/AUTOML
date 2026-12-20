@@ -1,4 +1,4 @@
-# Collaboration phases: E3 (Zakariae) with Claude Code
+# Collaboration phases: E3 (Zakariae) and E4 (Mohamed) with Claude Code
 
 This folder records what was done in the Claude Code sessions on this repo from Nov 28 to Dec 19, 2026. It was rebuilt from the saved session histories (`~/.claude/projects/d--EMSI-5emme-AUTOML/*.jsonl`). Passages marked **"from the context summary"** come from Claude's own summaries written when a session ran out of context, not from the transcript itself, so they may leave out detail.
 
@@ -17,6 +17,11 @@ Other files here: [HANDOFF_ANTIGRAVITY.md](HANDOFF_ANTIGRAVITY.md) (Dec 18 hando
 | 7 | [07-conversation-memory.md](07-conversation-memory.md) | Dec 18 | Message embeddings (Ollama `nomic-embed-text`, vectors in a JSON column) so the assistant retrieves earlier messages of the same user and project as marked data references; threshold 0.65, fallback without Ollama, backfill of 69 messages, recall across conversations checked live (`8421f16`). |
 | 8 | [08-knowledge-rag.md](08-knowledge-rag.md) | Dec 18 | Knowledge RAG over E1 (`documents`, `algorithms`, `test_cases` → 434 clean chunks in `knowledge_embeddings`, `ADMIN_SERVICE_TOKEN`-protected reindex), hybrid BM25+RRF `search_knowledge` (`KNOWLEDGE_MIN_SCORE=0.67`, exact-term rescue `>= 0.60`, max 2/doc, 3 total, fail-closed), `recommend_models` (deterministic rules + `R-TIE-BREAK`, fail-closed), normalized model/hyperparameter/stat-test grounding, RAG prompt rules, and 6/6 live Ollama `qwen3.5:4b` eval (`ae3c24b..069429d`). |
 | 9 | [09-e2-completion.md](09-e2-completion.md) | Dec 19 | E2 completion (~100%): synced 6 catalog metrics, kept DL gated (`GATE_DL_OPEN=false`), added `adaboost` + `xgboost`/`lightgbm`/`catboost`, enforced Rule D2 (`E4_SERVICE_TOKEN` + gateway block), built `packages/prep` per-fold preprocessing, wired Admin custom models & metrics, and verified 47/47 tests + live Docker/browser E2E. |
+| 10 | [10-e4-foundations.md](10-e4-foundations.md) | Nov 10 to 15 | E4 skeleton: FastAPI microservice behind the gateway, PostgreSQL persistence, immutable versions with a layout-free `content_hash`, server-side approvals, canvas and studio screens. |
+| 11 | [11-e4-executor-validation-export.md](11-e4-executor-validation-export.md) | Nov 28 | Executor (skip, cancel, resume, cache, budget, SSE), structure validation V1 to V11 plus four layers, policy matrix L0 to L3, first export bundle, mocks and section-8 tests (`95537d9`). |
+| 12 | [12-e4-integration-admin.md](12-e4-integration-admin.md) | Dec 4 to 8 | Real E1/E2 adapters, data and training validation layers, budget caps from E2, admin section with sandboxed components, catalog lock fix; live e2e 60/60 (`f83cd64`..`0df8e58`). |
+| 13 | [13-e4-spec-audit-and-merge.md](13-e4-spec-audit-and-merge.md) | Dec 20 | All branches merged into `courtish`, tests run, `tools/live_e2e.py` written, E4 compared with the v2 docx: audit journal, E2 alias on promotion, derived readiness, 24 h approvals. |
+| 14 | [14-e4-reproducible-export-auth-snapshot.md](14-e4-reproducible-export-auth-snapshot.md) | Dec 20 | Export templates and `POST /exports/{id}/verify` (re-train gives back the main metric), E1 JWT identity, component code snapshots; live e2e 40/40 (`fa5a843`). |
 
 ## Key commits
 
@@ -52,7 +57,7 @@ Based on section 9 (acceptance criteria) of each v2 spec and on `Rapport_Analyse
 ### Open items, by owner
 
 **E4 (Mohamed)**
-- A full real execution, export reproducibility and promote-then-predict are in the code but not checked live.
+- Done on Dec 20 (phases 13 and 14): live e2e 40/40 covers a full real execution, export reproducibility and promote-then-predict. Still open: static service tokens between E4 and E1/E2.
 
 **E1 (Zaid)**
 - Mann-Whitney / signed-rank Wilcoxon entries are missing from the knowledge base (explanations still come from the model).
