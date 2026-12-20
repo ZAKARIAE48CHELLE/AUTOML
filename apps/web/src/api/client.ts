@@ -23,6 +23,7 @@ export class HttpError extends Error {
 
 let token: string | null = null
 export const setToken = (t: string | null) => { token = t }
+export const getToken = () => token
 
 export interface Opts { query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; form?: FormData; signal?: AbortSignal }
 

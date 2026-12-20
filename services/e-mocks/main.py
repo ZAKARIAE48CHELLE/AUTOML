@@ -143,7 +143,7 @@ def _job_status(jid: str) -> Dict[str, Any]:
                                                "diagnostic": "Traceback (mock): ValueError: Input contains NaN"})
         elif progress >= 1.0:
             run_id = _id("run")
-            RUNS[run_id] = {"id": run_id, "score": len(RUNS) + 1, "final": False}
+            RUNS[run_id] = {"id": run_id, "score": len(RUNS) + 1, "final": False, "metric": job["metric"] or "score"}
             job.update(status="succeeded", run_id=run_id, metrics={job["metric"] or "score": 0.8})
     return job
 
@@ -258,3 +258,19 @@ def registry_entry(mv: str):
     if mv not in REGISTRY:
         raise HTTPException(404, {"code": "NOT_FOUND", "message": f"Version de modèle introuvable : {mv}"})
     return REGISTRY[mv]
+
+
+@app.put("/models/registry/{mv}/alias")
+def set_alias(mv: str, body: Dict[str, Any]):
+    if mv not in REGISTRY:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": f"Version de modèle introuvable : {mv}"})
+    REGISTRY[mv]["alias"] = body.get("alias")
+    return REGISTRY[mv]
+
+
+@app.get("/experiments/{run_id}")
+def get_run(run_id: str):
+    run = RUNS.get(run_id)
+    if not run:
+        raise HTTPException(404, {"code": "NOT_FOUND", "message": f"Run introuvable : {run_id}"})
+    return {"id": run_id, "primary_metric": run["metric"], "metrics": {run["metric"]: 0.8}, "test_evaluated": run["final"]}

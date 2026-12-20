@@ -231,6 +231,8 @@ class ExportManifest(BaseModel):
     code: List[Dict[str, str]] = []
     artifacts: List[Dict[str, Any]] = []
     limitations: List[str] = []
+    expected_metrics: Dict[str, Dict[str, Any]] = {}   # train node id -> {metric, value, run_id} recorded at export time
+    reproducibility: Optional[Dict[str, Any]] = None   # last POST /exports/{id}/verify: status, per-model checks
     integrity: str
     bundle_uri: Optional[str] = None
 
@@ -246,7 +248,7 @@ class PromotionRecord(BaseModel):
     alias: Literal["staging", "production"]
     approval_id: str
     actor: str
-    checks: Dict[str, bool] = {"test_evaluated": True, "reproducible": True}
+    checks: Dict[str, bool] = {"test_evaluated": True, "reproducible": False}
     created_at: str
 
 # Deterministic SHA-256 hash calculation (excluding UI coordinates)

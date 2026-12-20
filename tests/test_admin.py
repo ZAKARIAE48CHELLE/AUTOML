@@ -201,3 +201,37 @@ def test_catalog_readers_never_see_a_half_synced_catalog(e4, monkeypatch):
     for t in threads:
         t.join()
     assert not errors and not seen_missing
+
+
+def test_editing_a_component_does_not_change_an_existing_version(admin, sandbox, e4, monkeypatch):
+    """T22: the component code is frozen in the version, for execution and for export."""
+    a = admin()
+    ac = TestClient(a.app)
+    ac.__enter__()
+    try:
+        assert ac.post("/admin/components", json=COMPONENT).status_code == 201
+        monkeypatch.setenv("SANDBOX_TOKEN", TOKEN)
+        m = e4()
+        with_mocks(m)
+        m.admin_catalog._client = ac
+        m.adapters._clients["SANDBOX"] = TestClient(sandbox.app)
+        with TestClient(m.app) as c:
+            spec = full_spec()
+            spec["nodes"].append(node("cu", "custom.echo_split", k=7))
+            spec["edges"].append(edge("e_cu", "sp", "split", "cu", "split"))
+            wf, vid = create(c, spec)
+
+            new_code = "def run(inputs, params):\n    raise RuntimeError('edited after the version was created')\n"
+            assert ac.put("/admin/components/echo_split", json={**COMPONENT, "code": new_code}).status_code == 200
+            m.admin_catalog.sync(m.CATALOG, force=True)  # E4 now sees the edited component
+
+            r = c.post("/executions", json={"workflow_version_id": vid, "approval_ids": approve_all(c, m, vid)})
+            e = wait_done(c, r.json()["execution_id"])
+            assert e["status"] == "succeeded", {x["node_id"]: x["status"] for x in e["node_runs"]}  # old code ran
+            x = c.post("/exports", json={"execution_id": e["id"]})
+            man = c.get(f"/exports/{x.json()['export_id']}").json()
+            z = zipfile.ZipFile(io.BytesIO(c.get(man["bundle_uri"]).content))
+            text = z.read(next(n for n in z.namelist() if n.endswith("_cu.py"))).decode()
+            assert text.startswith(COMPONENT_CODE.rstrip("\n")) and "edited after" not in text
+    finally:
+        ac.__exit__(None, None, None)

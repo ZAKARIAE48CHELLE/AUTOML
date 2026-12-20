@@ -1,5 +1,5 @@
 import type { ExecutionEvent } from '@contracts/src'
-import { isMocked } from './client'
+import { getToken, isMocked } from './client'
 import { subscribe } from '../mock'
 import { registerAll } from '../mock'
 
@@ -7,7 +7,8 @@ import { registerAll } from '../mock'
 export function openExecutionEvents(executionId: string, onEvent: (e: ExecutionEvent) => void): () => void {
   if (isMocked('studio')) { registerAll(); return subscribe(executionId, onEvent) }
   const base = (import.meta as any).env?.VITE_API_BASE_URL ?? 'http://localhost:8000'
-  const es = new EventSource(`${base}/executions/${executionId}/events`)
+  const t = getToken() // EventSource cannot set headers: E4 also accepts ?access_token=
+  const es = new EventSource(`${base}/executions/${executionId}/events${t ? `?access_token=${encodeURIComponent(t)}` : ''}`)
   const h = (m: MessageEvent) => onEvent({ ...JSON.parse(m.data), id: Number(m.lastEventId) })
   es.addEventListener('node_status', h as EventListener); es.addEventListener('execution_status', h as EventListener)
   return () => es.close()

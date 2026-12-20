@@ -166,6 +166,7 @@ class Executor:
             "workflow_version_id": self.store[exec_id].get("workflow_version_id"),
             "task": meta.get("task"),
             "target": meta.get("target"),
+            "components": self.store[exec_id].get("component_snapshots") or {},  # code frozen with the version
         }
         for nid in topo_order(spec):
             e = self.store[exec_id]

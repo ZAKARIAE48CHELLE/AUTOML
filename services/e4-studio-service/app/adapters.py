@@ -77,6 +77,16 @@ def budget_caps() -> Dict[str, int]:
     return caps if isinstance(caps, dict) else {}
 
 
+def run_metrics(run_id: str) -> Dict[str, Any]:
+    """E2 GET /experiments/{run_id}: the validation metrics recorded for a run."""
+    return _call("E2", "GET", f"/experiments/{quote(str(run_id), safe='')}")
+
+
+def set_alias(model_version_id: str, alias: str) -> Dict[str, Any]:
+    """E2 PUT /models/registry/{id}/alias: the promotion mechanism."""
+    return _call("E2", "PUT", f"/models/registry/{quote(str(model_version_id), safe='')}/alias", body={"alias": alias})
+
+
 def _job(owner: str, base: str, job_id: str, port: str) -> Dict[str, Any]:
     p = f"{base}/{quote(str(job_id), safe='')}"
     return {"job": {"id": job_id, "owner": owner, "poll": p, "cancel": f"{p}/cancel", "port": port}}
@@ -94,7 +104,7 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
         return inputs[port][0]
 
     if t.startswith("custom."):
-        return run_custom(node, inputs)
+        return run_custom(node, inputs, (ctx or {}).get("components"))
     if t == "data.dataset":
         r = _call("E1", "GET", f"/dataset-versions/{quote(str(p['dataset_version_id']), safe='')}")
         return {"outputs": {"dataset": r.get("id") or p["dataset_version_id"]}}
@@ -136,9 +146,10 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
     raise AdapterError("NO_ADAPTER", f"Aucun adaptateur pour le type {t}.")
 
 
-def run_custom(node: Dict[str, Any], inputs: Dict[str, List[str]]) -> Dict[str, Any]:
-    """Admin-declared component: its code runs in the sandbox-runner container, never in this process."""
-    comp = admin_catalog.component(node["type"])
+def run_custom(node: Dict[str, Any], inputs: Dict[str, List[str]], snapshots: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Admin-declared component: its code runs in the sandbox-runner container, never in this process.
+    Uses the code snapshotted in the workflow version; versions created before snapshots fall back to the live declaration."""
+    comp = (snapshots or {}).get(node["type"]) or admin_catalog.component(node["type"])
     if not comp:
         raise AdapterError("COMPONENT_NOT_FOUND", f"Composant {node['type']} absent du service admin (supprimé ?).")
     if "SANDBOX" not in _clients:

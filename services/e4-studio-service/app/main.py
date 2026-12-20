@@ -16,11 +16,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import adapters, admin_catalog, export_bundle  # noqa: F401  (adapters: tests swap its HTTP clients)
+from . import adapters, admin_catalog, auth, export_bundle, reproduce  # noqa: F401  (adapters: tests swap its HTTP clients)
 from .database import check_db_health, init_db
 from .executor import TERMINAL, AlreadyFinished, Executor, node_keys
 from .policy import BUDGET_CAPS, layer_status, missing_requirements, parse_ts, policy_issues
-from .store import (APPROVALS_DB, EXECUTIONS_DB, EXPORTS_DB, IDEMPOTENCY_DB, PROMOTIONS_DB, VERSIONS_DB,
+from .store import (APPROVALS_DB, AUDIT_DB, EXECUTIONS_DB, EXPORTS_DB, IDEMPOTENCY_DB, PROMOTIONS_DB, VERSIONS_DB,
                     WORKFLOWS_DB)
 from .validation import structure_issues
 from .schemas import (
@@ -37,7 +37,8 @@ logger = logging.getLogger(__name__)
 E1_SERVICE_URL = os.getenv("E1_SERVICE_URL", "")
 E2_SERVICE_URL = os.getenv("E2_SERVICE_URL")  # e.g. http://e2-training-service:8002
 E3_SERVICE_URL = os.getenv("E3_SERVICE_URL")  # e.g. http://e3-assistant-service:8003
-CURRENT_USER = "u_dev1"  # no authentication yet
+DEV_USER = auth.DEV_USER  # actor when no verifiable token is sent (see auth.py for the modes)
+APPROVAL_TTL_HOURS = int(os.getenv("APPROVAL_TTL_HOURS", "24"))  # spec: 24 h by default
 
 
 @asynccontextmanager
@@ -62,6 +63,23 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.middleware("http")
+async def authenticate(request: Request, call_next):
+    """Binds the actor of the request (E1 access JWT). See auth.py for the three modes."""
+    if request.method == "OPTIONS" or request.url.path.startswith(auth.PUBLIC_PREFIXES):
+        return await call_next(request)
+    token = auth.bearer_of(request.headers, request.query_params)
+    claims = auth.verify_access(token) if (token and auth.SECRET) else None
+    if auth.SECRET and (token and claims is None or auth.REQUIRE_AUTH and claims is None):
+        return JSONResponse(status_code=401, content={"code": "UNAUTHORIZED", "message": "Jeton d'accès absent, invalide ou expiré.",
+                                                      "details": None, "request_id": _rid()}, headers={"WWW-Authenticate": "Bearer"})
+    reset = auth.set_user(claims["sub"] if claims else auth.DEV_USER)
+    try:
+        return await call_next(request)
+    finally:
+        auth.reset_user(reset)
+
 
 # -------------------------------------------------------------
 # Uniform ApiError responses: {code, message, details, request_id}
@@ -166,9 +184,9 @@ def seed_demo() -> None:
     WORKFLOWS_DB["wf_churn_01"] = {"id": "wf_churn_01", "project_id": "p_churn", "name": "Pipeline Prédiction Churn",
                                    "created_at": "2026-11-05T10:15:00Z", "latest_version_id": "wfv_01"}
     VERSIONS_DB["wfv_01"] = {"id": "wfv_01", "workflow_id": "wf_churn_01", "parent_version_id": None, "content_hash": DEFAULT_HASH,
-                             "author": {"type": "user", "id": CURRENT_USER}, "created_at": "2026-11-05T10:15:00Z",
+                             "author": {"type": "user", "id": DEV_USER}, "created_at": "2026-11-05T10:15:00Z",
                              "origin": "human", "readiness": "draft", "label": "Version Initiale", "spec": DEFAULT_SPEC}
-    APPROVALS_DB["appr_01"] = {"id": "appr_01", "project_id": "p_churn", "user_id": CURRENT_USER, "workflow_version_id": "wfv_01",
+    APPROVALS_DB["appr_01"] = {"id": "appr_01", "project_id": "p_churn", "user_id": DEV_USER, "workflow_version_id": "wfv_01",
                                "content_hash": DEFAULT_HASH, "scope": "version", "operation_classes": ["L2"], "node_ids": ["node_train"],
                                "budget": {"trials": 50, "max_minutes": 30, "models": 2}, "mode": "guided", "method": "explicit_click",
                                "expires_at": iso(boot + datetime.timedelta(days=7)), "status": "active", "created_at": iso(boot)}
@@ -182,7 +200,7 @@ def seed_demo() -> None:
     EXECUTIONS_DB["exec_01"] = {"id": "exec_01", "workflow_id": "wf_churn_01", "workflow_version_id": "wfv_01", "content_hash": DEFAULT_HASH,
                                 "approval_ids": ["appr_01"], "status": "succeeded", "reuse_from": None, "node_runs": runs,
                                 "events": [{"id": i + 1, "execution_id": "exec_01", **ev} for i, ev in enumerate(events)],
-                                "created_at": times[0], "finished_at": times[-1], "requested_by": CURRENT_USER}
+                                "created_at": times[0], "finished_at": times[-1], "requested_by": DEV_USER}
 
 
 def idempotent(kind: str, key: Optional[str], body: Dict[str, Any], create: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
@@ -312,8 +330,51 @@ def lineage_ids(version_id: str) -> set:
     return out
 
 
+def snapshot_components(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Code of every custom.* component the spec uses, frozen at version creation: editing a component in the admin
+    service later must not change what an old version runs or exports."""
+    types = {n["type"] for n in spec.get("nodes") or [] if str(n.get("type", "")).startswith("custom.")}
+    if not types:
+        return {}
+    admin_catalog.sync(CATALOG)
+    return {t: c for t in sorted(types) if (c := admin_catalog.component(t))}
+
+
+def audit(action: str, project_id: Optional[str], subject: Dict[str, Any], **details: Any) -> None:
+    """AuditEvent journal (spec AuditAction): who did what, on which object. Never blocks the request."""
+    try:
+        aid = f"aud_{uuid.uuid4().hex[:12]}"
+        AUDIT_DB[aid] = {"id": aid, "action": action, "project_id": project_id, "actor": auth.current_user(),
+                                                    "subject": subject, "details": details, "ts": iso(now_utc())}
+    except Exception:  # noqa: BLE001 - the journal must not break the action it records
+        logger.exception("audit write failed for %s", action)
+
+
+def readiness_of(v: Dict[str, Any]) -> str:
+    """Derived, never stored: validated = a validation without error exists for this content_hash and catalog version;
+    approved = validated and the active approvals cover what the policy requires."""
+    spec = v["spec"]
+    ok = any(a["action"] == "validation_run" and a["subject"].get("id") == v["id"]
+             and a["details"].get("content_hash") == v["content_hash"] and a["details"].get("status") != "error"
+             and a["details"].get("catalog_version") == spec.get("catalog_version")
+             for a in AUDIT_DB.values())
+    if not ok:
+        return "draft"
+    pid = project_of_version(v)
+    chosen = [a for a in APPROVALS_DB.values() if a["project_id"] == pid]
+    lin = lineage_ids(v["id"])
+    with admin_catalog.lock:
+        missing = missing_requirements(spec, project_mode(pid), chosen, v["content_hash"],
+                                       lambda a: a["workflow_version_id"] in lin, CATALOG)
+    return "validated" if missing else "approved"
+
+
+def with_readiness(v: Dict[str, Any]) -> Dict[str, Any]:
+    return {**v, "readiness": readiness_of(v)}
+
+
 def version_meta(v: Dict[str, Any]) -> WorkflowVersionMeta:
-    return WorkflowVersionMeta(**{k: val for k, val in v.items() if k != "spec"})
+    return WorkflowVersionMeta(**{k: val for k, val in with_readiness(v).items() if k != "spec"})
 
 
 def dump_spec(spec) -> Dict[str, Any]:
@@ -397,12 +458,13 @@ def create_workflow(req: WorkflowCreateRequest):
         "workflow_id": wf_id,
         "parent_version_id": None,
         "content_hash": chash,
-        "author": {"type": "user", "id": CURRENT_USER} if req.origin == "human" else {"type": "assistant", "id": "e3-assistant"},
+        "author": {"type": "user", "id": auth.current_user()} if req.origin == "human" else {"type": "assistant", "id": "e3-assistant"},
         "created_at": now,
         "origin": req.origin,
         "readiness": "draft",
         "label": "Version 1",
-        "spec": raw_spec
+        "spec": raw_spec,
+        "component_snapshots": snapshot_components(raw_spec),
     }
     return {"workflow_id": wf_id, "version_id": v_id, "content_hash": chash}
 
@@ -501,7 +563,7 @@ def get_version(wf: str, v: str):
     ver = VERSIONS_DB.get(v)
     if not ver or ver["workflow_id"] != wf:
         raise not_found("Version", v)
-    return WorkflowVersion(**ver)
+    return WorkflowVersion(**with_readiness(ver))
 
 
 @app.post("/workflows/{wf}/versions", status_code=status.HTTP_201_CREATED, tags=["Workflows"])
@@ -528,12 +590,13 @@ def create_version(wf: str, req: WorkflowVersionCreateRequest):
         "workflow_id": wf,
         "parent_version_id": req.parent_version_id,
         "content_hash": chash,
-        "author": {"type": "user", "id": CURRENT_USER} if req.origin == "human" else {"type": "assistant", "id": "e3-assistant"},
+        "author": {"type": "user", "id": auth.current_user()} if req.origin == "human" else {"type": "assistant", "id": "e3-assistant"},
         "created_at": iso(now_utc()),
         "origin": req.origin,
         "readiness": "draft",
         "label": req.label or f"Version {n}",
-        "spec": raw_spec
+        "spec": raw_spec,
+        "component_snapshots": snapshot_components(raw_spec),
     }
     WORKFLOWS_DB.patch(wf, latest_version_id=v_id)
     return {"version_id": v_id, "content_hash": chash, "unchanged": False}
@@ -608,7 +671,10 @@ def validate_version(wf: str, v: str):
     ver = VERSIONS_DB.get(v)
     if not ver or ver["workflow_id"] != wf:
         raise not_found("Version", v)
-    return build_report(ver)
+    report = build_report(ver)
+    audit("validation_run", project_of_version(ver), {"kind": "WorkflowVersion", "id": ver["id"]}, content_hash=ver["content_hash"],
+          catalog_version=ver["spec"].get("catalog_version"), status=report.status)
+    return report
 
 
 # -------------------------------------------------------------
@@ -649,7 +715,7 @@ def create_approval(req: ApprovalCreateRequest):
     appr = Approval(
         id=f"appr_{uuid.uuid4().hex[:8]}",
         project_id=project_id,
-        user_id=CURRENT_USER,
+        user_id=auth.current_user(),
         workflow_version_id=ver["id"],
         content_hash=ver["content_hash"],
         scope=scope,
@@ -658,11 +724,13 @@ def create_approval(req: ApprovalCreateRequest):
         budget=req.budget,
         mode=mode,
         method=req.method,
-        expires_at=iso(now + datetime.timedelta(days=7)),
+        expires_at=iso(now + datetime.timedelta(hours=APPROVAL_TTL_HOURS)),
         status="active",
         created_at=iso(now),
     )
     APPROVALS_DB[appr.id] = appr.model_dump()
+    audit("approval_created", project_id, {"kind": "Approval", "id": appr.id}, workflow_version_id=ver["id"],
+          operation_classes=classes, method=req.method, scope=scope)
     return {"approval_id": appr.id, "approval": appr}
 
 
@@ -673,7 +741,9 @@ def revoke_approval(id: str):
         raise not_found("Approbation", id)
     if a["status"] != "active":
         raise api_error(409, "APPROVAL_NOT_ACTIVE", f"Approbation déjà {a['status']}.")
-    return Approval(**APPROVALS_DB.patch(id, status="revoked"))
+    out = Approval(**APPROVALS_DB.patch(id, status="revoked"))
+    audit("approval_revoked", a["project_id"], {"kind": "Approval", "id": id}, workflow_version_id=a["workflow_version_id"])
+    return out
 
 
 # -------------------------------------------------------------
@@ -734,6 +804,7 @@ def _create_execution(req: ExecutionCreateRequest) -> Dict[str, Any]:
         "project_id": project_of_version(ver),
         "content_hash": ver["content_hash"],
         "approval_ids": req.approval_ids,
+        "component_snapshots": ver.get("component_snapshots") or {},
         "status": "queued",
         "reuse_from": req.reuse_from_execution_id,
         "node_runs": [{"node_id": n["id"], "node_type": n["type"], "key": keys[n["id"]], "attempt": 1, "status": "pending",
@@ -742,12 +813,14 @@ def _create_execution(req: ExecutionCreateRequest) -> Dict[str, Any]:
         "events": [],
         "created_at": iso(now_utc()),
         "finished_at": None,
-        "requested_by": CURRENT_USER,
+        "requested_by": auth.current_user(),
     }
     # Individual L3 approvals are consumed on use.
     for a in chosen:
         if "L3" in a["operation_classes"]:
             APPROVALS_DB.patch(a["id"], status="expired")
+    audit("execution_requested", project_id, {"kind": "Execution", "id": exec_id}, workflow_version_id=ver["id"],
+          approval_ids=req.approval_ids, reuse_from=req.reuse_from_execution_id)
     EXECUTOR.start(exec_id, spec, limits, reusable_runs(ver, req.reuse_from_execution_id))
     return {"execution_id": exec_id}
 
@@ -826,6 +899,25 @@ async def stream_execution_events(id: str, request: Request):
 # -------------------------------------------------------------
 # Exports & Promotions
 # -------------------------------------------------------------
+def expected_metrics(nodes: List[Dict[str, Any]], e: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Validation metric E2 recorded for each train.model run of the execution (what a re-run must give back)."""
+    out: Dict[str, Dict[str, Any]] = {}
+    by_id = {r["node_id"]: r for r in e["node_runs"]}
+    for n in nodes:
+        run = next((x["ref"] for x in (by_id.get(n["id"]) or {}).get("result_refs") or [] if x["port"] == "run"), None)
+        metric = (n.get("params") or {}).get("primary_metric")
+        if n["type"] != "train.model" or not run or not metric:
+            continue
+        try:
+            value = (adapters.run_metrics(run).get("metrics") or {}).get(metric)
+        except adapters.AdapterError as err:
+            logger.warning("Expected metric of %s unavailable: %s %s", run, err.code, err.message)
+            continue
+        if isinstance(value, (int, float)):
+            out[n["id"]] = {"metric": metric, "value": value, "run_id": run}
+    return out
+
+
 def _export_base(exp_id: str, ver: Dict[str, Any], e: Dict[str, Any], include_data: bool) -> Dict[str, Any]:
     nodes = ver["spec"]["nodes"]
     refs: Dict[str, List[str]] = {}
@@ -833,8 +925,8 @@ def _export_base(exp_id: str, ver: Dict[str, Any], e: Dict[str, Any], include_da
         for x in r.get("result_refs") or []:
             refs.setdefault(x["port"], []).append(x["ref"])
     artifacts = [{"ref": ref, "checksum": "", "included": False} for port in ("run", "best", "board", "version") for ref in refs.get(port, [])]
-    limitations = ["Gabarits de scripts provisoires : le bundle ne ré-entraîne pas encore le modèle. La preuve de reproductibilité "
-                   "de la métrique principale attend les gabarits E1/E2 et ModelSpec.determinism.",
+    limitations = ["Les scripts re-jouent les étapes data.* et train.model contre E1/E2 (services joignables requis) : le bundle n'embarque "
+                   "ni les données ni les modèles. train.tune, eval.compare, eval.final_test (usage unique) et model.register ne sont pas re-exécutés.",
                    "Dépendances verrouillées provisoires, en attendant le lockfile d'entraînement d'E2."]
     if not refs.get("split"):
         limitations.append("Référence absente : aucun split produit par cette exécution.")
@@ -845,7 +937,13 @@ def _export_base(exp_id: str, ver: Dict[str, Any], e: Dict[str, Any], include_da
     if include_data:
         limitations.append("include_data demandé (approbation L3 consommée) : les données ne sont pas encore copiées, "
                            "E1 ne fournit pas l'export des fichiers. Seules les références sont incluses.")
+    expected = expected_metrics(nodes, e)
+    train_nodes = [n["id"] for n in nodes if n["type"] == "train.model"]
+    if train_nodes and len(expected) < len(train_nodes):
+        limitations.append("Métrique attendue indisponible pour " + ", ".join(sorted(set(train_nodes) - set(expected)))
+                           + " (E2 injoignable ou run inconnu) : la reproductibilité de ces modèles n'est pas vérifiable.")
     return {
+        "expected_metrics": expected,
         "export_id": exp_id,
         "workflow_version_id": ver["id"],
         "content_hash": ver["content_hash"],
@@ -881,12 +979,33 @@ def _create_export(req: ExportCreateRequest) -> Dict[str, Any]:
     exp_id = f"exp_{uuid.uuid4().hex[:8]}"
     _, manifest = export_bundle.build(_export_base(exp_id, ver, e, req.include_data), ver, e)
     EXPORTS_DB[exp_id] = manifest
+    audit("export_created", project_of_version(ver), {"kind": "Export", "id": exp_id}, execution_id=e["id"], include_data=req.include_data)
     return {"export_id": exp_id}
 
 
 @app.post("/exports", status_code=status.HTTP_202_ACCEPTED, tags=["Exports"])
 def create_export(req: ExportCreateRequest, idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key")):
     return idempotent("export", idempotency_key, req.model_dump(), lambda: _create_export(req))
+
+
+@app.post("/exports/{id}/verify", response_model=ExportManifest, tags=["Exports"])
+def verify_export(id: str):
+    """Reproducibility proof: runs the bundle's scripts against E1/E2 and compares each re-trained model's main metric
+    with the recorded one. The result is stored in the manifest (reproducibility)."""
+    m = EXPORTS_DB.get(id)
+    if not m:
+        raise not_found("Export", id)
+    files, _ = export_bundle.build(m, get_version_or_404(m["workflow_version_id"]), EXECUTIONS_DB[m["execution_id"]])
+    env = {"E1_SERVICE_URL": adapters.URLS.get("E1", ""), "E2_SERVICE_URL": adapters.URLS.get("E2", ""),
+           "AISTUDIO_SERVICE_TOKEN": adapters.SERVICE_TOKEN}
+    if not env["E1_SERVICE_URL"] or not env["E2_SERVICE_URL"]:
+        raise api_error(409, "UPSTREAM_NOT_CONFIGURED", "E1_SERVICE_URL et E2_SERVICE_URL sont requis pour vérifier la reproductibilité.")
+    result = reproduce.verify(files, m, env)
+    result["verified_at"] = iso(now_utc())
+    EXPORTS_DB.patch(id, reproducibility=result)
+    ver = get_version_or_404(m["workflow_version_id"])
+    audit("export_verified", project_of_version(ver), {"kind": "Export", "id": id}, status=result["status"])
+    return ExportManifest(**EXPORTS_DB[id])
 
 
 @app.get("/exports/{id}/bundle", tags=["Exports"])
@@ -931,22 +1050,49 @@ def promote_model(req: PromotionRequest):
     exec_id, entry = registered_by(req.model_version_id), registry_entry(req.model_version_id)
     if not exec_id and not (entry or {}).get("test_evaluated"):
         raise api_error(409, "MODEL_NOT_TESTED", "Seul un modèle évalué sur le jeu de test (eval.final_test) peut être promu.")
+    try:
+        adapters.set_alias(req.model_version_id, req.alias)
+        alias_set = True
+    except adapters.AdapterError as err:
+        if err.code != "UPSTREAM_NOT_CONFIGURED":  # solo mode (no E2) records the promotion locally only
+            raise api_error(502, "ALIAS_FAILED", f"E2 a refusé ou n'a pas pu poser l'alias : {err.message}", err.as_dict())
+        alias_set = False
     rec = PromotionRecord(
         id=f"prom_{uuid.uuid4().hex[:8]}",
         model_version_id=req.model_version_id,
         model_name=(entry or {}).get("name", req.model_version_id),
         alias=req.alias,
         approval_id=a["id"],
-        actor=CURRENT_USER,
-        checks={"test_evaluated": True,
-                "reproducible": bool(exec_id) and any(x["execution_id"] == exec_id for x in EXPORTS_DB.values())},
+        actor=auth.current_user(),
+        checks={"test_evaluated": True, "alias_set": alias_set,
+                "reproducible": bool(exec_id) and any(x["execution_id"] == exec_id and (x.get("reproducibility") or {}).get("status") == "verified"
+                                                      for x in EXPORTS_DB.values())},
         created_at=iso(now_utc()),
     )
     APPROVALS_DB.patch(a["id"], status="expired")  # consumed
     PROMOTIONS_DB[rec.id] = rec.model_dump()
+    audit("model_promoted", None, {"kind": "ModelVersion", "id": req.model_version_id}, alias=req.alias, approval_id=a["id"])
     return rec
 
 
 @app.get("/registry/promotions", response_model=List[PromotionRecord], tags=["Registry"])
 def list_promotions(model_name: Optional[str] = None):
     return [PromotionRecord(**p) for p in reversed(PROMOTIONS_DB.values()) if not model_name or p["model_name"] == model_name]
+
+
+@app.get("/audit", tags=["Audit"])
+def list_audit(project_id: Optional[str] = None, action: Optional[str] = None, limit: int = 200):
+    """Journal: stored events plus execution_finished / final_test_run derived from the executions themselves."""
+    projects = {w["id"]: w["project_id"] for w in WORKFLOWS_DB.values()}
+    out = list(AUDIT_DB.values())
+    for e in EXECUTIONS_DB.values():
+        pid = projects.get(e["workflow_id"])
+        if e["status"] in TERMINAL:
+            out.append({"id": f"fin_{e['id']}", "action": "execution_finished", "project_id": pid, "actor": e.get("requested_by"),
+                        "subject": {"kind": "Execution", "id": e["id"]}, "details": {"status": e["status"]}, "ts": e.get("finished_at")})
+        for r in e["node_runs"]:
+            if r.get("node_type") == "eval.final_test" and r["status"] == "succeeded" and not r.get("cached"):
+                out.append({"id": f"ft_{e['id']}_{r['node_id']}", "action": "final_test_run", "project_id": pid, "actor": e.get("requested_by"),
+                            "subject": {"kind": "Execution", "id": e["id"]}, "details": {"node_id": r["node_id"]}, "ts": r.get("finished_at")})
+    out = [x for x in out if (not project_id or x["project_id"] == project_id) and (not action or x["action"] == action)]
+    return sorted(out, key=lambda x: x.get("ts") or "", reverse=True)[:max(1, min(limit, 1000))]

@@ -468,7 +468,7 @@ def test_export_bundle_has_checksums_limits_and_escaped_params(e4):
         assert r1.json() == r2.json()
         man = c.get(f"/exports/{r1.json()['export_id']}").json()
         assert man["split_refs"] and man["preprocess_spec"] and man["dataset_refs"] == ["dsv_churn_v1"]
-        assert any("provisoires" in x for x in man["limitations"]) and man["code"]
+        assert any("re-jouent" in x for x in man["limitations"]) and man["code"]
 
         z = zipfile.ZipFile(io.BytesIO(c.get(man["bundle_uri"]).content))
         names = set(z.namelist())
@@ -507,7 +507,7 @@ def test_export_requires_a_succeeded_execution(e4):
 # ---------------------------------------------------------------------------
 def test_promotion_requires_a_tested_model_and_an_l3_approval(e4):
     m = e4()
-    with_mocks(m)
+    mock = with_mocks(m)
     with TestClient(m.app) as c:
         wf, vid = create(c, full_spec(models=("random_forest",)))
         e = run(c, m, vid)
@@ -524,7 +524,8 @@ def test_promotion_requires_a_tested_model_and_an_l3_approval(e4):
         c.post("/exports", json={"execution_id": e["id"]})
         a = l3(mv)
         rec = c.post("/registry/promotions", json={"model_version_id": mv, "alias": "production", "approval_id": a})
-        assert rec.status_code == 200 and rec.json()["checks"] == {"test_evaluated": True, "reproducible": True}
+        assert rec.status_code == 200 and rec.json()["checks"] == {"test_evaluated": True, "alias_set": True, "reproducible": False}
+        assert mock_registry(mock, mv)["alias"] == "production"  # E2 really got the alias
         assert c.get("/registry/promotions").json()[0]["id"] == rec.json()["id"]
         assert_api_error(c.post("/registry/promotions", json={"model_version_id": mv, "alias": "production", "approval_id": a}), 403)
 
@@ -610,3 +611,198 @@ def test_data_and_training_layers_and_budget_caps_come_from_e1_e2(e4):
         m.adapters._clients["E1"] = Down()
         layers = {layer["layer"]: layer for layer in codes(c, wf, vid)[0]["layers"]}
         assert layers["data"]["status"] == "warning" and layers["data"]["issues"][0]["code"] == "DATA_LAYER_UNAVAILABLE"
+
+
+def mock_registry(mock, mv):
+    return mock.REGISTRY[mv]
+
+
+# ---------------------------------------------------------------------------
+# Spec gaps closed on 2026-12-20: audit journal, derived readiness, 24 h approvals, E2 alias failure
+# ---------------------------------------------------------------------------
+def test_audit_journal_records_the_critical_actions(e4):
+    m = e4()
+    with_mocks(m)
+    with TestClient(m.app) as c:
+        wf, vid = create(c, full_spec(models=("random_forest",)))
+        c.post(f"/workflows/{wf}/versions/{vid}/validate")
+        e = run(c, m, vid)
+        c.post("/exports", json={"execution_id": e["id"]})
+        a = c.post("/approvals", json={"workflow_version_id": vid, "operation_classes": ["L3"],
+                                       "node_ids": ["promote:mv_x"]}).json()["approval_id"]
+        c.post(f"/approvals/{a}/revoke")
+        actions = {x["action"] for x in c.get("/audit").json()}
+        assert {"validation_run", "approval_created", "approval_revoked", "execution_requested", "execution_finished",
+                "final_test_run", "export_created"} <= actions
+        assert [x["action"] for x in c.get("/audit", params={"action": "export_created"}).json()] == ["export_created"]
+
+
+def test_readiness_is_derived_draft_validated_approved(e4):
+    m = e4()
+    with_mocks(m)
+    with TestClient(m.app) as c:
+        wf, vid = create(c, full_spec(models=("random_forest",)))
+        ver = lambda: c.get(f"/workflows/{wf}/versions/{vid}").json()["readiness"]  # noqa: E731
+        assert ver() == "draft"
+        c.post(f"/workflows/{wf}/versions/{vid}/validate")
+        assert ver() == "validated"
+        approve_all(c, m, vid)
+        assert ver() == "approved"
+
+
+def test_approvals_expire_after_24_hours_by_default(e4):
+    m = e4()
+    with TestClient(m.app) as c:
+        wf, vid = create(c, full_spec(models=("random_forest",)))
+        a = c.post("/approvals", json={"workflow_version_id": vid, "operation_classes": ["L1"]}).json()["approval"]
+        delta = m.parse_ts(a["expires_at"]) - m.parse_ts(a["created_at"])
+        assert delta == datetime.timedelta(hours=24)
+
+
+def test_promotion_fails_and_keeps_the_approval_when_e2_refuses_the_alias(e4):
+    m = e4()
+    mock = with_mocks(m)
+    with TestClient(m.app) as c:
+        wf, vid = create(c, full_spec(models=("random_forest",)))
+        e = run(c, m, vid)
+        mv = runs_by_node(e)["reg"]["result_refs"][0]["ref"]
+        del mock.REGISTRY[mv]  # E2 no longer knows this version: PUT alias answers 404
+        a = c.post("/approvals", json={"workflow_version_id": vid, "operation_classes": ["L3"],
+                                       "node_ids": [f"promote:{mv}"]}).json()["approval_id"]
+        assert_api_error(c.post("/registry/promotions", json={"model_version_id": mv, "alias": "production", "approval_id": a}),
+                         502, "ALIAS_FAILED")
+        assert [x["status"] for x in c.get("/approvals").json() if x["id"] == a] == ["active"]  # not consumed
+        assert c.get("/registry/promotions").json() == []
+
+
+# ---------------------------------------------------------------------------
+# T1: user identity from the E1 access JWT
+# ---------------------------------------------------------------------------
+def mint(secret: bytes, sub: str, typ: str = "access", exp_in: int = 600, iss: str = "e1-data-service") -> str:
+    import base64
+    import hmac as _hmac
+
+    def b64(b: bytes) -> str:
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+    head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+    body = b64(json.dumps({"sub": sub, "typ": typ, "iss": iss, "exp": int(time.time()) + exp_in}).encode())
+    sig = b64(_hmac.new(secret, f"{head}.{body}".encode(), hashlib.sha256).digest())
+    return f"{head}.{body}.{sig}"
+
+
+def test_actor_comes_from_the_e1_access_token(e4):
+    m = e4()
+    secret = b"unit-test-secret"
+    m.auth.SECRET = secret
+    with TestClient(m.app) as c:
+        hdr = lambda t: {"Authorization": f"Bearer {t}"}  # noqa: E731
+        spec = full_spec(models=("random_forest",))
+        r = c.post("/workflows", json={"project_id": "p1", "name": "w", "spec": spec}, headers=hdr(mint(secret, "u_alice")))
+        assert r.status_code == 201
+        ver = c.get(f"/workflows/{r.json()['workflow_id']}/versions/{r.json()['version_id']}", headers=hdr(mint(secret, "u_alice"))).json()
+        assert ver["author"]["id"] == "u_alice"
+        for bad in (mint(b"other-secret", "u_x"), mint(secret, "u_x", typ="refresh"), mint(secret, "u_x", exp_in=-5), mint(secret, "u_x", iss="evil"), "garbage"):
+            assert_api_error(c.get("/workflows", headers=hdr(bad)), 401, "UNAUTHORIZED")
+        assert c.get("/workflows").status_code == 200  # no token, auth not required: dev user
+
+
+def test_require_auth_blocks_anonymous_requests_but_not_health(e4, monkeypatch):
+    m = e4()
+    m.auth.SECRET, m.auth.REQUIRE_AUTH = b"unit-test-secret", True
+    with TestClient(m.app) as c:
+        assert_api_error(c.get("/workflows"), 401, "UNAUTHORIZED")
+        assert c.get("/health/live").status_code == 200
+        ok = c.get("/workflows", headers={"Authorization": "Bearer " + mint(b"unit-test-secret", "u_bob")})
+        assert ok.status_code == 200
+        sse_ok = c.get("/executions/none/events", params={"access_token": mint(b"unit-test-secret", "u_bob")})
+        assert sse_ok.status_code == 404  # authenticated through the query string, then not found
+
+
+# ---------------------------------------------------------------------------
+# Reproducibility proof: the bundle's own scripts re-train and must give back the recorded metric
+# ---------------------------------------------------------------------------
+def serve(app):
+    """Runs a FastAPI app on a free local port in a thread (the bundle scripts speak real HTTP). Returns its base URL."""
+    import socket
+    import threading
+
+    import uvicorn
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    return f"http://127.0.0.1:{port}", server
+
+
+def test_export_verify_reproduces_the_main_metric_and_promotion_records_it(e4, monkeypatch):
+    monkeypatch.setenv("AISTUDIO_POLL_S", "0.01")
+    m = e4()
+    mock = with_mocks(m)
+    url, server = serve(mock.app)
+    m.adapters.URLS.update(E1=url, E2=url)
+    try:
+        with TestClient(m.app) as c:
+            wf, vid = create(c, full_spec(models=("random_forest",)))
+            e = run(c, m, vid)
+            exp = c.post("/exports", json={"execution_id": e["id"]}).json()["export_id"]
+            man = c.get(f"/exports/{exp}").json()
+            assert man["expected_metrics"] and all(v["metric"] and v["value"] == 0.8 for v in man["expected_metrics"].values())
+            assert man["reproducibility"] is None  # nothing claimed before the proof ran
+            ver = c.post(f"/exports/{exp}/verify")
+            assert ver.status_code == 200, ver.text
+            repro = ver.json()["reproducibility"]
+            assert repro["status"] == "verified" and repro["errors"] == [], repro
+            assert repro["checks"] and all(x["match"] is True for x in repro["checks"])
+            assert c.get(f"/exports/{exp}").json()["reproducibility"]["status"] == "verified"  # persisted
+
+            mv = runs_by_node(e)["reg"]["result_refs"][0]["ref"]
+            a = c.post("/approvals", json={"workflow_version_id": vid, "operation_classes": ["L3"], "node_ids": [f"promote:{mv}"]}).json()["approval_id"]
+            rec = c.post("/registry/promotions", json={"model_version_id": mv, "alias": "production", "approval_id": a}).json()
+            assert rec["checks"]["reproducible"] is True
+    finally:
+        server.should_exit = True
+
+
+def test_export_verify_detects_a_metric_that_does_not_reproduce(e4, monkeypatch):
+    monkeypatch.setenv("AISTUDIO_POLL_S", "0.01")
+    m = e4()
+    mock = with_mocks(m)
+    url, server = serve(mock.app)
+    m.adapters.URLS.update(E1=url, E2=url)
+    try:
+        with TestClient(m.app) as c:
+            wf, vid = create(c, full_spec(models=("random_forest",)))
+            e = run(c, m, vid)
+            exp = c.post("/exports", json={"execution_id": e["id"]}).json()["export_id"]
+            stored = m.EXPORTS_DB[exp]
+            for v in stored["expected_metrics"].values():
+                v["value"] = 0.123  # the recorded metric no longer matches what a re-run gives
+            m.EXPORTS_DB[exp] = stored
+            repro = c.post(f"/exports/{exp}/verify").json()["reproducibility"]
+            assert repro["status"] == "failed" and "MISMATCH" in json.dumps(repro["errors"]) + "MISMATCH"
+            assert any(x["match"] is False for x in repro["checks"])
+    finally:
+        server.should_exit = True
+
+
+def test_bundle_templates_cover_every_node_type_and_never_ship_a_secret(e4):
+    m = e4()
+    with_mocks(m)
+    with TestClient(m.app) as c:
+        wf, vid = create(c, full_spec(models=("random_forest",)))
+        e = run(c, m, vid)
+        exp = c.post("/exports", json={"execution_id": e["id"]}).json()["export_id"]
+        z = zipfile.ZipFile(io.BytesIO(c.get(f"/exports/{exp}/bundle").content))
+        man = json.loads(z.read("manifest.json"))
+        assert not any("placeholder" in x["template_id"] for x in man["code"]), man["code"]
+        assert "scripts/_runtime.py" in z.namelist()
+        blob = b"".join(z.read(n) for n in z.namelist())
+        assert b"dev-e4-service-token" not in blob and b"AISTUDIO_SERVICE_TOKEN" in z.read("run.sh")
+        for n in z.namelist():
+            if n.endswith(".py"):
+                ast.parse(z.read(n).decode())

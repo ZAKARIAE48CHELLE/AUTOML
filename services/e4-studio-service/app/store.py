@@ -48,6 +48,10 @@ class PromotionRow(_Doc, Base):
     __tablename__ = "e4_promotions"
 
 
+class AuditRow(_Doc, Base):
+    __tablename__ = "e4_audit_events"
+
+
 class IdempotencyRow(_Doc, Base):
     __tablename__ = "e4_idempotency_keys"
 
@@ -107,3 +111,4 @@ EXECUTIONS_DB = DocTable(ExecutionRow)
 EXPORTS_DB = DocTable(ExportRow)
 PROMOTIONS_DB = DocTable(PromotionRow)
 IDEMPOTENCY_DB = DocTable(IdempotencyRow)
+AUDIT_DB = DocTable(AuditRow)
