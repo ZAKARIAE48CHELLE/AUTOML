@@ -15,3 +15,5 @@ torch>=2.2.0  # deep learning models; Docker installs the CPU build
 xgboost>=2.1.0
 lightgbm>=4.5.0
 catboost>=1.2.7
+onnxscript>=0.7.0  # torch.onnx.export
+onnxruntime>=1.20.0  # loads the exported .onnx models

@@ -173,13 +173,13 @@ def test_system_prompt_explains_request_execution_only_in_auto(env):
 
 
 def test_only_metrics_the_training_node_accepts_are_offered(env):
-    # regression (live check): the pipeline type lists f1_macro, train.model's enum does not → E4 refused the plan
+    # regression (live check): a metric outside train.model's enum was offered → E4 refused the plan
     reg, ctx, e4, _ = env
     for tool in ("propose_auto_plan", "create_workflow"):
-        inv = dispatch(reg, tool, {"task": "classification", "target": "churn", "primary_metric": "f1_macro"}, ctx)
+        inv = dispatch(reg, tool, {"task": "classification", "target": "churn", "primary_metric": "not_a_metric"}, ctx)
         assert inv["outcome"] == "invalid_args"
     enum = reg.get("propose_auto_plan").args_schema()["properties"]["primary_metric"]["anyOf"][0]["enum"]
-    assert "f1" in enum and "f1_macro" not in enum and "roc_auc" in enum
+    assert {"f1", "f1_macro", "roc_auc"} <= set(enum) and "not_a_metric" not in enum
     assert e4.workflows == {}
 
 

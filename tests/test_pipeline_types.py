@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from test_microservices import service  # noqa: F401  (fixture: loads one service on a temporary SQLite DB)
+from test_microservices import SERVICES, service  # noqa: F401  (fixture: loads one service on a temporary SQLite DB)
 
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("aistudio_contracts", ROOT / "packages" / "contracts" / "py" / "aistudio_contracts.py")
@@ -35,6 +35,7 @@ def _structure_issues():
     """E4's V1-V11 validator (app.validation), imported the way load_service imports a service."""
     for m in [m for m in sys.modules if m == "app" or m.startswith("app.")]:
         del sys.modules[m]
+    sys.path[:] = [p for p in sys.path if not any(name in p for name in SERVICES)]  # E2's app/__init__.py would win
     sys.path.insert(0, str(ROOT / "services" / "e4-studio-service"))
     try:
         return importlib.import_module("app.validation").structure_issues
