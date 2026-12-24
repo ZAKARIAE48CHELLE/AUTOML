@@ -37,7 +37,7 @@ export interface ExperimentRun { id: string; project_id: string; name: string; m
 export interface TrainingJob { id: string; status: JobStatus; progress: number; metrics?: Record<string, number>; logs_ref?: string; run_id?: string; error_code?: string; message?: string; model_id: string; created_at: string; execution_ref?: ExecutionRef }
 export interface LeaderboardEntry { run_id: string; rank: number; metrics: Record<string, number> }
 export interface Leaderboard { protocol_hash: string; primary_metric: string; direction: 'maximize' | 'minimize'; entries: LeaderboardEntry[] }
-export interface ModelVersion { id: string; name: string; version: number; run_id: string; alias: 'candidate' | 'staging' | 'production' | null; artifact_ref: string; created_at: string; input_schema?: DatasetColumn[]; environment?: string[]; checksum?: string; test_evaluated: boolean; workflow_version_id?: string }
+export interface ModelVersion { id: string; name: string; version: number; run_id: string; alias: 'candidate' | 'staging' | 'production' | null; artifact_ref: string; created_at: string; input_schema?: DatasetColumn[]; environment?: string[]; checksum?: string; test_evaluated: boolean; workflow_version_id?: string; /** Binary classifiers: probability from which the positive class is predicted (null = 50 %). */ decision_threshold?: number | null }
 export interface PredictResult { predictions: (string | number)[]; probabilities?: number[][]; classes?: string[]; schema_warnings: string[] }
 
 export interface GoalSpec { id: string; task: Task; target?: string; objective: { primary_metric: string; direction: 'maximize' | 'minimize' }; constraints: string[]; ambiguities: string[] }

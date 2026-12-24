@@ -51,7 +51,7 @@ def test_only_classifiers_return_class_names(model_id, task, monkeypatch):
     assert not hasattr(res["estimator"], "_aistudio_classes")
 
     res["estimator"]._aistudio_classes = ["0", "1"]  # as saved by an older E2
-    meta = type("Meta", (), {"input_schema": [{"name": "a", "dtype": "float"}]})()
+    meta = type("Meta", (), {"input_schema": [{"name": "a", "dtype": "float"}], "decision_threshold": None})()
     monkeypatch.setattr(inference, "get_model_from_registry", lambda db, mv: (res["estimator"], meta))
     out = inference.run_inference(None, inference.PredictRequest(model_version_id="mv", records=[{"a": 1.0}, {"a": 900.0}]))
     assert out.classes is None
@@ -64,3 +64,40 @@ def test_timestamps_always_carry_their_utc_offset(tmp_path, monkeypatch):
     for value in (naive, "2026-12-24 10:40:00", "2026-12-24T10:40:00Z", "2026-12-24T10:40:00+00:00"):
         assert svc._utc_iso(value) == "2026-12-24T10:40:00+00:00"
     assert svc._utc_iso(None) is None
+
+
+def test_decision_threshold_changes_only_the_predicted_class(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARTIFACTS_DIR", str(tmp_path))
+    svc = load_service("e2-training-service", tmp_path / "e2.db", monkeypatch)
+    from app.database import SessionLocal
+    from app.engine import trainer as svc_trainer
+    from app.models import ModelRegistryModel
+    monkeypatch.setattr(svc_trainer, "ARTIFACTS_DIR", tmp_path)
+    X = pd.DataFrame({"a": np.arange(40.0)})
+    y = np.array([0, 1] * 5 + [0] * 10 + [1] * 20)
+    models = {}
+    for name, target, task, model_id in (("clf", y, "classification", "logistic_regression"), ("reg", X["a"].to_numpy(), "regression", "ridge")):
+        prep = svc_trainer.build_preprocessor([], ["a"], {"a": "float"})
+        res = svc_trainer.train_model(model_id, X, target, X, target, task=task, preprocessor=prep, run_id=f"run_{name}",
+                                      class_labels=["non", "oui"])
+        models[name] = res["artifact_filename"]
+    with TestClient(svc.app) as c:
+        db = SessionLocal()
+        for name, artifact in models.items():
+            db.add(ModelRegistryModel(id=f"mv_{name}", name=name, version=1, run_id=f"run_{name}", project_id="p", artifact_ref=artifact,
+                                      input_schema=[{"name": "a", "dtype": "float"}], created_at="2026-12-24T10:00:00Z"))
+        db.commit()
+        db.close()
+        body = {"model_version_id": "mv_clf", "records": X.to_dict("records")}
+        before = c.post("/inference/predict", json=body).json()
+        for threshold in (0.4, 0.8):
+            assert c.put("/models/registry/mv_clf/threshold", json={"decision_threshold": threshold}).json()["decision_threshold"] == threshold
+            after = c.post("/inference/predict", json=body).json()
+            assert after["probabilities"] == before["probabilities"]
+            assert after["predictions"] == ["oui" if p[1] >= threshold else "non" for p in before["probabilities"]]
+        assert after["predictions"] != before["predictions"]
+        c.put("/models/registry/mv_clf/threshold", json={"decision_threshold": None})
+        assert c.post("/inference/predict", json=body).json() == before
+        assert c.put("/models/registry/mv_clf/threshold", json={"decision_threshold": 1.5}).status_code == 422
+        assert c.put("/models/registry/mv_reg/threshold", json={"decision_threshold": 0.4}).status_code == 409
+        assert c.put("/models/registry/mv_none/threshold", json={"decision_threshold": 0.4}).status_code == 404

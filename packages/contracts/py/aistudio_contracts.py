@@ -57,7 +57,8 @@ def _of_type(schema, dtypes) -> List[Dict[str, Any]]:
 
 
 def id_columns(schema) -> List[str]:
-    return [c["name"] for c in schema if re.search(r"(^|_)id$", c["name"], re.I) and c["dtype"] in ("string", "int", "category")]
+    # "id", "customer_id", "customerID"; not "paid" or "valid"
+    return [c["name"] for c in schema if re.search(r"(?i:(^|_)id$)|[a-z0-9]I[dD]$", c["name"]) and c["dtype"] in ("string", "int", "category")]
 
 
 def guess_roles(schema: List[Dict[str, Any]], task: str, target: Optional[str] = None) -> Dict[str, str]:

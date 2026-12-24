@@ -104,6 +104,7 @@ class ModelRegistryModel(Base):
     checksum = Column(String(128), nullable=True)
     test_evaluated = Column(Boolean, default=False, nullable=False)
     workflow_version_id = Column(String(64), index=True, nullable=True)
+    decision_threshold = Column(Float, nullable=True)  # binary classifiers only; null = the model's own rule (50 %)
     created_at = Column(String(64), nullable=False)
 
 

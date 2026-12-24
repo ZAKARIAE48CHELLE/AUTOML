@@ -153,6 +153,11 @@ export function registerTraining() {
     db.registry.filter((x) => x.name === m.name && x.alias === body.alias).forEach((x) => (x.alias = 'candidate')); m.alias = body.alias; return clone(m)
   }, { internal: true })
 
+  route('PUT', '/models/registry/{model_version_id}/threshold', ({ params, body }) => {
+    const m = db.registry.find((x) => x.id === params.model_version_id); if (!m) throw notFound('ModelVersion', params.model_version_id)
+    m.decision_threshold = body?.decision_threshold ?? null; return clone(m)
+  })
+
   route('POST', '/inference/predict', ({ body }) => {
     const m = db.registry.find((x) => x.id === body?.model_version_id); if (!m) throw notFound('ModelVersion', body?.model_version_id)
     let records: Record<string, any>[] = body?.records ?? []
@@ -166,6 +171,6 @@ export function registerTraining() {
     ;(m.input_schema ?? []).filter((c) => c.dtype === 'int' || c.dtype === 'float').forEach((c) => { if (records.some((r) => r[c.name] !== undefined && r[c.name] !== null && r[c.name] !== '' && Number.isNaN(Number(r[c.name])))) warnings.add(`Type invalide pour ${c.name} (numérique attendu).`) })
     const probs = records.map((r) => { const t = Number(r.tenure_months ?? 24), c = Number(r.support_calls ?? 1), mtm = r.contract === 'month-to-month' ? 0.28 : 0, ch = Number(r.monthly_charge ?? 50)
       const p = Math.max(0.02, Math.min(0.97, 0.1 + mtm - Math.min(t, 48) * 0.004 + c * 0.05 + (ch > 70 ? 0.07 : 0) + (m.name === 'churn-gb' ? 0.02 : 0))); return [Math.round((1 - p) * 1000) / 1000, Math.round(p * 1000) / 1000] })
-    return { predictions: probs.map((p) => (p[1] >= 0.5 ? 'yes' : 'no')), probabilities: probs, classes: ['no', 'yes'], schema_warnings: [...warnings] } as C.PredictResult
+    return { predictions: probs.map((p) => (p[1] >= (m.decision_threshold ?? 0.5) ? 'yes' : 'no')), probabilities: probs, classes: ['no', 'yes'], schema_warnings: [...warnings] } as C.PredictResult
   })
 }

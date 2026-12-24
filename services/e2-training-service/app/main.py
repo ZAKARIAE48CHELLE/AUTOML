@@ -39,7 +39,7 @@ try:
         train_model,
     )
     from .engine.trainer import _fetch_split, build_split_preprocessor, get_split_metadata
-    from .inference import run_inference
+    from .inference import get_model_from_registry, is_binary_classifier, run_inference
     from .inference.engine import _find_artifact_file, _load_artifact
     from .models import (
         ExperimentRunModel,
@@ -63,6 +63,7 @@ try:
         Leaderboard,
         LeaderboardEntry,
         ModelAliasUpdateRequest,
+        ModelThresholdUpdateRequest,
         RunUpdateRequest,
         ModelDetail,
         ModelRegisterRequest,
@@ -98,7 +99,7 @@ except (ImportError, ValueError):
         train_model,
     )
     from engine.trainer import _fetch_split, build_split_preprocessor, get_split_metadata
-    from inference import run_inference
+    from inference import get_model_from_registry, is_binary_classifier, run_inference
     from inference.engine import _find_artifact_file, _load_artifact
     from models import (
         ExperimentRunModel,
@@ -122,6 +123,7 @@ except (ImportError, ValueError):
         Leaderboard,
         LeaderboardEntry,
         ModelAliasUpdateRequest,
+        ModelThresholdUpdateRequest,
         RunUpdateRequest,
         ModelDetail,
         ModelRegisterRequest,
@@ -413,6 +415,7 @@ def _to_model_version(m: ModelRegistryModel) -> ModelVersion:
         checksum=m.checksum,
         test_evaluated=m.test_evaluated,
         workflow_version_id=m.workflow_version_id,
+        decision_threshold=m.decision_threshold,
     )
 
 
@@ -1001,6 +1004,21 @@ def update_alias(id: str, req: ModelAliasUpdateRequest, db: Session = DB_DEP):
         return _to_model_version(model_ver)
     except (ValueError, FileNotFoundError) as e:
         raise api_error(404, "NOT_FOUND", str(e))
+
+@app.put("/models/registry/{id}/threshold", response_model=ModelVersion, tags=["Registry"])
+def update_threshold(id: str, req: ModelThresholdUpdateRequest, db: Session = DB_DEP):
+    """Sets the decision threshold of a binary classifier; predictions use it at once, the model is not retrained."""
+    try:
+        estimator, m = get_model_from_registry(db, id)
+    except (ValueError, FileNotFoundError) as e:
+        raise api_error(404, "NOT_FOUND", str(e))
+    if m is None:
+        raise api_error(404, "NOT_FOUND", f"Modèle introuvable dans le registre : {id}")
+    if not is_binary_classifier(estimator):
+        raise api_error(409, "THRESHOLD_NOT_APPLICABLE", "Le seuil de décision ne s'applique qu'à une classification à deux classes.")
+    m.decision_threshold = req.decision_threshold
+    db.commit()
+    return _to_model_version(m)
 
 @app.get("/models/registry/{id}", response_model=ModelDetail, tags=["Registry"])
 def get_registry_model(id: str, db: Session = DB_DEP):

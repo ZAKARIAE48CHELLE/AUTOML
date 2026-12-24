@@ -28,6 +28,7 @@ export const trainingApi = {
   renameRun: (id: string, name: string) => api<C.ExperimentRun>('PATCH', `/experiments/${id}`, { body: { name } }),
   deleteRun: (id: string) => api<void>('DELETE', `/experiments/${id}`),
   demoteModel: (id: string) => api<C.ModelVersion>('PUT', `/models/registry/${id}/alias`, { body: { alias: 'candidate' } }),
+  setThreshold: (id: string, decision_threshold: number | null) => api<C.ModelVersion>('PUT', `/models/registry/${id}/threshold`, { body: { decision_threshold } }),
   deleteModelVersion: (id: string) => api<void>('DELETE', `/models/registry/${id}`),
   registry: (project_id: string) => get<C.ModelVersion[]>('/models/registry', { project_id }),
   modelVersion: (id: string) => get<ModelDetail>(`/models/registry/${id}`),

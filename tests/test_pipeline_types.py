@@ -115,3 +115,8 @@ def test_e3_goal_parsing_detects_pipeline_type(service):  # noqa: F811
         assert g["task"] == "forecasting" and g["objective"]["primary_metric"] == "mae" and g["objective"]["direction"] == "minimize"
         g = c.post("/assistant/goals/parse", json={"text": "Segmenter les clients", "dataset_version_id": "dsv_x"}).json()["goal"]
         assert g["task"] == "clustering" and g["target"] is None
+
+
+def test_id_columns_are_found_in_snake_and_camel_case():
+    names = ["id", "customer_id", "customerID", "userId", "paid", "valid", "PAID"]
+    assert C.id_columns([col(n, "string") for n in names]) == ["id", "customer_id", "customerID", "userId"]

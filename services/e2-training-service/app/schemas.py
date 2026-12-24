@@ -1,5 +1,5 @@
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 try:
     from .contracts import contracts
@@ -182,6 +182,7 @@ class ModelVersion(BaseModel):
     checksum: Optional[str] = None
     test_evaluated: bool = False
     workflow_version_id: Optional[str] = None
+    decision_threshold: Optional[float] = None
 
 class ModelDetail(ModelVersion):
     run: ExperimentRun
@@ -196,6 +197,10 @@ class ModelRegisterRequest(BaseModel):
 
 class ModelAliasUpdateRequest(BaseModel):
     alias: Literal["candidate", "staging", "production"]
+
+class ModelThresholdUpdateRequest(BaseModel):
+    """Probability from which the positive class is predicted; null restores the default (50 %)."""
+    decision_threshold: Optional[float] = Field(default=None, ge=0.01, le=0.99)
 
 class RunUpdateRequest(BaseModel):
     name: str

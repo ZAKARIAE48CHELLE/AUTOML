@@ -358,6 +358,12 @@ def validate_and_prepare_features(
     return np.array(matrix, dtype=np.float64), warnings
 
 
+def is_binary_classifier(estimator: Any) -> bool:
+    """A decision threshold only makes sense with two classes and probabilities."""
+    classes = getattr(estimator, "classes_", None)
+    return classes is not None and len(classes) == 2 and hasattr(estimator, "predict_proba")
+
+
 def run_inference(db: Session, req: PredictRequest) -> PredictResult:
     """Executes real inference using the registered model version."""
     records = req.records or req.inputs or []
@@ -377,7 +383,11 @@ def run_inference(db: Session, req: PredictRequest) -> PredictResult:
     input_schema = model_meta.input_schema
     X, warnings = validate_and_prepare_features(records, input_schema, estimator=estimator)
 
-    preds_raw = estimator.predict(X)
+    if model_meta.decision_threshold is not None and is_binary_classifier(estimator):
+        above = estimator.predict_proba(X)[:, 1] >= model_meta.decision_threshold
+        preds_raw = np.asarray(estimator.classes_)[above.astype(int)]
+    else:
+        preds_raw = estimator.predict(X)
     label_names: list[str] | None = getattr(estimator, "_aistudio_classes", None)
     if is_regressor(estimator) or is_outlier_detector(estimator):
         label_names = None  # models saved before the fix carry the target's values as class names

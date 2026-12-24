@@ -7,7 +7,9 @@ export type Roles = Partial<Record<ColumnRole, string>>
 const byName = (schema: DatasetColumn[], re: RegExp, dtypes?: string[]) => schema.find((c) => re.test(c.name) && (!dtypes || dtypes.includes(c.dtype)))?.name
 const ofType = (schema: DatasetColumn[], dtypes: string[]) => schema.filter((c) => dtypes.includes(c.dtype))
 /** Colonnes identifiants (valeurs uniques) : à exclure des variables explicatives. */
-export const idColumns = (schema: DatasetColumn[]) => schema.filter((c) => /(^|_)id$/i.test(c.name) && ['string', 'int', 'category'].includes(c.dtype)).map((c) => c.name)
+/** « id », « customer_id », « customerID » ; not « paid » or « valid ». */
+const isIdName = (name: string) => /(^|_)id$/i.test(name) || /[a-z0-9]I[dD]$/.test(name)
+export const idColumns = (schema: DatasetColumn[]) => schema.filter((c) => isIdName(c.name) && ['string', 'int', 'category'].includes(c.dtype)).map((c) => c.name)
 
 /** Devine les rôles de colonnes pour un type de pipeline (cible, temps, texte, image, utilisateur, article). */
 export function guessRoles(schema: DatasetColumn[], task: Task, target?: string): Roles {
