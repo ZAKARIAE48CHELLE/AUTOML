@@ -40,4 +40,20 @@ XGBoost retenu (`n_estimators` 1231, `learning_rate` 0,00154, `max_depth` 6), en
 | Départs détectés (sur 374) | 186 (50 %) | 0 |
 | Fausses alertes | 94 | 0 |
 
-Les deux projets n'utilisent pas les mêmes données : leurs scores ne se comparent pas directement.
+## Comparaison des trois recettes sur les données IBM Telco
+
+Chaque recette est réentraînée sur les mêmes 4 507 clients et évaluée sur les mêmes 1 409 clients de test (seuil de 50 %).
+v1 : régression logistique, colonnes numériques seules. v2 : régression logistique, toutes les colonnes préparées.
+XGBoost : toutes les colonnes préparées, hyperparamètres optimisés.
+
+| Test final (1 409 clients) | Recette v1 | Recette v2 | XGBoost |
+|---|---|---|---|
+| Exactitude | 78,1 % | 79,8 % | **80,0 %** |
+| ROC AUC | 0,808 | **0,844** | 0,837 |
+| Départs détectés (sur 374) | 167 (45 %) | **206 (55 %)** | 186 (50 %) |
+| Fausses alertes | 101 | 116 | **94** |
+
+- v2 contre v1 : gain de ROC AUC significatif (+0,035 ; IC 95 % : +0,020 à +0,049), dû à la préparation des données.
+- XGBoost contre v2 : pas de différence démontrée (ROC AUC −0,006 ; IC 95 % : −0,016 à +0,004).
+
+Les modèles enregistrés des deux projets n'utilisent pas les mêmes données : leurs scores ne se comparent pas directement.
