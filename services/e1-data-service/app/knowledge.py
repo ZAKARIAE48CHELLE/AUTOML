@@ -14,6 +14,73 @@ CASE_COLS = ("id", "algorithm_id", "test_name", "test_category", "input_data", "
              "tolerance_absolute", "tolerance_relative", "reference_source", "difficulty", "enabled")
 
 
+# Built-in Knowledge Base entries for Mann-Whitney U and Wilcoxon Signed-Rank
+# added to a loaded knowledge base that does not document them yet.
+BUILTIN_KB_ALGORITHMS: List[Dict[str, Any]] = [
+    {
+        "id": 9001,
+        "name": "Mann-Whitney U Test (Wilcoxon Rank-Sum)",
+        "category": "non_parametric",
+        "description": (
+            "Test non paramétrique comparant deux échantillons indépendants afin d'évaluer "
+            "si leurs distributions diffèrent stochastiquement. Alternative au test t de Student "
+            "lorsque l'hypothèse de normalité n'est pas satisfaite."
+        ),
+        "formula": (
+            "U_1 = R_1 - \\frac{n_1(n_1 + 1)}{2},\\quad "
+            "U_2 = R_2 - \\frac{n_2(n_2 + 1)}{2},\\quad "
+            "U = \\min(U_1, U_2)"
+        ),
+        "assumptions": (
+            "1. Deux échantillons indépendants.\n"
+            "2. Variables au moins ordinales (ou continues).\n"
+            "3. H0 : les distributions des deux populations sont identiques.\n"
+            "4. H1 : les distributions diffèrent (bilatéral) ou une distribution est stochastiquement "
+            "plus grande/petite (unilatéral).\n"
+            "5. L'interprétation comme différence de médianes nécessite des distributions de forme comparable."
+        ),
+        "limitations": (
+            "Ne teste pas directement l'égalité des médianes si les formes (variance, asymétrie) diffèrent fortement. "
+            "En présence d'ex æquo, des rangs moyens sont attribués et une correction de variance est appliquée "
+            "dans l'approximation normale. Implémentation : scipy.stats.mannwhitneyu()."
+        ),
+        "implementation_status": "IMPLEMENTED",
+        "python_module": "scipy.stats",
+        "python_function": "mannwhitneyu",
+    },
+    {
+        "id": 9002,
+        "name": "Wilcoxon Signed-Rank Test",
+        "category": "non_parametric",
+        "description": (
+            "Test non paramétrique pour données appariées évaluant si la distribution des différences "
+            "paires (x_i - y_i) est centrée autour de zéro. Alternative au test t apparié."
+        ),
+        "formula": (
+            "d_i = x_i - y_i,\\quad "
+            "W^+ = \\sum_{d_i > 0} \\mathrm{rang}(|d_i|),\\quad "
+            "W^- = \\sum_{d_i < 0} \\mathrm{rang}(|d_i|),\\quad "
+            "W = \\min(W^+, W^-)"
+        ),
+        "assumptions": (
+            "1. Observations appariées (mesures avant/après ou paires liées).\n"
+            "2. Différences d_i calculables sur une échelle au moins ordinale/intervalle.\n"
+            "3. H0 : la distribution des différences est symétrique autour de 0.\n"
+            "4. H1 : la distribution des différences est décalée par rapport à 0.\n"
+            "5. La symétrie des différences est requise pour l'interprétation usuelle en termes de médiane."
+        ),
+        "limitations": (
+            "Les différences nulles (d_i = 0) sont écartées par défaut (zero_method='wilcox') ou traitées selon "
+            "'pratt'/'zsplit'. En cas d'ex æquo sur |d_i|, des rangs moyens sont attribués. "
+            "Implémentation : scipy.stats.wilcoxon()."
+        ),
+        "implementation_status": "IMPLEMENTED",
+        "python_module": "scipy.stats",
+        "python_function": "wilcoxon",
+    },
+]
+
+
 def _json(v: Any, raw: bool) -> Any:
     # Postgres jsonb is already decoded (the stored string "NaN" arrives as "NaN" and must stay a string);
     # only SQLite hands back raw JSON text.
@@ -48,4 +115,6 @@ def load_algorithms(conn: Connection) -> List[Dict[str, Any]]:
             c["enabled"] = bool(c["enabled"])
             if c["algorithm_id"] in by_id:
                 by_id[c["algorithm_id"]]["test_cases"].append(c)
-    return list(by_id.values())
+    names = " ".join(a["name"].lower() for a in algos)
+    extra = [{**b, "test_cases": []} for b, key in zip(BUILTIN_KB_ALGORITHMS, ("mann-whitney", "signed-rank")) if key not in names]
+    return list(by_id.values()) + extra

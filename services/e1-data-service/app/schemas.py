@@ -196,6 +196,7 @@ class PreprocessValidateRequest(BaseModel):
 
 class SpecPreviewRequest(BaseModel):
     split_id: Optional[str] = None
+    include_rows: bool = False  # raw rows only on request: the assistant (E3) calls this route and must never get them
 
 class ProfileRequest(BaseModel):
     dataset_version_id: Optional[str] = None
@@ -229,6 +230,13 @@ class SplitCounts(BaseModel):
     validation: int
     test: int
 
+class SplitCreateResponse(BaseModel):
+    success: bool = True
+    already_exists: bool
+    split_id: str
+    checksum: str
+    message: str
+
 class SplitVersion(BaseModel):
     id: str
     dataset_version_id: str
@@ -237,3 +245,13 @@ class SplitVersion(BaseModel):
     counts: SplitCounts
     target_distribution: List[SplitTargetDistribution]
 
+# Statistical tests
+class StatTestRunRequest(BaseModel):
+    test_id: str
+    x: Optional[List[Any]] = None
+    y: Optional[List[Any]] = None
+    dataset_version_id: Optional[str] = None
+    column_x: Optional[str] = None
+    column_y: Optional[str] = None
+    params: Optional[Dict[str, Any]] = None
+    alpha: float = Field(0.05, gt=0, lt=1)

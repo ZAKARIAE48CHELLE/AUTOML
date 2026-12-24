@@ -187,24 +187,31 @@ export function registerData() {
   route('GET', '/preprocessing/specs/{spec_id}', ({ params }) => clone(db.specs.find((s) => s.id === params.spec_id) ?? (() => { throw notFound('PreprocessSpec', params.spec_id) })()))
   route('POST', '/preprocessing/specs/{spec_id}/preview', ({ params, body }) => {
     const sp = db.specs.find((s) => s.id === params.spec_id); if (!sp) throw notFound('PreprocessSpec', params.spec_id)
-    const split = db.splits.find((s) => s.id === body?.split_id); if (!split) throw notFound('Split', body?.split_id)
+    const split = db.splits.find((s) => s.id === body?.split_id); if (body?.split_id && !split) throw notFound('Split', body.split_id)
     const v = version(sp.dataset_version_id); const prof = db.profiles[v.id]
     const dropped = sp.steps.filter((s) => s.type === 'drop_columns').flatMap((s) => s.columns ?? [])
     const oh = sp.steps.filter((s) => s.type === 'onehot').flatMap((s) => s.columns ?? [])
     const before = v.schema.length - 1; const after = before - dropped.length - oh.length + oh.reduce((a, c) => a + (prof?.columns.find((x) => x.name === c)?.unique ?? 3), 0)
     const imputed = sp.steps.filter((s) => s.type.startsWith('impute')).flatMap((s) => s.columns ?? [])
-    return { split_id: split.id, sample: 'apprentissage uniquement', columns_before: before, columns_after: after, missing_before: prof?.columns.filter((c) => c.missing_pct > 0).map((c) => ({ column: c.name, pct: c.missing_pct })) ?? [], missing_after: prof?.columns.filter((c) => c.missing_pct > 0 && !imputed.includes(c.name) && !dropped.includes(c.name)).map((c) => ({ column: c.name, pct: c.missing_pct })) ?? [] }
+    return { split_id: split?.id ?? null, sample: 'apprentissage uniquement', columns_before: before, columns_after: after, missing_before: prof?.columns.filter((c) => c.missing_pct > 0).map((c) => ({ column: c.name, pct: c.missing_pct })) ?? [], missing_after: prof?.columns.filter((c) => c.missing_pct > 0 && !imputed.includes(c.name) && !dropped.includes(c.name)).map((c) => ({ column: c.name, pct: c.missing_pct })) ?? [] }
   }, { status: 200 })
 
   route('GET', '/knowledge/algorithms', () => [])
+  route('GET', '/stat-tests', () => ({ success: true, total: 0, tests: [] })) // calculés par E1 (SciPy) : rien à exécuter en mode mock
 
   route('POST', '/splits', ({ body }) => {
     const v = version(body?.dataset_version_id); const sp: C.SplitSpec = body?.split_spec
     if (!sp) throw bad('VALIDATION', 'split_spec requis.')
     const l = dataLayerForSplit(v.id, sp, undefined, body?.task); const e = l.issues.find((i) => i.severity === 'error'); if (e) throw bad('SPLIT_INVALID', e.message, l.issues)
+    const checksum = 'sha256:' + cyrb53(JSON.stringify(sp) + v.checksum).slice(0, 10) + '…'
+    const existing = db.splits.find((x) => x.dataset_version_id === v.id && x.checksum === checksum)
+    if (existing) {
+      return { success: true, already_exists: true, split_id: existing.id, checksum: existing.checksum, message: 'An identical split already exists and was reused.' }
+    }
     const test = Math.round(v.rows * sp.test_ratio), rest = v.rows - test, val = sp.cv_folds > 1 ? Math.round(rest / sp.cv_folds) : Math.round(rest * (sp.val_ratio ?? 0.2))
-    const s: C.SplitVersion = { id: uid('sp'), dataset_version_id: v.id, split_spec: sp, checksum: 'sha256:' + cyrb53(JSON.stringify(sp) + v.checksum).slice(0, 10) + '…', counts: { train: rest - val, validation: val, test }, target_distribution: targetDistribution(v.id, sp.target) }
-    db.splits.push(s); return { split_id: s.id, checksum: s.checksum }
+    const s: C.SplitVersion = { id: uid('sp'), dataset_version_id: v.id, split_spec: sp, checksum, counts: { train: rest - val, validation: val, test }, target_distribution: targetDistribution(v.id, sp.target) }
+    db.splits.push(s)
+    return { success: true, already_exists: false, split_id: s.id, checksum: s.checksum, message: 'New split successfully created.' }
   }, { status: 201 })
   route('GET', '/splits', ({ query }) => clone(db.splits.filter((s) => !query.dataset_version_id || s.dataset_version_id === query.dataset_version_id)))
   route('GET', '/splits/{split_id}', ({ params }) => clone(db.splits.find((s) => s.id === params.split_id) ?? (() => { throw notFound('Split', params.split_id) })()))

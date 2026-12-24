@@ -46,8 +46,9 @@ def test_algorithms_with_their_test_cases_and_nan_string():
                      {"i": json.dumps({"x": [1, 1]}), "e": json.dumps("NaN")})
     with eng.connect() as conn:
         algos = knowledge.load_algorithms(conn)
-    assert [a["name"] for a in algos] == ["Pearson", "ACP"]
-    pearson, acp = algos
+    assert [a["name"] for a in algos[:2]] == ["Pearson", "ACP"]
+    assert [a["id"] for a in algos[2:]] == [9001, 9002]  # built-in entries the loaded base does not document
+    pearson, acp = algos[:2]
     assert pearson["test_cases"][0]["expected_result"] == "NaN"
     assert pearson["test_cases"][0]["input_data"] == {"x": [1, 1]}
     assert pearson["test_cases"][0]["enabled"] is True

@@ -15,6 +15,7 @@ import { EvidenceList } from '@/components/Evidence'
 import { fmtDate, fmtNum, pct, shortId } from '@/lib/format'
 import { RowActions } from '@/components/RowActions'
 import { mergeTests, showValue } from './testsCatalog'
+import { StatTestRunner } from './StatTestRunner'
 
 type Tab = 'preview' | 'profile' | 'splits' | 'prep' | 'tests'
 export function DatasetDetail() {
@@ -33,7 +34,7 @@ export function DatasetDetail() {
         {tab === 'profile' && <ProfileTab datasetId={d.id} versionId={v.id} />}
         {tab === 'splits' && <SplitsTab versionId={v.id} schema={v.schema} />}
         {tab === 'prep' && <PrepTab versionId={v.id} schema={v.schema} />}
-        {tab === 'tests' && <TestsTab />}
+        {tab === 'tests' && <div className="space-y-6"><StatTestRunner versionId={v.id} schema={v.schema} /><TestsTab /></div>}
       </>}
     </>)
 }
@@ -102,11 +103,45 @@ function ProfileTab({ datasetId, versionId }: { datasetId: string; versionId: st
       <ErrorBanner error={start.error} /></>)
 }
 
+const SPLIT_TASK_OPTIONS = [
+  { value: 'classification', label: 'Classification tabulaire' },
+  { value: 'regression', label: 'Régression tabulaire' },
+  { value: 'text_classification', label: 'Classification de texte' },
+  { value: 'image_classification', label: 'Classification d\'images' },
+  { value: 'recommendation', label: 'Recommandation' },
+] as const
+
 function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: string; dtype: string; nullable: boolean }[] }) {
   const qc = useQueryClient(); const nt = NODE_TYPE_BY_ID['data.split']
+  const [taskType, setTaskType] = useState<string>('classification')
   const [spec, setSpec] = useState<Record<string, any>>({ strategy: 'stratified', test_ratio: 0.2, cv_folds: 5, seed: 42, target: schema[schema.length - 1].name })
   const q = useQuery({ queryKey: ['splits', versionId], queryFn: () => dataApi.splits(versionId) })
-  const create = useMutation({ meta: { toast: 'Découpage créé' }, mutationFn: () => dataApi.createSplit(versionId, spec as SplitSpec), onSuccess: () => qc.invalidateQueries({ queryKey: ['splits', versionId] }) })
+
+  const hiddenFields = [
+    ...(spec.strategy === 'group' ? [] : ['group_column']),
+    ...(spec.strategy === 'time' ? [] : ['time_column']),
+    ...(spec.cv_folds === 1 ? [] : ['val_ratio']),
+    ...(taskType === 'text_classification' ? [] : ['text_column']),
+    ...(taskType === 'image_classification' ? [] : ['image_column']),
+    ...(taskType === 'recommendation' ? [] : ['user_column', 'item_column']),
+  ]
+
+  const buildPayload = (): SplitSpec => {
+    const clean: Record<string, any> = { ...spec }
+    for (const f of hiddenFields) delete clean[f]
+    return clean as SplitSpec
+  }
+
+  const create = useMutation({
+    meta: {
+      toast: (res: { already_exists?: boolean } | undefined) =>
+        res?.already_exists
+          ? { title: 'Ce découpage existe déjà. L\'ancien découpage a été réutilisé.', tone: 'info' as const }
+          : { title: 'Nouveau découpage créé avec succès.', tone: 'success' as const },
+    },
+    mutationFn: () => dataApi.createSplit(versionId, buildPayload()),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['splits', versionId] }),
+  })
   const cols = schema.map((c) => ({ value: c.name, label: `${c.name} (${c.dtype})` }))
   return (
     <div className="grid gap-4 lg:grid-cols-3">
@@ -115,8 +150,22 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
         <p className="mt-2 text-xs text-slate-500">Les indices du jeu de test ne sont jamais exposés ici (accès réservé à l'évaluation finale).</p></div>
       <Card title="Nouveau split">
         <ErrorBanner error={create.error} />
-        <SchemaForm schema={nt.params_schema} value={spec} onChange={setSpec} options={{ columns: cols }} hide={[...(spec.strategy === 'group' ? [] : ['group_column']), ...(spec.strategy === 'time' ? [] : ['time_column']), ...(spec.cv_folds === 1 ? [] : ['val_ratio'])]} />
-        <Button className="mt-4 w-full" onClick={() => create.mutate()} loading={create.isPending}>Créer le split</Button></Card>
+        <div className="mb-3">
+          <label className="label" htmlFor="split-task-type">Type de tâche</label>
+          <select id="split-task-type" className="input" value={taskType} onChange={(e) => setTaskType(e.target.value)}>
+            {SPLIT_TASK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+        <SchemaForm schema={nt.params_schema} value={spec} onChange={setSpec} options={{ columns: cols }} hide={hiddenFields} />
+        <Button className="mt-4 w-full" onClick={() => create.mutate()} loading={create.isPending}>Créer le split</Button>
+        {create.data && (
+          <p className={`mt-2 text-xs ${create.data.already_exists ? 'text-blue-700' : 'text-green-700'}`}>
+            {create.data.already_exists
+              ? `Ce découpage existe déjà. L'ancien découpage (${shortId(create.data.split_id)}) a été réutilisé.`
+              : `Nouveau découpage créé avec succès (${shortId(create.data.split_id)}).`}
+          </p>
+        )}
+      </Card>
     </div>)
 }
 
@@ -129,9 +178,10 @@ function PrepTab({ versionId, schema }: { versionId: string; schema: { name: str
   const splits = useQuery({ queryKey: ['splits', versionId], queryFn: () => dataApi.splits(versionId) })
   const rec = useMutation({ meta: { toast: 'Recommandation appliquée' }, mutationFn: () => dataApi.recommend(versionId, target, task), onSuccess: (r) => { setSteps(r.spec.steps); setReport(undefined) } })
   const val = useMutation({ meta: { toast: validationToast }, mutationFn: () => dataApi.validatePreprocess(versionId, steps, target, splitId || undefined), onSuccess: setReport })
-  const save = useMutation({ meta: { toast: 'Spécification enregistrée' }, mutationFn: () => dataApi.saveSpec(versionId, steps), onSuccess: () => qc.invalidateQueries({ queryKey: ['specs', versionId] }) })
+  const save = useMutation({ meta: { toast: 'Spécification enregistrée' }, mutationFn: () => dataApi.saveSpec(versionId, steps), onSuccess: (r) => { setPrevSpec(r.spec_id); qc.invalidateQueries({ queryKey: ['specs', versionId] }) } })
   const [prevSpec, setPrevSpec] = useState('')
-  const prev = useQuery({ queryKey: ['specprev', prevSpec, splitId], queryFn: () => dataApi.specPreview(prevSpec, splitId), enabled: !!prevSpec && !!splitId })
+  const [showBefore, setShowBefore] = useState(false)
+  const prev = useQuery({ queryKey: ['specprev', prevSpec, splitId], queryFn: () => dataApi.specPreview(prevSpec, splitId || undefined), enabled: !!prevSpec })
   return (
     <div className="grid gap-4 lg:grid-cols-5">
       <div className="space-y-4 lg:col-span-3">
@@ -147,8 +197,49 @@ function PrepTab({ versionId, schema }: { versionId: string; schema: { name: str
       <div className="space-y-4 lg:col-span-2">
         <Card title="Versions enregistrées">{!specs.data?.length ? <p className="text-sm text-slate-500">Aucune version.</p> : <ul className="space-y-1.5">{specs.data.map((s) => <li key={s.id} className="flex items-center justify-between text-sm"><button className="text-brand-700 hover:underline" onClick={() => { setSteps(s.steps); setPrevSpec(s.id) }}>v{s.version} · {s.steps.length} étape(s)</button><code className="text-xs text-slate-400">{s.content_hash}</code></li>)}</ul>}</Card>
         <Card title="Effet sur l'échantillon d'apprentissage">
-          <select className="input mb-3" aria-label="Split" value={splitId} onChange={(e) => setSplitId(e.target.value)}><option value="">— choisir un split —</option>{splits.data?.map((s) => <option key={s.id} value={s.id}>{shortId(s.id)} ({s.split_spec.strategy})</option>)}</select>
-          {!prevSpec ? <p className="text-xs text-slate-500">Cliquez sur une version enregistrée puis choisissez un split.</p> : prev.isLoading ? <Spinner /> : prev.data && <div className="space-y-2 text-sm"><p>Colonnes : {prev.data.columns_before} → <b>{prev.data.columns_after}</b></p><p>Manquants avant : {prev.data.missing_before.map((m) => `${m.column} ${m.pct} %`).join(', ') || '—'}</p><p>Manquants après : {prev.data.missing_after.map((m) => `${m.column} ${m.pct} %`).join(', ') || <b className="text-green-700">aucun</b>}</p><p className="text-xs text-slate-400">Calculé sur : {prev.data.sample}</p></div>}
+          <select className="input mb-3" aria-label="Split" value={splitId} onChange={(e) => setSplitId(e.target.value)}><option value="">— split optionnel —</option>{splits.data?.map((s) => <option key={s.id} value={s.id}>{shortId(s.id)} ({s.split_spec.strategy})</option>)}</select>
+          {!prevSpec ? <p className="text-xs text-slate-500">Enregistrez une version ou cliquez sur une version enregistrée pour voir le résultat du prétraitement.</p> : prev.isLoading ? <Spinner /> : prev.data && (
+            <div className="space-y-3 text-sm">
+              <div className="space-y-1">
+                <p>Colonnes : {prev.data.columns_before} → <b>{prev.data.columns_after}</b></p>
+                <p>Manquants avant : {prev.data.missing_before.map((m) => `${m.column} ${m.pct} %`).join(', ') || '—'}</p>
+                <p>Manquants après : {prev.data.missing_after.map((m) => `${m.column} ${m.pct} %`).join(', ') || <b className="text-green-700">aucun</b>}</p>
+                <p className="text-xs text-slate-400">Calculé sur : {prev.data.sample}</p>
+              </div>
+              {prev.data.preview_rows_after && prev.data.preview_rows_after.length > 0 && (
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700">{showBefore ? 'Avant prétraitement' : 'Après prétraitement'} (10 premières lignes)</span>
+                    <button type="button" className="text-xs font-medium text-brand-700 hover:underline" onClick={() => setShowBefore(!showBefore)}>
+                      {showBefore ? 'Voir après' : 'Comparer avant'}
+                    </button>
+                  </div>
+                  <div className="max-h-64 overflow-auto rounded border border-slate-200">
+                    <table className="w-full text-xs">
+                      <thead className="border-b bg-slate-50">
+                        <tr>
+                          {(showBefore ? schema : (prev.data.preview_columns ?? schema)).map((c) => (
+                            <th key={c.name} className="th whitespace-nowrap px-2 py-1 text-[11px]">{c.name}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y">
+                        {(showBefore ? (prev.data.preview_rows_before ?? []) : prev.data.preview_rows_after).map((r, i) => (
+                          <tr key={i}>
+                            {(showBefore ? schema : (prev.data.preview_columns ?? schema)).map((c) => (
+                              <td key={c.name} className={`td whitespace-nowrap px-2 py-1 ${r[c.name] === null || r[c.name] === undefined ? 'text-slate-300' : ''}`}>
+                                {r[c.name] === null || r[c.name] === undefined ? 'null' : String(r[c.name])}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           <ErrorBanner error={prev.error} />
         </Card>
         <Note>Le préprocesseur n'est jamais ajusté ici : E2 l'ajuste sur chaque pli d'apprentissage pour éviter toute fuite.</Note>

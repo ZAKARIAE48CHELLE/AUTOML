@@ -34,11 +34,12 @@ from .schemas import (
     PreprocessTransform, RecommendationRequest, RecommendationResponse,
     ValidationReport, ValidationLayer, ValidationIssue, PreprocessSpec, PreprocessSpecCreate,
     PreprocessValidateRequest, SpecPreviewRequest, ProfileRequest,
-    SplitCreate, SplitVersion,
+    SplitCreate, SplitCreateResponse, SplitVersion, StatTestRunRequest,
 )
 from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, iter_rows, parse_csv,
                       read_records, split_counts, target_distribution)
-from . import knowledge, stat_tests
+from . import knowledge, stat_tests, stat_tests_pairs
+from .preview import apply_preview_steps
 
 logger = logging.getLogger(__name__)
 
@@ -662,7 +663,12 @@ def preview_spec(spec_id: str, req: Optional[SpecPreviewRequest] = Body(None), d
     after = before - len(dropped) - len(onehot) + sum(prof.get(c, {}).get("unique", 1) for c in onehot)
     missing_before = [{"column": n, "pct": c["missing_pct"]} for n, c in prof.items() if c["missing_pct"] > 0]
     missing_after = [m for m in missing_before if m["column"] not in imputed and m["column"] not in dropped]
+    rows: Dict[str, Any] = {}
+    if req and req.include_rows:
+        columns, rows_before, rows_after = apply_preview_steps(v.schema_json or [], v.preview_rows or [], steps, limit=10)
+        rows = {"preview_columns": columns, "preview_rows_before": rows_before, "preview_rows_after": rows_after}
     return {
+        **rows,
         "split_id": split_id,
         "columns_before": before,
         "columns_after": after,
@@ -684,9 +690,42 @@ class StatTestRequest(BaseModel):
     test_name: Optional[str] = Field(None, description="Nom déclaré dans l'admin, pour reconnaître le test.")
 
 
+def _version_rows(v: DatasetVersionModel) -> tuple:
+    """(rows, on_sample): the whole stored file, else the stored sample (seed data)."""
+    path = file_of(v)
+    if not path:
+        return list(v.preview_rows or []), True
+    with open(path, "rb") as fh:
+        return list(iter_rows(fh, v.schema_json or [])), False
+
+
+@app.get("/api/v1/stat-tests", tags=["Statistics"])
 @app.get("/stat-tests", tags=["Statistics"])
 def list_stat_tests():
-    return [{"id": k, **v} for k, v in stat_tests.TESTS.items()]
+    tests = stat_tests_pairs.list_stat_tests()
+    return {"success": True, "total": len(tests), "tests": tests}
+
+
+@app.post("/api/v1/stat-tests/run", tags=["Statistics"])
+@app.post("/stat-tests/run", tags=["Statistics"])
+def run_pair_test(req: StatTestRunRequest, db: Session = Depends(get_db)):
+    """Two-sample test on typed values or on two columns of a dataset version."""
+    x, y = req.x, req.y
+    if req.dataset_version_id and req.column_x and req.column_y:
+        v = get_version_or_404(db, req.dataset_version_id)
+        for name in (req.column_x, req.column_y):
+            if name not in schema_by_name(v):
+                raise api_error(400, "COLUMN_NOT_FOUND", f"Colonne introuvable : {name}")
+        rows, _ = _version_rows(v)
+        x, y = [r.get(req.column_x) for r in rows], [r.get(req.column_y) for r in rows]
+    if x is None or y is None:
+        raise api_error(400, "MISSING_DATA", "Fournissez soit (x, y), soit (dataset_version_id, column_x, column_y).")
+    if req.test_id not in stat_tests_pairs.STAT_TESTS_BY_ID:
+        raise api_error(404, "TEST_NOT_FOUND", f"Test statistique inconnu : {req.test_id}")
+    try:
+        return stat_tests_pairs.run_stat_test(req.test_id, x, y, params=req.params, alpha=req.alpha)
+    except ValueError as e:
+        raise api_error(400, "TEST_INVALID", str(e)) from e
 
 
 @app.get("/knowledge/algorithms", tags=["Statistics"])
@@ -709,12 +748,7 @@ def run_stat_test(version_id: str, test_id: str, req: StatTestRequest, db: Sessi
         raise api_error(422, "STAT_NOT_IMPLEMENTED",
                         f"Aucune implémentation pour le test « {req.test_name or test_id} » "
                         f"(implémentés : {', '.join(stat_tests.TESTS)}).")
-    path = file_of(v)
-    if path:
-        with open(path, "rb") as fh:
-            rows, sample = list(iter_rows(fh, v.schema_json or [])), False
-    else:
-        rows, sample = list(v.preview_rows or []), True
+    rows, sample = _version_rows(v)
     try:
         res = stat_tests.run(key, rows, v.schema_json or [], value=req.value, group=req.group, x=req.x, y=req.y,
                              alpha=req.alpha)
@@ -731,7 +765,7 @@ def split_to_schema(s: SplitModel) -> SplitVersion:
                         checksum=s.checksum, counts=s.counts, target_distribution=s.target_distribution)
 
 
-@app.post("/splits", status_code=status.HTTP_201_CREATED, response_model=Dict[str, str], tags=["Splits"])
+@app.post("/splits", status_code=status.HTTP_201_CREATED, response_model=SplitCreateResponse, tags=["Splits"])
 def create_split(req: SplitCreate, db: Session = Depends(get_db)):
     v = get_version_or_404(db, req.dataset_version_id)
     spec = req.split_spec
@@ -766,12 +800,13 @@ def create_split(req: SplitCreate, db: Session = Depends(get_db)):
     checksum = canonical_hash({"dataset_checksum": v.checksum, "split_spec": spec_dict})
     existing = db.query(SplitModel).filter(SplitModel.dataset_version_id == v.id, SplitModel.checksum == checksum).first()
     if existing:
-        return {"split_id": existing.id, "checksum": existing.checksum}
+        return SplitCreateResponse(already_exists=True, split_id=existing.id, checksum=existing.checksum,
+                                   message="Ce découpage existe déjà : il a été réutilisé.")
     s = SplitModel(id=f"split_{uuid.uuid4().hex[:8]}", dataset_version_id=v.id, split_spec=spec_dict,
                    checksum=checksum, counts=counts, target_distribution=dist)
     db.add(s)
     db.commit()
-    return {"split_id": s.id, "checksum": s.checksum}
+    return SplitCreateResponse(already_exists=False, split_id=s.id, checksum=s.checksum, message="Nouveau découpage créé.")
 
 
 @app.get("/splits", response_model=List[SplitVersion], tags=["Splits"])
