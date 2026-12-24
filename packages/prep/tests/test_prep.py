@@ -53,3 +53,18 @@ def test_fallback_numeric_median_when_steps_empty():
     out = prep.fit_transform(df)
     assert out.shape == (3, 1)
     assert np.isclose(out[1, 0], 2.0)
+
+
+def test_text_column_is_vectorized_with_tfidf_and_missing_text_is_accepted():
+    df = pd.DataFrame({"review": ["Très bon produit !", "Mauvais produit, le pire", None], "n": [1.0, 2.0, 3.0]})
+    steps = [
+        {"type": "text_clean", "columns": ["review"], "params": {}},
+        {"type": "tfidf", "columns": ["review"], "params": {"ngram_max": 1}},
+    ]
+    prep = build_preprocessor(steps=steps, feature_columns=["review", "n"], dtypes={"review": "text", "n": "float"})
+    out = prep.fit_transform(df)
+    vocabulary = set(prep.named_transformers_["col_review"].named_steps["tfidf"].vocabulary_)
+    assert vocabulary == {"très", "bon", "produit", "mauvais", "pire"}  # lower case, no punctuation, no "le"
+    assert out.shape == (3, 6)
+    missing = pd.DataFrame({"review": pd.Series([np.nan], dtype=object), "n": [1.0]})
+    assert prep.transform(missing).shape == (1, 6)

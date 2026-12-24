@@ -66,7 +66,7 @@ def _fake_churn_e1():
         if url.endswith("/dataset-versions/dsv_churn_e2e"):
             return httpx.Response(200, request=req, json={"schema": schema})
         if url.endswith("/preprocessing/specs/prep_churn_e2e"):
-            return httpx.Response(200, request=req, json={"id": "prep_churn_e2e", "spec": {"steps": steps}})
+            return httpx.Response(200, request=req, json={"id": "prep_churn_e2e", "steps": steps})
         if url.endswith("/splits/split_churn_e2e/data"):
             return httpx.Response(200, request=req, text=parts[params["part"]])
         return httpx.Response(404, request=req, json={"code": "NOT_FOUND"})

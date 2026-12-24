@@ -527,6 +527,10 @@ def test_promotion_requires_a_tested_model_and_an_l3_approval(e4):
         assert rec.status_code == 200 and rec.json()["checks"] == {"test_evaluated": True, "alias_set": True, "reproducible": False}
         assert mock_registry(mock, mv)["alias"] == "production"  # E2 really got the alias
         assert c.get("/registry/promotions").json()[0]["id"] == rec.json()["id"]
+        project = c.get(f"/workflows/{wf}").json()["workflow"]["project_id"]
+        assert [p["id"] for p in c.get("/registry/promotions", params={"project_id": project}).json()] == [rec.json()["id"]]
+        assert c.get("/registry/promotions", params={"project_id": "p_other"}).json() == []
+        assert c.get("/audit", params={"project_id": project, "action": "model_promoted"}).json()
         assert_api_error(c.post("/registry/promotions", json={"model_version_id": mv, "alias": "production", "approval_id": a}), 403)
 
 

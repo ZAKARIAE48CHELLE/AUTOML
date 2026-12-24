@@ -6,6 +6,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { dataApi } from '@/api/data'
 import { studioApi } from '@/api/studio'
+import { trainingApi } from '@/api/training'
 import { useSession } from '@/lib/session'
 import { Button, EmptyState, ErrorBanner, Modal, PageHeader, Spinner, StatusBadge, Table } from '@/components/ui'
 import { ago } from '@/lib/format'
@@ -16,6 +17,9 @@ export function WorkflowsList() {
   const q = useQuery({ queryKey: ['workflows', projectId], queryFn: () => studioApi.workflows(projectId!) })
   const ds = useQuery({ queryKey: ['datasets', projectId], queryFn: () => dataApi.datasets(projectId!) })
   const tpl = useQuery({ queryKey: ['templates'], queryFn: studioApi.templates })
+  const models = useQuery({ queryKey: ['models', 'all-tasks'], queryFn: () => trainingApi.models(undefined, 'all') })
+  // A type whose models are all disabled in E2 cannot be trained yet.
+  const unavailable = (id: Task) => !!models.data?.length && !models.data.some((m) => m.task.includes(id) && !m.disabled)
   const [t, setT] = useState('full_pipeline'); const [dsId, setDsId] = useState(''); const [target, setTarget] = useState(''); const [task, setTask] = useState<Task>('classification')
   const dq = useQuery({ queryKey: ['dataset', dsId], queryFn: () => dataApi.dataset(dsId), enabled: !!dsId })
   const row = ds.data?.find((d) => d.id === dsId)
@@ -38,8 +42,8 @@ export function WorkflowsList() {
       <Modal open={open} onClose={() => setOpen(false)} title="Nouveau workflow" footer={<><Button variant="ghost" loading={blank.isPending} onClick={() => blank.mutate()}>Workflow vide</Button><Button disabled={!dsId || (!!targetRole?.required && !target)} loading={create.isPending} onClick={() => create.mutate()}>Créer depuis le gabarit</Button></>}>
         <ErrorBanner error={create.error} />
         <div className="space-y-3"><div><span className="label">Type de pipeline</span>
-          <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Type de pipeline">{PIPELINE_TYPES.map((p) => { const on = p.id === task
-            return <button key={p.id} type="button" role="radio" aria-checked={on} title={p.description} onClick={() => setTask(p.id)} className={`flex flex-col items-center gap-0.5 rounded-lg border p-1.5 text-[10px] leading-tight transition ${on ? 'border-transparent font-semibold shadow-md' : 'border-slate-200 text-slate-500 hover:-translate-y-0.5 hover:shadow'}`} style={on ? { boxShadow: `0 0 0 2px ${p.color}` } : undefined}><Shape kind={p.shape} color={on ? p.color : '#94a3b8'} size={26} /><span className="line-clamp-2 text-center">{p.label}</span></button> })}</div>
+          <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Type de pipeline">{PIPELINE_TYPES.map((p) => { const on = p.id === task; const off = unavailable(p.id)
+            return <button key={p.id} type="button" role="radio" aria-checked={on} disabled={off} title={off ? 'Pas encore disponible : aucun modèle entraînable pour ce type.' : p.description} onClick={() => setTask(p.id)} className={`flex flex-col items-center gap-0.5 rounded-lg border p-1.5 text-[10px] leading-tight transition disabled:pointer-events-none disabled:opacity-50 ${on ? 'border-transparent font-semibold shadow-md' : 'border-slate-200 text-slate-500 hover:-translate-y-0.5 hover:shadow'}`} style={on ? { boxShadow: `0 0 0 2px ${p.color}` } : undefined}><Shape kind={p.shape} color={on ? p.color : '#94a3b8'} size={26} /><span className="line-clamp-2 text-center">{p.label}</span>{off && <span className="font-semibold">Bientôt</span>}</button> })}</div>
           <p className="mt-1 text-xs text-slate-500">{pt.description}</p></div>
           <div><label className="label" htmlFor="nw-t">Gabarit</label><select id="nw-t" className="input" value={t} onChange={(e) => setT(e.target.value)}>{tpl.data?.map((x) => <option key={x.id} value={x.id}>{x.label}</option>)}</select><p className="mt-1 text-xs text-slate-500">{tpl.data?.find((x) => x.id === t)?.description}</p></div>
           <div><label className="label" htmlFor="nw-d">Dataset</label><select id="nw-d" className="input" value={dsId} onChange={(e) => { setDsId(e.target.value); setTarget('') }}><option value="">— choisir —</option>{ds.data?.filter((d) => d.status === 'ready').map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select></div>

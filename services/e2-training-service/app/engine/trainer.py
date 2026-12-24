@@ -26,7 +26,7 @@ from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.metrics import confusion_matrix
 from sklearn.mixture import GaussianMixture
 from sklearn.model_selection import KFold, StratifiedKFold
-from sklearn.naive_bayes import GaussianNB
+from sklearn.naive_bayes import BernoulliNB, GaussianNB
 from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor, LocalOutlierFactor
 from sklearn.svm import LinearSVR, OneClassSVM, SVC
 
@@ -218,6 +218,8 @@ def get_estimator(
         return LinearSVR(**params)
 
     elif model_id == "naive_bayes":
+        if task == "text_classification":  # TF-IDF output is sparse, which GaussianNB refuses
+            return _instantiate_filtered(BernoulliNB, params, seed)
         return GaussianNB(**params)
 
     elif model_id == "xgboost":
@@ -471,7 +473,7 @@ def train_model(
 
     if input_schema is not None:
         setattr(estimator, "_aistudio_input_schema", input_schema)
-    if class_labels:
+    if class_labels and task in ("classification", "text_classification"):
         setattr(estimator, "_aistudio_classes", list(class_labels))
 
     artifact_filename = f"{run_id}_{model_id}.joblib"
@@ -561,8 +563,7 @@ def _fetch_preprocess_spec(preprocess_spec_id: Optional[str]) -> Optional[List[D
     if r.status_code == 404:
         return None
     r.raise_for_status()
-    spec = r.json().get("spec") or {}
-    return spec.get("steps") or []
+    return r.json().get("steps") or []
 
 
 def _split_part_xy(

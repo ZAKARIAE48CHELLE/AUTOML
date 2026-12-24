@@ -94,6 +94,7 @@ services:
     volumes:
       - ./packages/contracts:/contracts:ro  # catalogue partagé (types de pipeline, modèles, métriques)
       - ./packages/prep:/prep:ro  # preprocessing partagé (fit par fold dans E2)
+      - e2_artifacts:/app/artifacts  # trained models: must survive a rebuild of the container
     environment:
       - CONTRACTS_DIR=/contracts
       - PREP_DIR=/prep
@@ -329,4 +330,5 @@ networks:
 volumes:
   postgres_data:
   e1_data:
+  e2_artifacts:
   pgadmin_data:

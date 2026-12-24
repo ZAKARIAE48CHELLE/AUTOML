@@ -1071,13 +1071,16 @@ def promote_model(req: PromotionRequest):
     )
     APPROVALS_DB.patch(a["id"], status="expired")  # consumed
     PROMOTIONS_DB[rec.id] = rec.model_dump()
-    audit("model_promoted", None, {"kind": "ModelVersion", "id": req.model_version_id}, alias=req.alias, approval_id=a["id"])
+    audit("model_promoted", a["project_id"], {"kind": "ModelVersion", "id": req.model_version_id}, alias=req.alias, approval_id=a["id"])
     return rec
 
 
 @app.get("/registry/promotions", response_model=List[PromotionRecord], tags=["Registry"])
-def list_promotions(model_name: Optional[str] = None):
-    return [PromotionRecord(**p) for p in reversed(PROMOTIONS_DB.values()) if not model_name or p["model_name"] == model_name]
+def list_promotions(model_name: Optional[str] = None, project_id: Optional[str] = None):
+    """A promotion belongs to the project of the approval it consumed."""
+    return [PromotionRecord(**p) for p in reversed(PROMOTIONS_DB.values())
+            if (not model_name or p["model_name"] == model_name)
+            and (not project_id or (APPROVALS_DB.get(p["approval_id"]) or {}).get("project_id") == project_id)]
 
 
 @app.get("/audit", tags=["Audit"])

@@ -9,6 +9,7 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.base import is_outlier_detector, is_regressor
 from sqlalchemy.orm import Session
 
 try:
@@ -325,6 +326,8 @@ def validate_and_prepare_features(
                 df[col] = df[col].map(lambda v: _bool_map.get(v.lower() if isinstance(v, str) else v, np.nan))
             elif dt in ("int", "float"):
                 df[col] = pd.to_numeric(df[col], errors="coerce")
+            elif dt == "text":
+                df[col] = df[col].astype(object).where(df[col].notna(), np.nan)  # the imputer only knows NaN, not None
 
     # If estimator is a Pipeline / ColumnTransformer / Bundle, pass DataFrame directly
     accepts_dataframe = (
@@ -376,6 +379,8 @@ def run_inference(db: Session, req: PredictRequest) -> PredictResult:
 
     preds_raw = estimator.predict(X)
     label_names: list[str] | None = getattr(estimator, "_aistudio_classes", None)
+    if is_regressor(estimator) or is_outlier_detector(estimator):
+        label_names = None  # models saved before the fix carry the target's values as class names
     predictions: list[Any] = []
     for p in preds_raw:
         val = p.item() if isinstance(p, np.generic) else p

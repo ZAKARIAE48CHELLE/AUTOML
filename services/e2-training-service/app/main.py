@@ -239,6 +239,15 @@ def health_ready():
 # -------------------------------------------------------------
 # Models Catalog & Hardware Resources
 # -------------------------------------------------------------
+def _is_untrainable(m: Dict[str, Any]) -> bool:
+    """Listed in the catalog, but its training code or its package is missing here."""
+    return not m.get("custom") and not is_model_available(m["id"])
+
+
+def _untrainable_message(m: Dict[str, Any]) -> str:
+    return f"{m['label']} n'est pas encore disponible à l'entraînement."
+
+
 @app.get("/models/catalog", response_model=list[ModelSpec], tags=["Catalog"])
 def get_catalog(task: str | None = None, modality: str | None = None):
     res = []
@@ -249,7 +258,7 @@ def get_catalog(task: str | None = None, modality: str | None = None):
         if modality and m.get("modality") != modality:
             continue
         item = dict(m)
-        disabled = False if item.get("custom") else not is_model_available(item["id"])
+        disabled = _is_untrainable(item)
         if item.get("deep_learning") and not gate_open:
             disabled = True
         item["disabled"] = disabled
@@ -286,6 +295,9 @@ def validate_training(req: TrainingValidateRequest):
         if m.get("deep_learning") and not is_gate_dl_open():
             issues.append(ValidationIssue(code="T_GATE_DL", severity="error", path="model_id",
                                           message="Les modèles de deep learning sont fermés tant que la porte G-DL n'est pas validée."))
+        elif _is_untrainable(m):
+            issues.append(ValidationIssue(code="T_UNAVAILABLE", severity="error", path="model_id", message=_untrainable_message(m),
+                                          hint="Choisissez un modèle disponible ; certains types de pipeline n'en ont pas encore."))
         if req.task and req.task not in m["task"]:
             issues.append(ValidationIssue(code="T_TASK", severity="error", path="model_id", message=f"{m['label']} ne gère pas le type « {req.task} »."))
 
@@ -335,6 +347,14 @@ def validate_training(req: TrainingValidateRequest):
         layers=[ValidationLayer(layer="training", status=status_, issues=issues)]
     )
 
+def _utc_iso(value: Any) -> Any:
+    """Timestamps are stored in UTC, but older TIMESTAMP columns drop the offset: put it back so browsers convert them."""
+    if not value:
+        return value
+    ts = value if isinstance(value, datetime.datetime) else datetime.datetime.fromisoformat(value)
+    return (ts if ts.tzinfo else ts.replace(tzinfo=datetime.UTC)).isoformat()
+
+
 def _to_training_job(j: TrainingJobModel) -> TrainingJob:
     return TrainingJob(
         id=j.id,
@@ -347,7 +367,7 @@ def _to_training_job(j: TrainingJobModel) -> TrainingJob:
         message=j.message,
         model_id=j.model_id,
         # databases created by an older E2 still have a timestamp column here (repair_schema only adds columns)
-        created_at=j.created_at.isoformat() if isinstance(j.created_at, datetime.datetime) else j.created_at,
+        created_at=_utc_iso(j.created_at),
     )
 
 
@@ -375,7 +395,7 @@ def _to_experiment_run(r: ExperimentRunModel) -> ExperimentRun:
         workflow_version_id=r.workflow_version_id,
         duration_s=r.duration_s,
         seed=r.seed,
-        created_at=r.created_at,
+        created_at=_utc_iso(r.created_at),
     )
 
 
@@ -387,7 +407,7 @@ def _to_model_version(m: ModelRegistryModel) -> ModelVersion:
         run_id=m.run_id,
         alias=m.alias,
         artifact_ref=m.artifact_ref,
-        created_at=m.created_at,
+        created_at=_utc_iso(m.created_at),
         input_schema=m.input_schema,
         environment=m.environment,
         checksum=m.checksum,
@@ -457,6 +477,8 @@ def _check_model(model_id: str) -> Dict[str, Any]:
         raise api_error(404, "NOT_FOUND", f"Modèle inconnu : {model_id}")
     if m.get("deep_learning") and not is_gate_dl_open():
         raise api_error(400, "GATE_DL_CLOSED", f"Le modèle '{model_id}' requiert l'activation de la porte Deep Learning (GATE_DL_OPEN=true).")
+    if _is_untrainable(m):
+        raise api_error(400, "MODEL_UNAVAILABLE", _untrainable_message(m))
     return m
 
 

@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
+from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, OrdinalEncoder, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, OneHotEncoder, OrdinalEncoder, StandardScaler
 
 NUMERIC_DTYPES = ("int", "float", "bool")
 
@@ -28,6 +30,30 @@ _STEP_FACTORIES = {
 
 _IMPUTER_TYPES = {"impute_median", "impute_mean", "impute_most_frequent"}
 _ENCODER_TYPES = {"onehot", "ordinal"}
+
+# Negations (ne, pas, jamais...) are kept on purpose: they carry the meaning in sentiment tasks.
+_FR_STOPWORDS = (
+    "au aux avec ce ces cet cette dans de des du elle elles en est et eux il ils je la le les leur leurs lui ma mais me "
+    "mes moi mon nos notre nous on ou par pour qu que qui sa se ses son sont sur ta te tes toi ton tu un une vos votre vous"
+).split()
+_STOPWORDS = {"fr": _FR_STOPWORDS, "en": "english"}
+
+
+def _text_pipeline(clean: Optional[Dict[str, Any]], tfidf: Dict[str, Any]) -> Pipeline:
+    """One raw text column -> TF-IDF. text_clean (its params, or None without that step) is applied by the vectorizer."""
+    options: Dict[str, Any] = {"lowercase": False, "token_pattern": r"(?u)\S+"}
+    if clean is not None:
+        options = {
+            "lowercase": clean.get("lowercase", True),
+            "token_pattern": r"(?u)\b\w\w+\b" if clean.get("strip_punctuation", True) else r"(?u)\S+",
+            "stop_words": _STOPWORDS.get(clean.get("stopwords", "fr")),
+        }
+    return Pipeline([
+        ("fill", SimpleImputer(strategy="constant", fill_value="")),
+        ("flatten", FunctionTransformer(np.ravel)),  # the vectorizer takes a 1-D list of texts
+        ("tfidf", TfidfVectorizer(max_features=int(tfidf.get("max_features", 20000)),
+                                  ngram_range=(1, int(tfidf.get("ngram_max", 2))), **options)),
+    ])
 
 
 def build_preprocessor(
@@ -55,8 +81,18 @@ def build_preprocessor(
             if col in col_steps:
                 col_steps[col].append(stype)
 
+    text_params: Dict[str, Dict[str, Dict[str, Any]]] = {"text_clean": {}, "tfidf": {}}
+    for step in steps:
+        if step.get("type") in text_params:
+            for col in step.get("columns") or []:
+                text_params[step["type"]][col] = step.get("params") or {}
+
     transformers = []
     for col, stypes in col_steps.items():
+        if col in text_params["tfidf"]:
+            transformers.append((f"col_{col}", _text_pipeline(text_params["text_clean"].get(col), text_params["tfidf"][col]), [col]))
+            continue
+
         dtype = dtypes.get(col, "float")
         is_numeric = dtype in NUMERIC_DTYPES
         has_encoder = any(s in _ENCODER_TYPES for s in stypes)

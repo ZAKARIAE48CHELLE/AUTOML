@@ -5,11 +5,12 @@ import { AlertOctagon, CheckCircle2, XCircle } from 'lucide-react'
 import type { ModelVersion } from '@contracts/src'
 import { trainingApi } from '@/api/training'
 import { studioApi } from '@/api/studio'
-import { dataApi } from '@/api/data'
+import { dataApi, type DatasetRow } from '@/api/data'
 import { useSession } from '@/lib/session'
 import { Button, Card, EmptyState, ErrorBanner, Modal, Note, PageHeader, Spinner, Table } from '@/components/ui'
 import { fmtDate, fmtNum } from '@/lib/format'
 import { RowActions } from '@/components/RowActions'
+import { batchRecords, summarizePredictions } from './batchPredict'
 
 const ALIAS: Record<string, string> = { production: 'bg-green-100 text-green-800', staging: 'bg-blue-100 text-blue-800', candidate: 'bg-slate-100 text-slate-700' }
 export function RegistryPage() {
@@ -36,7 +37,7 @@ export function RegistryPage() {
 function ModelPanel({ mv, onChanged }: { mv: ModelVersion; onChanged: () => void }) {
   const { projectId } = useSession()
   const d = useQuery({ queryKey: ['mv', mv.id], queryFn: () => trainingApi.modelVersion(mv.id) })
-  const prom = useQuery({ queryKey: ['promotions', mv.name], queryFn: () => studioApi.promotions(mv.name) })
+  const prom = useQuery({ queryKey: ['promotions', projectId, mv.name], queryFn: () => studioApi.promotions(projectId!, mv.name) })
   const [alias, setAlias] = useState<'staging' | 'production' | null>(null)
   const promote = useMutation({ meta: { toast: { title: 'Modèle promu', detail: 'Le nouvel alias est actif.', celebrate: 'big' } }, mutationFn: async () => { const a = await studioApi.approve({ workflow_version_id: mv.workflow_version_id!, operation_classes: ['L3'], node_ids: [`promote:${mv.id}`], method: 'explicit_click' }); return studioApi.promote(mv.id, alias!, a.approval_id) }, onSuccess: () => { setAlias(null); onChanged(); d.refetch() } })
   const run = d.data?.run; const checks = { test: !!mv.test_evaluated, repro: !!run?.execution_id || !!run?.artifacts.length }
@@ -64,16 +65,16 @@ function PredictCard({ mv, projectId }: { mv: ModelVersion; projectId: string })
   const [rec, setRec] = useState<Record<string, string>>({})
   const schema = d.data?.input_schema ?? []
   const one = useMutation({ meta: { toast: 'Prédiction calculée' }, mutationFn: () => trainingApi.predict(mv.id, { records: [Object.fromEntries(Object.entries(rec).filter(([, v]) => v !== '').map(([k, v]) => { const c = schema.find((x) => x.name === k); return [k, c && (c.dtype === 'int' || c.dtype === 'float') ? Number(v) : v] }))] }) })
-  const batch = useMutation({ meta: { toast: 'Prédictions par lot calculées' }, mutationFn: (dsv: string) => trainingApi.predict(mv.id, { dataset_version_id: dsv }) })
+  const batch = useMutation({ meta: { toast: 'Prédictions par lot calculées' }, mutationFn: async (x: DatasetRow) => trainingApi.predict(mv.id, { records: batchRecords((await dataApi.preview(x.id, x.latest_version_id, 25)).rows, schema.map((c) => c.name)) }) })
   const r = one.data
   return (
     <Card title="Prédire">
       <ErrorBanner error={one.error ?? batch.error} />
       <div className="grid grid-cols-2 gap-2">{schema.map((c) => <div key={c.name}><label className="label" htmlFor={`p-${c.name}`}>{c.name}</label><input id={`p-${c.name}`} className="input" type={c.dtype === 'int' || c.dtype === 'float' ? 'number' : 'text'} value={rec[c.name] ?? ''} onChange={(e) => setRec({ ...rec, [c.name]: e.target.value })} /></div>)}</div>
       <div className="mt-3 flex flex-wrap gap-2"><Button size="sm" loading={one.isPending} onClick={() => one.mutate()}>Prédire cet enregistrement</Button>
-        {ds.data?.filter((x) => x.status === 'ready' && x.latest_version_id?.includes('telecom')).map((x) => <Button key={x.id} size="sm" variant="secondary" loading={batch.isPending} onClick={() => batch.mutate(x.latest_version_id!)}>25 lignes de {x.name}</Button>)}</div>
+        {ds.data?.filter((x) => x.status === 'ready').map((x) => <Button key={x.id} size="sm" variant="secondary" loading={batch.isPending} onClick={() => batch.mutate(x)}>25 lignes de {x.name}</Button>)}</div>
       {r && <div className="mt-3 rounded-md bg-slate-50 p-3 text-sm"><b>Prédiction : {String(r.predictions[0])}</b>{r.probabilities && <span className="ml-2 text-slate-600">({r.classes?.map((c, i) => `${c} ${Math.round(r.probabilities![0][i] * 100)} %`).join(' · ')})</span>}</div>}
       {[...(r?.schema_warnings ?? []), ...(batch.data?.schema_warnings ?? [])].length > 0 && <div className="mt-2"><Note tone="warn"><ul className="list-disc pl-4">{[...new Set([...(r?.schema_warnings ?? []), ...(batch.data?.schema_warnings ?? [])])].map((w) => <li key={w}>{w}</li>)}</ul></Note></div>}
-      {batch.data && <p className="mt-2 text-xs text-slate-600">{batch.data.predictions.length} prédictions : {batch.data.predictions.filter((p) => p === 'yes').length} « yes », {batch.data.predictions.filter((p) => p === 'no').length} « no ».</p>}
+      {batch.data && <p className="mt-2 text-xs text-slate-600">{batch.data.predictions.length} prédictions : {summarizePredictions(batch.data.predictions)}.</p>}
     </Card>)
 }
