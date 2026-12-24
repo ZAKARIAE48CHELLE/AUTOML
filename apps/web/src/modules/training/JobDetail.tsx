@@ -7,11 +7,14 @@ import { TrialsChart } from '@/components/charts'
 import { fmtDate, fmtNum } from '@/lib/format'
 
 export function JobDetail() {
-  const { jobId } = useParams(); const [sp] = useSearchParams(); const studyId = sp.get('study')
-  const q = useQuery({ queryKey: ['job', jobId], queryFn: () => trainingApi.job(jobId!), refetchInterval: (s) => (['queued', 'running'].includes(s.state.data?.status ?? '') ? 600 : false) })
+  const { jobId } = useParams(); const [sp] = useSearchParams(); // E4 references a tuning node by its study id: the job is read from the study.
+  const isStudy = !!jobId?.startsWith('study_'); const studyId = isStudy ? jobId : sp.get('study')
   const st = useQuery({ queryKey: ['study', studyId], queryFn: () => trainingApi.study(studyId!), enabled: !!studyId, refetchInterval: 800 })
+  const trainJobId = isStudy ? st.data?.job_id : jobId
+  const q = useQuery({ queryKey: ['job', trainJobId], queryFn: () => trainingApi.job(trainJobId!), enabled: !!trainJobId, refetchInterval: (s) => (['queued', 'running'].includes(s.state.data?.status ?? '') ? 600 : false) })
   const cancel = useMutation({ meta: { toast: { title: 'Entraînement annulé', tone: 'info' } }, mutationFn: () => studioApi.cancel(q.data!.execution_ref!.execution_id) })
-  if (q.isLoading) return <Spinner shape="detail" />
+  if (isStudy && st.error) return <ErrorBanner error={st.error} />
+  if (q.isPending) return <Spinner shape="detail" />
   if (q.error) return <ErrorBanner error={q.error} />
   const j = q.data!; const active = j.status === 'queued' || j.status === 'running'
   return (

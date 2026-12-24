@@ -92,9 +92,9 @@ function seed(): Store {
   const nr = (node_id: string, status: C.NodeStatus, extra: Partial<C.NodeRun> = {}): C.NodeRun => ({ node_id, attempt: 1, status, cached: false, ...extra })
   s.executions = [
     { id: 'ex_ok', workflow_id: 'wf_base', workflow_version_id: v1.id, approval_ids: ['ap_seed'], status: 'succeeded', created_at: ago(60 * 30), finished_at: ago(60 * 30 - 4), requested_by: USER.id,
-      node_runs: [nr('n1', 'succeeded'), nr('n2', 'succeeded', { result_refs: [{ kind: 'split', id: 'sp_01' }] }), nr('n3', 'succeeded', { result_refs: [{ kind: 'preprocess_spec', id: 'ps_01' }] }), nr('n4', 'succeeded', { job_ref: 'job_seed_1', result_refs: [{ kind: 'run', id: 'run_rf' }] }), nr('n5', 'succeeded', { result_refs: [{ kind: 'leaderboard', id: 'run_rf' }] })] },
+      node_runs: [nr('n1', 'succeeded'), nr('n2', 'succeeded', { result_refs: [{ port: 'split', ref: 'sp_01' }] }), nr('n3', 'succeeded', { result_refs: [{ port: 'spec', ref: 'ps_01' }] }), nr('n4', 'succeeded', { job_ref: 'job_seed_1', result_refs: [{ port: 'run', ref: 'run_rf' }] }), nr('n5', 'succeeded', { result_refs: [{ port: 'best', ref: 'run_rf' }] })] },
     { id: 'ex_fail', workflow_id: 'wf_base', workflow_version_id: v2.id, approval_ids: [], status: 'failed', created_at: ago(60 * 5), finished_at: ago(60 * 5 - 3), requested_by: USER.id,
-      node_runs: [nr('n1', 'succeeded'), nr('n2', 'succeeded', { cached: true }), nr('n3', 'succeeded', { cached: true }), nr('n4', 'succeeded', { cached: true, result_refs: [{ kind: 'run', id: 'run_rf' }] }), nr('n6', 'failed', { error: { code: 'E2_OOM', message: 'Mémoire insuffisante pendant l\'entraînement (simulé).' } }), nr('n5', 'skipped')] },
+      node_runs: [nr('n1', 'succeeded'), nr('n2', 'succeeded', { cached: true }), nr('n3', 'succeeded', { cached: true }), nr('n4', 'succeeded', { cached: true, result_refs: [{ port: 'run', ref: 'run_rf' }] }), nr('n6', 'failed', { error: { code: 'E2_OOM', message: 'Mémoire insuffisante pendant l\'entraînement (simulé).' } }), nr('n5', 'skipped')] },
   ]
   s.promotions = [{ id: 'pr_seed', model_version_id: 'mv_rf_1', model_name: 'churn-rf', alias: 'production', approval_id: 'ap_prom_seed', actor: USER.id, checks: { test_evaluated: true, reproducible: true }, created_at: ago(60 * 27) }]
 

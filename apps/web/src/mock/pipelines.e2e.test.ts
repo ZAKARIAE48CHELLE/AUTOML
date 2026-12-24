@@ -28,7 +28,7 @@ describe('types de pipeline', () => {
       const { execution_id } = await call('POST', '/executions', { workflow_version_id: wfv, approval_ids: ids })
       const e = await waitExec(execution_id)
       expect(e.status, JSON.stringify(e.node_runs.filter((n: any) => n.error))).toBe('succeeded')
-      const run = db.runs.find((r) => e.node_runs.some((n: any) => n.result_refs?.some((x: any) => x.id === r.id)))!
+      const run = db.runs.find((r) => e.node_runs.some((n: any) => n.result_refs?.some((x: any) => x.ref === r.id)))!
       const pt = PIPELINE_TYPES.find((p) => p.id === task)!
       expect(Object.keys(run.metrics).sort()).toEqual([...pt.metrics].sort())
       expect(db.registry.some((m) => m.name === `${id}-model` && m.test_evaluated)).toBe(true)

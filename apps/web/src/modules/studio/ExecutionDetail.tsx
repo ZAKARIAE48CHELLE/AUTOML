@@ -13,10 +13,10 @@ import { Button, Card, ErrorBanner, JobProgress, Modal, PageHeader, SimBadge, Sp
 import { celebrate, toast } from '@/components/Feedback'
 import { EvidenceList } from '@/components/Evidence'
 import { WorkflowCanvas } from './WorkflowCanvas'
+import { resultHref } from './resultHref'
 import { fmtDate, shortId } from '@/lib/format'
 
 const TERMINAL = ['succeeded', 'failed', 'cancelled']
-const refHref = (k: string, id: string, job?: string) => k === 'run' ? `/training/experiments/${id}` : k === 'model_version' ? '/studio/registry' : k === 'split' || k === 'dataset_version' ? '/data' : k === 'study' ? `/training/jobs/${job}?study=${id}` : null
 
 export function ExecutionDetail() {
   const { executionId } = useParams(); const nav = useNavigate(); const qc = useQueryClient(); const { projectId } = useSession()
@@ -51,7 +51,7 @@ export function ExecutionDetail() {
         <Table head={['Nœud', 'Statut', 'Progression', 'Résultats', 'Erreur']}>{e.node_runs.map((n) => (
           <tr key={n.node_id} className={n.status === 'failed' ? 'bg-red-50/50' : ''}><td className="td"><span className="font-medium">{label(n.node_id)}</span> <span className="font-mono text-xs text-slate-400">{n.node_id}</span></td><td className="td"><StatusBadge status={n.status} cached={n.cached} /></td>
             <td className="td">{n.status === 'running' ? <JobProgress value={n.progress ?? 0} /> : <span className="text-xs text-slate-400">{n.finished_at ? fmtDate(n.finished_at) : '—'}</span>}</td>
-            <td className="td text-xs">{n.result_refs?.map((r) => { const h = refHref(r.kind, r.id, n.job_ref); return <div key={r.kind + r.id}>{h ? <Link className="text-brand-700 hover:underline" to={h}>{r.kind} {shortId(r.id)}</Link> : <span>{r.kind} {shortId(r.id)}</span>}</div> })}{n.job_ref && !n.result_refs?.some((r) => r.kind === 'study') && <Link className="text-slate-500 hover:underline" to={`/training/jobs/${n.job_ref}`}>job {shortId(n.job_ref)}</Link>}</td>
+            <td className="td text-xs">{n.result_refs?.map((r) => { const h = resultHref(r); return <div key={r.port}>{h ? <Link className="text-brand-700 hover:underline" to={h}>{r.port} {shortId(r.ref)}</Link> : <span>{r.port} {shortId(r.ref)}</span>}</div> })}{n.job_ref && <Link className="text-slate-500 hover:underline" to={`/training/jobs/${n.job_ref}`}>job {shortId(n.job_ref)}</Link>}</td>
             <td className="td text-xs text-red-700">{n.error && <><b>{n.error.code}</b> {n.error.message}</>}</td></tr>))}</Table>
         <Card title="Événements (SSE)" className="max-h-80 overflow-auto"><ul className="space-y-1 font-mono text-[11px] text-slate-600">{events.length === 0 && <li className="text-slate-400">En attente…</li>}{events.map((ev) => <li key={ev.id}>#{ev.id} {ev.type === 'node_status' ? `${ev.node_id} → ${ev.status}` : `exécution → ${ev.status}`}</li>)}</ul></Card>
       </div>

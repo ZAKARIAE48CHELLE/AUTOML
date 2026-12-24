@@ -1,4 +1,5 @@
 import { useId, type CSSProperties, type ReactNode, type ButtonHTMLAttributes } from 'react'
+import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CountUp } from './Motion'
 import { Loader2, AlertTriangle, Info, X, FlaskConical, CheckCircle2, XCircle, Clock, Ban, MinusCircle, Database } from 'lucide-react'
@@ -83,12 +84,13 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: 
   return <div className="mb-4 flex gap-1 border-b border-slate-200">{tabs.map((t) => <button key={t.id} onClick={() => onChange(t.id)} className={clsx('relative px-3 py-2 text-sm font-medium transition-colors', value === t.id ? 'text-brand-700' : 'text-slate-500 hover:text-slate-800')}>{t.label}{value === t.id && <motion.span layoutId={`tab-${id}`} className="absolute inset-x-0 -bottom-px h-0.5 rounded bg-brand-600" transition={{ type: 'spring', stiffness: 500, damping: 36 }} />}</button>)}</div>
 }
 export function Modal({ open, onClose, title, children, footer }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode }) {
-  return (
+  // Rendered in <body>: cards (backdrop-filter) and page transitions (transform) would clip `fixed`.
+  return createPortal(
     <AnimatePresence>{open && (
       <motion.div key="m" className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={title} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} onClick={onClose}>
         <motion.div className="max-h-[90vh] w-full max-w-lg overflow-auto rounded-2xl bg-white shadow-2xl" initial={{ opacity: 0, scale: 0.9, y: 24 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95, y: 10 }} transition={{ type: 'spring', stiffness: 380, damping: 28 }} onClick={(e) => e.stopPropagation()}>
           <header className="flex items-center justify-between border-b px-4 py-3"><h2 className="font-semibold">{title}</h2><button onClick={onClose} aria-label="Fermer" className="rounded p-1 transition hover:rotate-90 hover:bg-slate-100"><X className="h-4 w-4" /></button></header><div className="p-4">{children}</div>{footer && <footer className="flex justify-end gap-2 border-t px-4 py-3">{footer}</footer>}
-        </motion.div></motion.div>)}</AnimatePresence>)
+        </motion.div></motion.div>)}</AnimatePresence>, document.body)
 }
 export const Table = ({ head, children }: { head: string[]; children: ReactNode }) => <div className="card overflow-x-auto"><table className="w-full"><thead className="border-b bg-slate-50"><tr>{head.map((h) => <th key={h} className="th">{h}</th>)}</tr></thead><tbody className="divide-y divide-slate-100">{children}</tbody></table></div>
 export const Metric = ({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) => <div className="card-hover rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-all duration-300" style={{ animation: 'popIn .5s var(--ease-spring) both' }}><div className="text-xs text-slate-500">{label}</div><div className="text-lg font-semibold tabular-nums text-slate-900"><CountUp value={value} /></div>{sub && <div className="text-xs text-slate-500">{sub}</div>}</div>

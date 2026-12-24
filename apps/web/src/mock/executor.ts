@@ -55,25 +55,25 @@ async function run(ex: C.Execution, version: C.WorkflowVersion) {
       if (j.status === 'failed') throw new NodeFail(j.error_code ?? 'JOB_FAILED', j.message ?? 'Le job a échoué.')
       return j
     }
-    let refs: { kind: string; id: string }[] = []
+    let refs: { port: string; ref: string }[] = []
     switch (n.type) {
-      case 'data.dataset': { await sleep(400); if (!db.versions.some((v) => v.id === n.params.dataset_version_id)) throw new NodeFail('D_DATASET', 'Version de dataset introuvable.'); st.outputs[id] = { dataset: n.params.dataset_version_id }; refs = [{ kind: 'dataset_version', id: n.params.dataset_version_id }]; break }
-      case 'data.split': { await sleep(500); const r = await call('POST', '/splits', { dataset_version_id: inp('dataset')[0], split_spec: n.params, task: spec.metadata.task }); st.outputs[id] = { split: r.split_id }; refs = [{ kind: 'split', id: r.split_id }]; break }
-      case 'data.preprocess': { await sleep(500); const dsv = db.splits.find((s) => s.id === inp('split')[0])!.dataset_version_id; const r = await call('POST', '/preprocessing/specs', { dataset_version_id: dsv, spec: { steps: n.params.steps } }); st.outputs[id] = { spec: r.spec_id }; refs = [{ kind: 'preprocess_spec', id: r.spec_id }]; break }
+      case 'data.dataset': { await sleep(400); if (!db.versions.some((v) => v.id === n.params.dataset_version_id)) throw new NodeFail('D_DATASET', 'Version de dataset introuvable.'); st.outputs[id] = { dataset: n.params.dataset_version_id }; refs = [{ port: 'dataset', ref: n.params.dataset_version_id }]; break }
+      case 'data.split': { await sleep(500); const r = await call('POST', '/splits', { dataset_version_id: inp('dataset')[0], split_spec: n.params, task: spec.metadata.task }); st.outputs[id] = { split: r.split_id }; refs = [{ port: 'split', ref: r.split_id }]; break }
+      case 'data.preprocess': { await sleep(500); const dsv = db.splits.find((s) => s.id === inp('split')[0])!.dataset_version_id; const r = await call('POST', '/preprocessing/specs', { dataset_version_id: dsv, spec: { steps: n.params.steps } }); st.outputs[id] = { spec: r.spec_id }; refs = [{ port: 'spec', ref: r.spec_id }]; break }
       case 'train.model': {
         const r = await call('POST', '/training/jobs', { execution_ref: ref, task: spec.metadata.task, split_id: inp('split')[0], preprocess_spec_id: inp('spec')[0], model_id: n.params.model_id, params: n.params.params ?? {}, primary_metric: n.params.primary_metric, seed: n.params.seed }, true)
-        const j = await watch(r.job_id); st.outputs[id] = { run: j.run_id! }; refs = [{ kind: 'run', id: j.run_id! }]; break }
+        const j = await watch(r.job_id); st.outputs[id] = { run: j.run_id! }; refs = [{ port: 'run', ref: j.run_id! }]; break }
       case 'train.tune': {
         const r = await call('POST', '/tuning/studies', { execution_ref: ref, base_config: { task: spec.metadata.task, split_id: inp('split')[0], preprocess_spec_id: inp('spec')[0], model_id: n.params.model_id, params: {}, seed: n.params.seed, primary_metric: n.params.primary_metric }, search_space: n.params.search_space ?? {}, budget: n.params.budget, primary_metric: n.params.primary_metric }, true)
-        const study = db.studies.find((s) => s.id === r.study_id)!; const j = await watch(study.job_id); st.outputs[id] = { run: j.run_id! }; refs = [{ kind: 'study', id: r.study_id }, { kind: 'run', id: j.run_id! }]; break }
+        const study = db.studies.find((s) => s.id === r.study_id)!; const j = await watch(study.job_id); st.outputs[id] = { run: j.run_id! }; nr(id).job_ref = r.study_id; refs = [{ port: 'run', ref: j.run_id! }]; break }
       case 'eval.compare': {
         await sleep(400); const runs = inp('runs'); const min = n.params.min_succeeded ?? 1
         if (runs.length < min) throw new NodeFail('COMPARE_MIN_SUCCEEDED', `Seulement ${runs.length} run(s) réussi(s) pour ${min} requis.`)
-        const lb = await call('POST', '/experiments/compare', { run_ids: runs }); st.outputs[id] = { best: lb.entries[0].run_id, board: runs.join(',') }; refs = [{ kind: 'leaderboard', id: lb.entries[0].run_id }]; break }
+        const lb = await call('POST', '/experiments/compare', { run_ids: runs }); st.outputs[id] = { best: lb.entries[0].run_id, board: runs.join(',') }; refs = [{ port: 'best', ref: lb.entries[0].run_id }]; break }
       case 'eval.final_test': {
-        const runId = inp('run')[0]; const r = await call('POST', `/experiments/${runId}/final-evaluation`, { execution_ref: ref }, true); await watch(r.job_id); st.outputs[id] = { run: runId }; refs = [{ kind: 'run', id: runId }]; break }
+        const runId = inp('run')[0]; const r = await call('POST', `/experiments/${runId}/final-evaluation`, { execution_ref: ref }, true); await watch(r.job_id); st.outputs[id] = { run: runId }; refs = [{ port: 'run', ref: runId }]; break }
       case 'model.register': {
-        await sleep(500); const r = await call('POST', '/models/registry', { execution_ref: ref, run_id: inp('run')[0], name: n.params.name }, true); st.outputs[id] = { version: r.model_version_id }; refs = [{ kind: 'model_version', id: r.model_version_id }]; break }
+        await sleep(500); const r = await call('POST', '/models/registry', { execution_ref: ref, run_id: inp('run')[0], name: n.params.name }, true); st.outputs[id] = { version: r.model_version_id }; refs = [{ port: 'version', ref: r.model_version_id }]; break }
     }
     setNode(id, 'succeeded', { finished_at: nowIso(), progress: 1, result_refs: refs })
   }

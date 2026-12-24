@@ -71,7 +71,9 @@ export interface ValidationReport { subject: { kind: string; id: string; version
 export interface BudgetSpec { trials: number; max_minutes: number; models: number }
 export interface Approval { id: string; project_id: string; user_id: string; workflow_version_id: string; content_hash: string; scope: 'version' | 'lineage'; operation_classes: OpClass[]; node_ids?: string[]; budget?: BudgetSpec; mode: Mode; method: 'explicit_click' | 'chat_confirm'; expires_at: string; status: ApprovalStatus; created_at: string }
 export interface ExecutionRef { execution_id: string; node_id: string; attempt: number }
-export interface NodeRun { node_id: string; attempt: number; status: NodeStatus; cached: boolean; job_ref?: string; error?: { code: string; message: string }; result_refs?: { kind: string; id: string }[]; progress?: number; started_at?: string; finished_at?: string }
+/** Output of a node as E4 stores it: output port name + id of the produced resource. */
+export interface ResultRef { port: string; ref: string }
+export interface NodeRun { node_id: string; attempt: number; status: NodeStatus; cached: boolean; job_ref?: string; error?: { code: string; message: string }; result_refs?: ResultRef[]; progress?: number; started_at?: string; finished_at?: string }
 export interface Execution { id: string; workflow_id: string; workflow_version_id: string; approval_ids: string[]; status: ExecutionStatus; reuse_from?: string; node_runs: NodeRun[]; created_at: string; finished_at?: string; requested_by: string }
 export interface ExecutionEvent { id: number; type: 'node_status' | 'execution_status'; execution_id: string; node_id?: string; status: string; ts: string }
 export interface ExportManifest { export_id: string; workflow_version_id: string; content_hash: string; execution_id: string; status: JobStatus; dataset_refs: string[]; split_refs: string[]; preprocess_spec: string; model_configs: Record<string, unknown>[]; seeds: number[]; environment: string[]; code: { path: string; sha256: string; template_id: string }[]; artifacts: { ref: string; checksum: string; included: boolean }[]; limitations: string[]; integrity: string; bundle_uri?: string }

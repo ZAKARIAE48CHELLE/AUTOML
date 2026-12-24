@@ -1,5 +1,4 @@
 import { useState, type MouseEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { useMutation } from '@tanstack/react-query'
 import { Pencil, Trash2 } from 'lucide-react'
 import { Button, ErrorBanner, Modal } from './ui'
@@ -27,7 +26,7 @@ export function RowActions({ label, name, onRename, onDelete, editTitle = 'Renom
       {extra}
       {onRename && <button type="button" title={editTitle} aria-label={`${editTitle} ${label}`} className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-brand-700" onClick={stop(() => { setValue(name ?? ''); setMode('edit') })}><Pencil className="h-4 w-4" /></button>}
       {onDelete && <button type="button" title="Supprimer" aria-label={`Supprimer ${label}`} className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-600" onClick={stop(() => setMode('delete'))}><Trash2 className="h-4 w-4" /></button>}
-      {mode && createPortal(<>  {/* rendered in <body>: the table card clips (overflow) anything inside it */}
+      {mode && <>
       <Modal open={mode === 'edit'} onClose={close} title={editTitle}
         footer={<><Button variant="secondary" onClick={close}>Annuler</Button><Button loading={edit.isPending} disabled={!editLabel && !value.trim()} onClick={() => edit.mutate()}>{editLabel ?? 'Enregistrer'}</Button></>}>
         <ErrorBanner error={edit.error} />
@@ -40,6 +39,6 @@ export function RowActions({ label, name, onRename, onDelete, editTitle = 'Renom
         <ErrorBanner error={del.error} />
         <p className="text-sm text-slate-700">Supprimer {label} ? Cette action est définitive.</p>
         {deleteHint && <p className="mt-2 text-xs text-slate-500">{deleteHint}</p>}
-      </Modal></>, document.body)}
+      </Modal></>}
     </div>)
 }
