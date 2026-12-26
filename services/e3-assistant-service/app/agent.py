@@ -512,6 +512,10 @@ class Agent:
         """Fact-only reply built from verified tool evidence (no free text from the model)."""
         res.fallback_used = True
         res.grounded = True
-        facts = [e["summary"] for e in res.evidence[:6]]
+        facts = [e["summary"] for e in unique_evidence(res.evidence)[:6]]
         res.answer = ("Voici les informations vérifiées :\n- " + "\n- ".join(facts)) if facts else \
             "Je n'ai pas pu produire de réponse fiable : aucune donnée vérifiée n'est disponible pour cette demande."
+        plan = next((i["data"]["auto_plan"] for i in reversed(res.invocations)
+                     if i["outcome"] == "ok" and (i.get("data") or {}).get("auto_plan")), None)
+        if plan:   # the computed plan is the advice the model failed to word
+            res.answer += "\n\nPlan proposé :\n" + "\n".join(plan["steps"]) + "\n\n" + plan["approval"]

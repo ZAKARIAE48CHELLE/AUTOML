@@ -1,6 +1,6 @@
 """Agent loop with a scripted LLM: tool chaining, refusal, grounding check, injection, caps."""
 from app import audit
-from app.agent import Agent, decision_schema, numbers_in, ungrounded_numbers
+from app.agent import Agent, decision_schema, for_user, numbers_in, ungrounded_numbers
 from app.config import AgentLimits
 from app.llm import FakeLLM
 from app.tools import ToolContext, build_registry
@@ -163,3 +163,12 @@ def test_evidence_shows_each_visible_item_once():
     refs = [{**same, "source_id": f"run_{i}"} for i in range(4)] + [{"source_type": "run", "source_id": "run_x", "summary": "xgboost"},
                                                                    {"source_type": "run", "source_id": "run_x", "summary": "autre"}]
     assert [e["source_id"] for e in unique_evidence(refs)] == ["run_0", "run_x"]
+
+
+def test_fallback_lists_each_run_once_as_a_readable_line():
+    """Browser test 2026-12-26: Auto 'Améliore le meilleur modèle' fell back to raw metric dicts, some twice."""
+    r, _, _ = run([call("list_experiments"), call("get_experiment", run_id="run_rf_01"),
+                   answer("Score 0.97."), answer("Score 0.97."), answer("Score 0.97.")])
+    assert r.fallback_used and "{" not in r.answer
+    assert r.answer.count("random_forest (run_rf_01) : f1 0.821 en validation croisée") == 1
+
