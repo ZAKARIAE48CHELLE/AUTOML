@@ -407,7 +407,7 @@ def train_model(
     class_labels: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Trains a model on training data, validates on validation data, and serializes artifact."""
-    start_time = time.time()
+    start_time = time.perf_counter()  # not time.time(): the machine's clock can be set back during a run
     effective_cv = int((params or {}).get("cv_folds", cv_folds))
 
     base_estimator = get_estimator(model_id=model_id, task=task, params=params, seed=seed, allow_custom=allow_custom)
@@ -469,7 +469,7 @@ def train_model(
     if hasattr(inner_est, "feature_importances_"):
         diagnostics["feature_importances"] = [round(float(v), 4) for v in inner_est.feature_importances_]
 
-    duration_s = round(time.time() - start_time, 3)
+    duration_s = round(time.perf_counter() - start_time, 3)
 
     if input_schema is not None:
         setattr(estimator, "_aistudio_input_schema", input_schema)
