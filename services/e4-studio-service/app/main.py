@@ -832,8 +832,9 @@ def create_execution(req: ExecutionCreateRequest, idempotency_key: Optional[str]
 
 @app.get("/executions", response_model=List[Execution], tags=["Executions"])
 def list_executions(workflow_id: Optional[str] = None, project_id: Optional[str] = None):
+    """Newest first."""
     projects = {w["id"]: w["project_id"] for w in WORKFLOWS_DB.values()}
-    return [Execution(**e) for e in EXECUTIONS_DB.values()
+    return [Execution(**e) for e in reversed(EXECUTIONS_DB.values())
             if (not workflow_id or e["workflow_id"] == workflow_id)
             and (not project_id or projects.get(e["workflow_id"]) == project_id)]
 

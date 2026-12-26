@@ -421,6 +421,7 @@ def test_rerun_gets_a_new_id_and_idempotency_key_prevents_duplicates(e4):
                          409, "IDEMPOTENCY_CONFLICT")
         rerun = c.post("/executions", json=body, headers={"Idempotency-Key": "k-2"}).json()["execution_id"]
         assert rerun != a.json()["execution_id"]
+        assert [e["id"] for e in c.get("/executions").json()][:2] == [rerun, a.json()["execution_id"]]  # newest first
         x, y = wait_done(c, a.json()["execution_id"]), wait_done(c, rerun)
         for k in ("workflow_version_id", "approval_ids", "requested_by"):
             assert x[k] == y[k]
