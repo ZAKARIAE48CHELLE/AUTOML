@@ -59,12 +59,13 @@ function nodeParams(type: string, spec: WorkflowSpec, columns: DatasetColumn[], 
 
 /**
  * Câble un nœud à ses voisins compatibles (mêmes types de ports) : entrées depuis l'amont le plus récent
- * (toutes les sources pour un port multiple), sorties vers les entrées libres en aval.
+ * (toutes les sources pour un port multiple), sorties vers les entrées libres en aval. Une entrée déjà reliée à une
+ * étape antérieure au nœud ajouté passe par lui : « Test final » s'intercale entre Comparer et Enregistrer (règle V8).
  */
 export function autoWire(spec: WorkflowSpec, nodeId: string): WorkflowSpec {
   const node = spec.nodes.find((n) => n.id === nodeId); const nt = node && NODE_TYPE_BY_ID[node.type]
   if (!node || !nt) return spec
-  const edges = [...spec.edges]
+  let edges = [...spec.edges]
   const has = (f: string, fp: string, t: string, tp: string) => edges.some((e) => e.from.node === f && e.from.port === fp && e.to.node === t && e.to.port === tp)
   const add = (f: string, fp: string, t: string, tp: string) => { if (!has(f, fp, t, tp)) edges.push({ id: nextId('e', edges), from: { node: f, port: fp }, to: { node: t, port: tp } }) }
   const stage = STAGE[node.type] ?? 9
@@ -79,8 +80,11 @@ export function autoWire(spec: WorkflowSpec, nodeId: string): WorkflowSpec {
   for (const op of nt.output_ports) {
     for (const n of spec.nodes.filter((x) => x.id !== node.id && (STAGE[x.type] ?? 9) > stage)) {
       for (const ip of (NODE_TYPE_BY_ID[n.type]?.input_ports ?? []).filter((p) => p.type === op.type)) {
-        const busy = edges.some((e) => e.to.node === n.id && e.to.port === ip.name)
-        if (!busy || ip.multiple) add(node.id, op.name, n.id, ip.name)
+        const cur = edges.find((e) => e.to.node === n.id && e.to.port === ip.name)
+        const earlier = cur && (STAGE[spec.nodes.find((x) => x.id === cur.from.node)?.type ?? ''] ?? 9) < stage
+        if (cur && !ip.multiple && !earlier) continue
+        add(node.id, op.name, n.id, ip.name) // avant de retirer l'ancien lien : son identifiant n'est pas réutilisé, la vue « Différences » voit le changement
+        if (cur && !ip.multiple) edges = edges.filter((e) => e !== cur)
       }
     }
   }
