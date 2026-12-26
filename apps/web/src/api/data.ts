@@ -81,6 +81,7 @@ export interface SplitCreateResponse {
 
 export const dataApi = {
   login: (email: string, password: string) => post<{ access_token: string; refresh_token: string; user: { id: string; name: string; email: string } }>('/auth/login', { email, password }),
+  refresh: (refresh_token: string) => post<{ access_token: string }>('/auth/refresh', { refresh_token }),
   projects: () => get<C.Project[]>('/projects'),
   createProject: (name: string) => post<C.Project & { project_id: string }>('/projects', { name }),
   datasets: (project_id: string) => get<DatasetRow[]>('/datasets', { project_id }),
