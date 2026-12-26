@@ -23,9 +23,11 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
   const activeId = selected?.id ?? ''
 
   const x = parseNums(rawX), y = parseNums(rawY)
-  const invalid = mode === 'manual' && x.invalid.length + y.invalid.length > 0
-  const inputError = (words: string[]) => words.length > 0 && (
-    <p className="mt-1 text-xs text-red-600">Pas un nombre : {words.slice(0, 5).join(', ')}{words.length > 5 && '…'}. Corrigez la saisie pour lancer le test.</p>)
+  const invalid = mode === 'manual' && x.invalid.length + y.invalid.length + x.ambiguous.length + y.ambiguous.length > 0
+  const inputError = ({ invalid: words, ambiguous }: ReturnType<typeof parseNums>) => (<>
+    {words.length > 0 && <p className="mt-1 text-xs text-red-600">Pas un nombre : {words.slice(0, 5).join(', ')}{words.length > 5 && '…'}. Corrigez la saisie pour lancer le test.</p>}
+    {ambiguous.length > 0 && <p className="mt-1 text-xs text-red-600">{ambiguous.slice(0, 5).join(' et ')}{ambiguous.length > 5 && '…'} : nombre décimal ou deux valeurs ? Écrivez {ambiguous[0].replace(',', '.')} pour un décimal, ou {ambiguous[0].replace(',', ', ')} pour deux valeurs.</p>}
+  </>)
 
   const run = useMutation({
     mutationFn: () => {
@@ -151,12 +153,12 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
                 <div>
                   <label className="label" htmlFor="stat-raw-x">{selected?.input_labels?.[0] ?? 'Variable X'}</label>
                   <input id="stat-raw-x" className="input font-mono text-xs" value={rawX} onChange={(e) => setRawX(e.target.value)} />
-                  {inputError(x.invalid)}
+                  {inputError(x)}
                 </div>
                 <div>
                   <label className="label" htmlFor="stat-raw-y">{selected?.input_labels?.[1] ?? 'Variable Y'}</label>
                   <input id="stat-raw-y" className="input font-mono text-xs" value={rawY} onChange={(e) => setRawY(e.target.value)} />
-                  {inputError(y.invalid)}
+                  {inputError(y)}
                 </div>
               </div>
             )}
