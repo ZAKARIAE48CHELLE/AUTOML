@@ -39,8 +39,8 @@ def model_defaults(model_id: str) -> Dict[str, Any]:
 
 
 def trainable_metrics(task: str) -> List[str]:
-    """Metrics of the pipeline type that train.model also accepts (the catalog lists more for the pipeline, e.g.
-    f1_macro, than the training node's primary_metric enum; E4 rejects those at validation)."""
+    """Metrics of the pipeline type that train.model's primary_metric enum also accepts (f1_macro included since the
+    courtish merge); a metric outside that enum would be rejected by E4 at validation, so it is refused here first."""
     enum = (node_type("train.model").get("params_schema") or {}).get("properties", {}).get("primary_metric", {}).get("enum")
     return [m for m in contracts.pipeline_type(task)["metrics"] if not enum or m in enum]
 
