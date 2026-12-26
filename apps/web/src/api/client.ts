@@ -32,7 +32,7 @@ export const onUnauthorized = (f: (() => Promise<boolean>) | null) => { renew = 
 /** Un seul renouvellement à la fois : les requêtes refusées en même temps attendent le même. */
 export const renewToken = () => (renewing ??= Promise.resolve(renew?.() ?? false).finally(() => { renewing = null }))
 
-export interface Opts { query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; form?: FormData; signal?: AbortSignal }
+export interface Opts { query?: Record<string, string | number | boolean | undefined | null>; body?: unknown; form?: FormData; signal?: AbortSignal; /** Réponse binaire (zip) : renvoie un Blob. */ blob?: boolean }
 
 export async function api<T>(method: string, path: string, o: Opts = {}): Promise<T> {
   const query = Object.fromEntries(Object.entries(o.query ?? {}).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)]))
@@ -61,6 +61,7 @@ export async function api<T>(method: string, path: string, o: Opts = {}): Promis
     if (res.status === 401 && used && !path.startsWith('/auth/') && ((token && token !== used) || (await renewToken()))) res = await send()
   }
   catch (e) { if ((e as Error)?.name === 'AbortError') throw e; throw new HttpError(0, 'NETWORK', `Backend injoignable (${BASE}). Le module « ${moduleOf(path)} » est configuré en mode réel.`) }
+  if (o.blob && res.ok) return (await res.blob()) as T
   const text = await res.text(); const data = text ? JSON.parse(text) : undefined
   if (!res.ok) throw new HttpError(res.status, data?.code ?? 'ERROR', data?.message ?? res.statusText, data?.details, data?.request_id)
   return data as T

@@ -29,6 +29,7 @@ export const studioApi = {
   cancel: (id: string) => post<C.Execution>(`/executions/${id}/cancel`),
   createExport: (execution_id: string, include_data = false, approval_id?: string) => post<{ export_id: string }>('/exports', { execution_id, include_data, approval_id }),
   exportManifest: (id: string) => get<C.ExportManifest>(`/exports/${id}`),
+  exportBundle: (id: string) => api<Blob>('GET', `/exports/${id}/bundle`, { blob: true }),
   promote: (model_version_id: string, alias: 'staging' | 'production', approval_id: string) => post<C.PromotionRecord>('/registry/promotions', { model_version_id, alias, approval_id }),
   promotions: (project_id: string, model_name?: string) => get<C.PromotionRecord[]>('/registry/promotions', { project_id, model_name }),
 }

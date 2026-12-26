@@ -1,19 +1,23 @@
 import { useParams, Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download } from 'lucide-react'
 import { studioApi } from '@/api/studio'
 import { Button, Card, ErrorBanner, JobProgress, Note, PageHeader, Spinner, StatusBadge, Table } from '@/components/ui'
 
+const save = (content: Blob, name: string) => { const url = URL.createObjectURL(content); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url) }
+
 export function ExportPage() {
   const { exportId } = useParams()
   const q = useQuery({ queryKey: ['export', exportId], queryFn: () => studioApi.exportManifest(exportId!), refetchInterval: (s) => (s.state.data?.status === 'running' || s.state.data?.status === 'queued' ? 800 : false) })
+  const zip = useMutation({ mutationFn: () => studioApi.exportBundle(exportId!), onSuccess: (b) => save(b, `${exportId}.zip`) })
   if (q.isLoading) return <Spinner shape="detail" />
   if (!q.data) return <ErrorBanner error={q.error} />
   const m = q.data; const ready = m.status === 'succeeded'
-  const download = () => { const url = URL.createObjectURL(new Blob([JSON.stringify(m, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = `${m.export_id}-manifest.json`; a.click(); URL.revokeObjectURL(url) }
+  const download = () => save(new Blob([JSON.stringify(m, null, 2)], { type: 'application/json' }), `${m.export_id}-manifest.json`)
   return (
     <>
-      <PageHeader title={`Export ${m.export_id}`} subtitle={<>Exécution <Link className="text-brand-700 hover:underline" to={`/studio/executions/${m.execution_id}`}>{m.execution_id}</Link> · content_hash {m.content_hash}</>} actions={<Button onClick={download} disabled={!ready}><Download className="h-4 w-4" />Télécharger le manifeste</Button>} />
+      <PageHeader title={`Export ${m.export_id}`} subtitle={<>Exécution <Link className="text-brand-700 hover:underline" to={`/studio/executions/${m.execution_id}`}>{m.execution_id}</Link> · content_hash {m.content_hash}</>} actions={<><Button variant="secondary" onClick={download} disabled={!ready}><Download className="h-4 w-4" />Télécharger le manifeste</Button><Button onClick={() => zip.mutate()} loading={zip.isPending} disabled={!ready}><Download className="h-4 w-4" />Télécharger le bundle (.zip)</Button></>} />
+      <ErrorBanner error={zip.error} />
       {!ready ? <Card><div className="flex items-center gap-3"><StatusBadge status={m.status} /><JobProgress value={0.6} /><span className="text-sm text-slate-500">Génération du bundle…</span></div></Card> : <div className="space-y-4">
         <Card title="Bundle"><p className="font-mono text-sm">{m.bundle_uri}</p><p className="mt-1 text-xs text-slate-500">Intégrité : <code>{m.integrity}</code></p></Card>
         <div className="grid gap-4 md:grid-cols-2">

@@ -223,6 +223,7 @@ export function registerStudio() {
     sleep(1500).then(() => { m.status = 'succeeded'; m.bundle_uri = `s3://exports/${m.export_id}.zip` })
     return { export_id: m.export_id }
   }, { status: 202 })
+  route('GET', '/exports/{export_id}/bundle', () => { throw new ApiErr(501, 'MOCK', 'Le bundle zip est construit par E4 : indisponible en mode simulé.') })
   route('GET', '/exports/{export_id}', ({ params }) => clone(db.exports.find((x) => x.export_id === params.export_id) ?? (() => { throw notFound('Export', params.export_id) })()))
 
   route('POST', '/registry/promotions', async ({ body }) => {
