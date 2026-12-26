@@ -25,6 +25,7 @@ from .llm import LLMBudgetExceeded, LLMCancelled, LLMClient, LLMOutputInvalid, U
 from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, format_stat_test_fallback,
                               grounded_hyperparam_numbers, normalize_model_name, stat_tests_in,
                               ungrounded_hyperparams, ungrounded_models, ungrounded_stat_tests)
+from .metric_check import mislabeled
 from .tools import Registry, ToolContext, dispatch
 from .tools.workflow_tools import _IMPROVE
 
@@ -261,6 +262,7 @@ class TurnResult:
     refused: bool = False
     refused_operation: Optional[str] = None
     fallback_used: bool = False
+    mislabeled_metrics: List[str] = field(default_factory=list)
     false_action_claim: bool = False   # the model claimed an edit that failed (caught and replaced)
     hallucinated_numbers: List[str] = field(default_factory=list)
     hallucinated_ids: List[str] = field(default_factory=list)
@@ -474,6 +476,18 @@ class Agent:
                     continue
                 if bad:   # still ungrounded after the repairs: never shown, replaced by verified facts
                     res.hallucinated_numbers = bad
+                    self._fallback(res)
+                    break
+                # a score must be named after the metric it belongs to ("0.75 pour la précision" when it is the balanced accuracy)
+                wrong_names = mislabeled(answer, tool_payloads)
+                if wrong_names and grounding_repairs < self.limits.max_repairs:
+                    grounding_repairs += 1
+                    msgs.append({"role": "user", "content": "Ces scores sont attribués à la mauvaise métrique : "
+                                                            + " ; ".join(wrong_names) + ". Reprends le libellé français "
+                                                            "donné avec chaque score dans les résultats d'outil."})
+                    continue
+                if wrong_names:   # still mislabeled after the repairs: never shown, replaced by verified facts
+                    res.mislabeled_metrics = wrong_names
                     self._fallback(res)
                     break
                 # IDs must come from a tool result (this turn), the conversation, or the page context.

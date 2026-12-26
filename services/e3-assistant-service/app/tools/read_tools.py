@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..clients import ServiceError
 from ..contracts import contracts
+from ..metric_check import labeled
 from .registry import Registry, Tool, ToolContext, ToolDenied, ToolResult
 
 TaskName = Literal[tuple(contracts.TASKS)]  # type: ignore[valid-type]
@@ -201,7 +202,7 @@ def run_view(r: Dict[str, Any]) -> Dict[str, Any]:
     """One E2 run as the model sees it: validation and test scores apart, with the computed notes."""
     basis, score = run_score(r)
     return {"run_id": r["id"], "model_id": r.get("model_id"), "primary_metric": r.get("primary_metric"),
-            "validation_metrics": r.get("metrics"), "test_metrics": r.get("test_metrics"),
+            "validation_metrics": labeled(r.get("metrics")), "test_metrics": labeled(r.get("test_metrics")),
             "test_evaluated": bool(r.get("test_metrics")), "score": score, "score_on": basis, "notes": run_notes(r)}
 
 

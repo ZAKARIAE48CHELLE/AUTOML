@@ -20,7 +20,8 @@ def test_imperfect_run_is_never_called_perfect():
 
 def test_test_scores_are_given_apart_from_validation_scores():
     v = run_view(LR_D3EA)
-    assert v["validation_metrics"] == CV_PERFECT and v["test_metrics"]["f1_macro"] == 0.8095
+    assert v["validation_metrics"]["balanced_accuracy (Exactitude équilibrée)"] == 1.0 and len(v["validation_metrics"]) == len(CV_PERFECT)
+    assert v["test_metrics"]["f1_macro (F1 (Macro))"] == 0.8095
     assert v["score"] == 0.8095 and v["score_on"] == "test" and v["test_evaluated"]
     notes = " ".join(v["notes"])
     assert "chute de 1.0 (validation croisée) à 0.8095 (test)" in notes
