@@ -563,6 +563,16 @@ class Agent:
         except (LLMOutputInvalid, LLMBudgetExceeded) as e:
             res.error = {"code": e.code, "message": str(e)}
             self._fallback(res)
+        if not res.refused and self._auto_todo(ctx, user_text, res) == "propose_auto_plan (ou derive_tuning_version)":
+            # live, 2 of 5: an Auto improve turn read until the end and never made the plan. It is only a draft that the
+            # user still approves, so the server makes it: the tuning of the user's run, else a portfolio plan.
+            for name, args in (("derive_tuning_version", {}), ("propose_auto_plan", {"task": "classification"})):
+                inv = dispatch(self.registry, name, args, ctx)
+                res.invocations.append({k: inv.get(k) for k in ("id", "name", "args", "operation_class", "authorization",
+                                                                 "outcome", "error", "latency_ms", "refs", "data")})
+                self._absorb(inv, ctx, res)
+                if inv["outcome"] == "ok":
+                    break
         if res.fallback_used and (err := self._failed_edit(res)) and for_user(err) not in res.answer:
             res.answer = user_question(err) + "\n\n" + res.answer   # the question for the user must survive the fallback
         res.usage = usage.summary()

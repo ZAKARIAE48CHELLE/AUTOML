@@ -353,3 +353,15 @@ def test_a_launch_request_still_launches_after_reads_used_the_budget(env):
     assert r.invocations[-1]["name"] == "request_execution" and r.invocations[-1]["data"].get("execution_id")
     capped = [m["content"] for m in llm.requests[-1].messages if m["content"].startswith("Plafond")]
     assert capped and "request_execution" in capped[0]
+
+
+def test_an_improve_turn_that_never_calls_the_plan_still_ends_with_one(env):
+    """Live, 2 of 5: 'Améliore mon modèle, son score f1_macro est trop faible.' read 5 times, never called the plan
+    tool despite the nudges, and ended on a list of facts. The plan is a draft only: the server makes it."""
+    reg, ctx, e4, _ = env
+    plan(env)                                   # the user's workflow (target churn), never run
+    new_turn(ctx)
+    facts = {"action": "answer", "answer": "Voici les informations du projet."}
+    r = Agent(FakeLLM([facts] * 4), reg).run("Améliore mon modèle, son score f1_macro est trop faible.", ctx)
+    made = [i for i in r.invocations if i["name"] in ("derive_tuning_version", "propose_auto_plan") and i["outcome"] == "ok"]
+    assert made and made[-1]["data"]["workflow_id"] in r.answer and not e4.executions   # a draft, named, nothing ran
