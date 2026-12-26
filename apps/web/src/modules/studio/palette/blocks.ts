@@ -163,10 +163,14 @@ export function changeTask(spec: WorkflowSpec, task: Task, columns: DatasetColum
   return { spec: { ...spec, nodes, metadata: { ...spec.metadata, task, target, objective: { primary_metric: metric, direction: metricDirection(metric) }, task_options: options } }, changes }
 }
 
-/** Étapes du parcours guidé et leur état dans le pipeline courant. */
-export function checklist(spec: WorkflowSpec): { type: string; label: string; done: boolean }[] {
+/** Étapes du parcours guidé : bloc présent (`done`) et champs obligatoires encore vides (`empty`). */
+export function checklist(spec: WorkflowSpec): { type: string; label: string; done: boolean; empty: boolean }[] {
+  const roles = pipelineType(spec.metadata.task).roles.filter((r) => r.required).map((r) => r.role as string)
+  const required = (n: WorkflowNode) => [...(NODE_TYPE_BY_ID[n.type]?.params_schema.required ?? []), ...(n.type === 'data.split' ? roles : [])]
+  const incomplete = (n: WorkflowNode) => required(n).some((k) => n.params[k] === undefined || n.params[k] === null || n.params[k] === '')
+  const same: Record<string, string[]> = { 'train.model': ['train.model', 'train.tune'] }
   const has = (t: string) => spec.nodes.some((n) => n.type === t)
-  return [
+  const steps = [
     { type: 'data.dataset', label: 'Dataset', done: has('data.dataset') },
     { type: 'data.split', label: 'Découpage', done: has('data.split') },
     { type: 'data.preprocess', label: 'Prétraitement', done: spec.nodes.some((n) => n.type === 'data.preprocess' && (n.params.steps ?? []).length > 0) },
@@ -175,4 +179,5 @@ export function checklist(spec: WorkflowSpec): { type: string; label: string; do
     { type: 'eval.final_test', label: 'Test final', done: has('eval.final_test') },
     { type: 'model.register', label: 'Enregistrement', done: has('model.register') },
   ]
+  return steps.map((s) => ({ ...s, empty: spec.nodes.some((n) => (same[s.type] ?? [s.type]).includes(n.type) && incomplete(n)) }))
 }

@@ -74,7 +74,7 @@ export function NodePalette({ spec, mode, columns, models, onAdd, onTask, onOpti
     ]
   }, [task, models]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const steps = checklist(spec); const done = steps.filter((s) => s.done).length
+  const steps = checklist(spec); const done = steps.filter((s) => s.done && !s.empty).length; const toFill = steps.filter((s) => s.empty)
   const next = mode === 'guided' ? steps.find((s) => !s.done) : undefined
   const suggestedKey = next && (next.type === 'data.preprocess' ? `step:${pt.template.steps[0]?.type}` : next.type === 'train.model' ? groups.find((g) => g.title === 'Modèles')?.tiles.find((t) => !t.locked)?.key : next.type)
   const filter = q.trim().toLowerCase()
@@ -101,8 +101,9 @@ export function NodePalette({ spec, mode, columns, models, onAdd, onTask, onOpti
         <section aria-label="Progression du pipeline" data-auto-target="studio.progress">
           <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-600"><span>Pipeline complet ?</span><span>{done}/{steps.length}</span></div>
           <div className="h-1.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full transition-all duration-500" style={{ width: `${(done / steps.length) * 100}%`, background: pt.color }} /></div>
-          <ul className="mt-2 flex flex-wrap gap-1">{steps.map((s) => <li key={s.type} className={clsx('flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px]', s.done ? 'bg-green-100 text-green-800' : s === next ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')}>{s.done && <Check className="h-2.5 w-2.5" />}{s.label}</li>)}</ul>
+          <ul className="mt-2 flex flex-wrap gap-1">{steps.map((s) => <li key={s.type} className={clsx('flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px]', s.done && !s.empty ? 'bg-green-100 text-green-800' : s.empty || s === next ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500')}>{s.done && !s.empty && <Check className="h-2.5 w-2.5" />}{s.label}</li>)}</ul>
           {next && <p className="mt-1.5 text-[11px] text-slate-500">Étape suivante : <b>{next.label}</b> — le bloc qui brille ci-dessous se branche tout seul.</p>}
+          {toFill.length > 0 && <p className="mt-1.5 text-[11px] text-amber-700">Champs obligatoires à remplir : <b>{toFill.map((s) => s.label).join(', ')}</b> (cliquez le bloc sur le canevas).</p>}
         </section>)}
 
       {mode === 'expert' && (
