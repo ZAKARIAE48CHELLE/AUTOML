@@ -78,7 +78,7 @@ export function ModelCatalog() {
               placeholder="Rechercher par nom, famille ou dépendance (ex: XGBoost, LightGBM, Arbres)..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="input pl-9 text-sm"
+              className="input !pl-9 text-sm"
             />
             {search && (
               <button
