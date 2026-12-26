@@ -791,9 +791,9 @@ def create_split(req: SplitCreate, db: Session = Depends(get_db)):
         if col and col not in cols:
             raise api_error(400, "SPLIT_INVALID", f"Colonne {role} absente du dataset : {col}")
     if spec.strategy == "group" and (not spec.group_column or spec.group_column not in cols):
-        raise api_error(400, "SPLIT_INVALID", "La stratégie « group » exige une group_column existante.")
+        raise api_error(400, "SPLIT_INVALID", "La stratégie « group » demande une colonne de groupe présente dans le dataset.")
     if spec.strategy == "time" and (not spec.time_column or spec.time_column not in cols):
-        raise api_error(400, "SPLIT_INVALID", "La stratégie « time » exige une time_column existante.")
+        raise api_error(400, "SPLIT_INVALID", "La stratégie « time » demande une colonne temporelle présente dans le dataset.")
     spec_dict = spec.model_dump(exclude_none=True)
     path = file_of(v)
     if path is not None:  # real partitions of the whole file

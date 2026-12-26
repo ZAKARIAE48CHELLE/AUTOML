@@ -3,7 +3,7 @@ import { validationToast } from '@/components/Feedback'
 import { useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { PreprocessStep, SplitSpec, ValidationReport, Task } from '@contracts/src'
-import { ADMIN, NODE_TYPE_BY_ID, validateSchema } from '@contracts/src'
+import { ADMIN, NODE_TYPE_BY_ID, pipelineType, validateSchema } from '@contracts/src'
 import { Formula } from '@/components/Formula'
 import { dataApi, isProfile } from '@/api/data'
 import { Button, Card, EmptyState, ErrorBanner, JobProgress, Metric, Note, PageHeader, Spinner, StatusBadge, Table, Tabs } from '@/components/ui'
@@ -14,6 +14,7 @@ import { Histogram } from '@/components/charts'
 import { EvidenceList } from '@/components/Evidence'
 import { fmtDate, fmtNum, pct, shortId } from '@/lib/format'
 import { RowActions } from '@/components/RowActions'
+import { splitFormSchema } from './splitForm'
 import { mergeTests, showValue } from './testsCatalog'
 import { StatTestRunner } from './StatTestRunner'
 
@@ -113,7 +114,7 @@ const SPLIT_TASK_OPTIONS = [
 
 function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: string; dtype: string; nullable: boolean }[] }) {
   const qc = useQueryClient(); const nt = NODE_TYPE_BY_ID['data.split']
-  const [taskType, setTaskType] = useState<string>('classification')
+  const [taskType, setTaskType] = useState<Task>('classification')
   const [spec, setSpec] = useState<Record<string, any>>({ strategy: 'stratified', test_ratio: 0.2, cv_folds: 5, seed: 42, target: schema[schema.length - 1].name })
   const q = useQuery({ queryKey: ['splits', versionId], queryFn: () => dataApi.splits(versionId) })
 
@@ -135,7 +136,12 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
   const change = (v: Record<string, any>) =>
     setSpec(v.cv_folds === 1 && spec.cv_folds !== 1 ? { val_ratio: nt.params_schema.properties!.val_ratio.default, ...v } : v)
   // Même règle que les messages du formulaire : une valeur hors bornes (ex. part de test 0,9) bloque l'envoi.
-  const invalid = validateSchema(buildPayload(), nt.params_schema).length > 0
+  const formSchema = splitFormSchema(taskType, spec.strategy)
+  const invalid = validateSchema(buildPayload(), formSchema).length > 0
+  const changeTask = (t: Task) => {
+    const pt = pipelineType(t); setTaskType(t)
+    if (!pt.split_strategies.includes(spec.strategy)) setSpec({ ...spec, strategy: pt.default_split })
+  }
 
   const create = useMutation({
     meta: {
@@ -157,11 +163,11 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
         <ErrorBanner error={create.error} />
         <div className="mb-3">
           <label className="label" htmlFor="split-task-type">Type de tâche</label>
-          <select id="split-task-type" className="input" value={taskType} onChange={(e) => setTaskType(e.target.value)}>
+          <select id="split-task-type" className="input" value={taskType} onChange={(e) => changeTask(e.target.value as Task)}>
             {SPLIT_TASK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </div>
-        <SchemaForm schema={nt.params_schema} value={spec} onChange={change} options={{ columns: cols }} hide={hiddenFields} />
+        <SchemaForm schema={formSchema} value={spec} onChange={change} options={{ columns: cols }} hide={hiddenFields} />
         <Button className="mt-4 w-full" disabled={invalid} onClick={() => create.mutate()} loading={create.isPending}>Créer le split</Button>
         {create.data && (
           <p className={`mt-2 text-xs ${create.data.already_exists ? 'text-blue-700' : 'text-green-700'}`}>
