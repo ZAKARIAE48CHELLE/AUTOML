@@ -26,6 +26,9 @@ export function pageRefs(pathname: string): string[] {
   return [wf, exec].filter((x): x is string => !!x)
 }
 
+/** Une réponse arrêtée par l'utilisateur n'est pas une erreur à afficher. */
+export const realError = (e: unknown) => ((e as Error | null)?.name === 'AbortError' ? null : e)
+
 export function ChatPanel({ compact }: { compact?: boolean }) {
   const { projectId, user } = useSession(); const qc = useQueryClient(); const end = useRef<HTMLDivElement>(null)
   const email = user?.email
@@ -49,7 +52,6 @@ export function ChatPanel({ compact }: { compact?: boolean }) {
   // Stop: the server interrupts generation and saves nothing; the typed message stays in the input.
   const turn = useRef<{ id: string; ctrl: AbortController } | null>(null)
   const [stopped, setStopped] = useState(false)
-  useEffect(() => setStopped(false), [projectId, conv]) // le message ne concerne que la question arrêtée
   const send = useMutation({
     mutationFn: (m: string) => {
       const t = { id: `turn_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, ctrl: new AbortController() }
@@ -69,7 +71,9 @@ export function ChatPanel({ compact }: { compact?: boolean }) {
     assistantApi.cancelTurn(t.id).catch(() => undefined)
     t.ctrl.abort(); setStopped(true)
   }
-  const sendError = stopped ? null : send.error
+  const sendError = realError(send.error)
+  // Autre conversation : le message arrêté (gardé dans le champ), son avis et l'erreur d'envoi restent avec l'ancienne.
+  useEffect(() => { if (stopped) { setStopped(false); setText('') } if (!send.isPending) send.reset() }, [projectId, conv]) // eslint-disable-line react-hooks/exhaustive-deps
   const rename = useMutation({ mutationFn: ({ id, title }: { id: string; title: string }) => assistantApi.renameConversation(id, email!, title), onSuccess: () => refresh() })
   const remove = useMutation({ mutationFn: (id: string) => assistantApi.deleteConversation(id, email!), onSuccess: (_, id) => { if (id === active) setConv(null); refresh() } })
   const sidebarKey = `ais.chat.sidebar.${compact ? 'compact' : 'page'}`
