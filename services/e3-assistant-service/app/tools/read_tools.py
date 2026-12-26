@@ -6,6 +6,7 @@ Project scoping: every resource is checked against the caller's project before b
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -226,15 +227,35 @@ def run_summary(r: Dict[str, Any]) -> str:
     return f"{r.get('model_id')} ({r['id']}) : {m} {score} {where}"
 
 
+def _run_targets(ctx: ToolContext) -> Dict[str, str]:
+    """execution_id -> target of the workflow that ran it (E2 runs do not carry the target)."""
+    out: Dict[str, str] = {}
+    for w in ctx.clients.list_workflows(ctx.project_id):
+        try:
+            t = ((resolve_workflow(w["id"], ctx)["version"].get("spec") or {}).get("metadata") or {}).get("target")
+            if t:
+                out.update({x["id"]: t for x in ctx.clients.list_executions(w["id"])})
+        except Exception:   # noqa: BLE001 - a workflow we cannot read only loses its scoping
+            continue
+    return out
+
+
 def list_experiments(_: NoArgs, ctx: ToolContext) -> ToolResult:
     runs = [r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id]
-    best = pick_best(runs)
+    text = (ctx.user_text or "").lower()
+    targets = _run_targets(ctx) if text and runs else {}
+    named = {t for t in targets.values() if re.search(rf"(?<!\w){re.escape(t.lower())}(?!\w)", text)}
+    pool = [r for r in runs if targets.get(r.get("execution_id")) in named] or runs
+    # scores of different metrics (tasks, datasets) are never ranked together: the latest run's metric decides
+    metric = max(pool, key=lambda r: r.get("created_at") or "").get("primary_metric") if pool else None
+    best = pick_best([r for r in pool if r.get("primary_metric") == metric])
     tested = [r for r in runs if r.get("test_metrics")]
     # the agent cuts a tool result at 6000 characters: the computed answer comes first, then one short line per run
-    data = {"project_id": ctx.project_id, "best_run_id": best["id"] if best else None,
+    data = {"project_id": ctx.project_id, "target": ", ".join(sorted(named)) or None, "best_run_id": best["id"] if best else None,
             "best_run": run_view(best) if best else None,
             "best_run_rule": "Les runs évalués sur le jeu de test passent avant ceux qui n'ont qu'une validation croisée ; "
-                             "ensuite la métrique principale.",
+                             "ensuite la métrique principale. Seuls les runs de la cible demandée (champ target) et de la même métrique "
+                             "principale sont comparés.",
             "n_runs": len(runs), "n_test_evaluated": len(tested),
             "test_evaluated_runs": [run_summary(r) for r in tested],
             "runs": [run_summary(r) for r in runs]}

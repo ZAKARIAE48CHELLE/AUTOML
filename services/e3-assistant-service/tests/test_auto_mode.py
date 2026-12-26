@@ -259,6 +259,25 @@ def test_best_run_never_compares_runs_of_another_dataset_or_metric(env, monkeypa
     assert best_run(ctx)["id"] == "run_other"
 
 
+def test_best_run_of_the_project_for_a_named_target_skips_runs_of_other_targets(env, monkeypatch):
+    """Browser retest on 91c0f4a: "Quel est le meilleur run du projet pour prédire churn ?" named an anomaly model
+    trained on another file, because list_experiments ranked every run of the project together."""
+    import fakes
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]                                    # target churn
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    exec_id = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)["data"]["execution_id"]
+    churn = {**fakes.RUNS[0], "id": "run_churn", "execution_id": exec_id, "split_id": "s1", "primary_metric": "f1",
+             "metrics": {"f1": 0.7}, "created_at": "2026-12-26T10:00:00"}
+    other = {**fakes.RUNS[0], "id": "run_anomaly", "execution_id": "exec_elsewhere", "split_id": "s2", "primary_metric": "f1",
+             "metrics": {"f1": 0.99}, "created_at": "2026-12-26T11:00:00"}
+    monkeypatch.setattr(fakes, "RUNS", [churn, other])
+    new_turn(ctx)
+    ctx.user_text = "Quel est le meilleur run du projet pour prédire churn ?"
+    out = dispatch(reg, "list_experiments", {}, ctx)["data"]
+    assert out["best_run_id"] == "run_churn" and out["target"] == "churn"
+
+
 def test_derive_without_ids_tunes_the_users_run_not_the_latest_draft(env, monkeypatch):
     """Browser test: derive_tuning_version read the latest workflow (a fresh draft) and said 'Aucune exécution terminée'."""
     import fakes
