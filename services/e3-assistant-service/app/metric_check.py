@@ -50,6 +50,46 @@ def metric_values(payloads: Iterable[Any]) -> Dict[str, Set[float]]:
     return out
 
 
+_SENTENCE_RX = re.compile(r"\n|(?<!\d)[.!?;]|[.!?;](?!\d)")
+_TEST_RX = re.compile(r"\btest", re.IGNORECASE)
+_VALIDATION_RX = re.compile(r"validation|crois|\bcv\b", re.IGNORECASE)
+
+
+def split_values(payloads: Iterable[Any]) -> Dict[str, Set[float]]:
+    """Scores by split: {"test": ..., "validation": ...} from the test_metrics / validation_metrics (or metrics) blocks."""
+    out: Dict[str, Set[float]] = {"test": set(), "validation": set()}
+
+    def walk(x: Any) -> None:
+        if isinstance(x, dict):
+            for k, v in x.items():
+                split = "test" if k == "test_metrics" else "validation" if k in ("validation_metrics", "metrics") else None
+                if split and isinstance(v, dict):
+                    out[split] |= {float(n) for n in v.values() if isinstance(n, (int, float)) and not isinstance(n, bool)}
+                else:
+                    walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    for p in payloads:
+        walk(p)
+    return out
+
+
+def wrong_split(answer: str, payloads: Iterable[Any]) -> List[str]:
+    """A number in a sentence about the test (and not about validation) that is only ever a validation score."""
+    vals = split_values(payloads)
+    near = lambda v, ks: any(abs(v - k) < 5e-4 for k in ks)   # noqa: E731
+    problems = []
+    for sentence in _SENTENCE_RX.split(answer):
+        if not _TEST_RX.search(sentence) or _VALIDATION_RX.search(sentence):
+            continue
+        for num in _NUM_RX.finditer(sentence):
+            v = float(num.group(0).replace(",", "."))
+            if near(v, vals["validation"]) and not near(v, vals["test"]):
+                problems.append(f"{num.group(0)} n'est pas un score de test : c'est un score de validation croisée")
+    return problems
+
+
 def mislabeled(answer: str, payloads: Iterable[Any]) -> List[str]:
     """Each "number named as metric X" where X never takes that value in the tool results, as a short French note
     naming the metric(s) that do have it."""
@@ -73,4 +113,4 @@ def mislabeled(answer: str, payloads: Iterable[Any]) -> List[str]:
             continue   # a metric the tools never scored, a number from elsewhere: left to the ungrounded-number check
         problems.append(f"{num.group(0)} n'est pas {label(metric)} ({metric})"
                         + (f" : c'est {' ou '.join(f'{label(m)} ({m})' for m in real)}" if real else ""))
-    return list(dict.fromkeys(problems))
+    return list(dict.fromkeys(problems + wrong_split(answer, payloads)))

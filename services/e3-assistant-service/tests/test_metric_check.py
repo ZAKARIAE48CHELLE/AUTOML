@@ -44,3 +44,17 @@ def test_agent_asks_for_a_fix_then_falls_back_rather_than_show_a_wrong_name():
     r = Agent(FakeLLM([{"action": "call_tool", "tool": "get_experiment", "args": {"run_id": "run_rf_01"}}, wrong, wrong, wrong]),
               build_registry()).run("Explique", ctx)
     assert r.fallback_used and "précision de 0.842" not in r.answer and r.mislabeled_metrics
+
+
+def test_a_validation_score_called_a_test_score_is_caught():
+    """Browser retest on 91c0f4a, exec_b0dcacc6: Random Forest's validation F1 0.8582 given as a test score (it has none)."""
+    rf = {"run_id": "run_5bf19e6f", "model_id": "random_forest", "validation_metrics": labeled({"f1": 0.8582, "accuracy": 0.8718}),
+          "test_metrics": None}
+    ada = {"run_id": "run_efdb4eff", "model_id": "adaboost", "validation_metrics": labeled({"f1": 0.8649, "accuracy": 0.8718}),
+           "test_metrics": labeled({"f1": 0.9343, "accuracy": 0.9375})}
+    payload = [{"runs": [rf, ada]}]
+    assert mislabeled("Random Forest obtient un F1 de 0.8582 sur le jeu de test.", payload) == [
+        "0.8582 n'est pas un score de test : c'est un score de validation croisée"]
+    ok = ("AdaBoost obtient un F1 de 0.9343 sur le test. Random Forest : F1 de 0.8582 en validation croisée.\n"
+          "En validation croisée F1 0.8649 contre 0.9343 sur le test.")
+    assert mislabeled(ok, payload) == []
