@@ -3,6 +3,7 @@ import logging
 import os
 from pathlib import Path
 import platform
+from importlib.metadata import PackageNotFoundError, version
 import uuid
 from typing import Any, Dict, List, Optional
 import joblib
@@ -22,12 +23,10 @@ logger = logging.getLogger(__name__)
 def get_current_environment() -> List[str]:
     """Captures the runtime environment packages for reproducibility."""
     env = [f"python=={platform.python_version()}"]
-    for pkg in ["scikit-learn", "xgboost", "optuna", "mlflow", "joblib"]:
-        try:
-            mod = __import__(pkg)
-            ver = getattr(mod, "__version__", "unknown")
-            env.append(f"{pkg}=={ver}")
-        except ImportError:
+    for pkg in ["scikit-learn", "xgboost", "lightgbm", "catboost", "optuna", "mlflow", "joblib"]:
+        try:  # by package name: scikit-learn is imported as sklearn, so importing it by this name never found it
+            env.append(f"{pkg}=={version(pkg)}")
+        except PackageNotFoundError:
             pass
     return env
 
