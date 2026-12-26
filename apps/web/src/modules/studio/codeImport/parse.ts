@@ -175,6 +175,12 @@ export function parseCode(text: string): ParseResult {
     const reg = t.match(/registered_model_name\s*=\s*['"]([^'"]+)['"]/) ?? t.match(/(?:joblib|pickle)\.dump\([^,]+,\s*(?:open\()?\s*['"]([^'"]+?)(?:\.(?:pkl|joblib))?['"]/)
     if (reg) push(st, 'register', `Enregistrement : ${reg[1]}`, { name: reg[1].replace(/[^\w-]+/g, '-') })
   }
+  // X = df.drop(columns=["churn"]) ; y = df["churn"] sépare la cible des variables : ce n'est pas une colonne à exclure du dataset.
+  const targets = new Set(findings.filter((f) => f.kind === 'target').map((f) => f.data.column as string))
+  for (const f of findings.filter((x) => x.data.type === 'drop_columns')) {
+    f.data.columns = (f.data.columns as string[]).filter((c) => !targets.has(c))
+    if (!f.data.columns.length) findings.splice(findings.indexOf(f), 1)
+  }
   const { task, reason } = detectTask(findings, code)
   const seen = new Set<string>()
   return { code, task, taskReason: reason, findings: findings.filter((x) => { const k = `${x.line}|${x.kind}|${x.label}`; if (seen.has(k)) return false; seen.add(k); return true }) }

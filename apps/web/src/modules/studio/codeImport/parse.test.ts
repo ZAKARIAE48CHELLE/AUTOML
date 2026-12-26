@@ -43,6 +43,14 @@ describe('code → pipeline', () => {
     expect(r.findings.some((f) => f.kind === 'unsupported')).toBe(true)
   })
 
+  it('la cible retirée de X n’est pas une colonne à exclure', () => {
+    const dropped = (code: string) => parseCode(code).findings.filter((f) => f.data.type === 'drop_columns').map((f) => f.data.columns)
+    expect(dropped('X = df.drop(columns=["churn"])\ny = df["churn"]')).toEqual([])
+    expect(dropped('y = df["churn"]\nX = df.drop(columns=["id", "churn"])')).toEqual([['id']])
+    expect(dropped('TARGET = "churn"\nX = df.drop(columns=[TARGET])')).toEqual([])
+    expect(dropped('df = df.drop(columns=["id"])')).toEqual([['id']])
+  })
+
   it('notebook .ipynb : seules les cellules de code sont lues', () => {
     const nb = JSON.stringify({ cells: [{ cell_type: 'markdown', source: ['# titre'] }, { cell_type: 'code', source: ['from sklearn.cluster import KMeans\n', 'km = KMeans(n_clusters=3)'] }] })
     expect(sourceOf(nb)).toContain('KMeans(n_clusters=3)')
