@@ -20,7 +20,7 @@ from .. import workflow_builder as wb
 from ..clients import ServiceError
 from ..contracts import contracts
 from ..policy import policy
-from .read_tools import ev, pick_best, resolve_workflow, run_view
+from .read_tools import ev, pick_best, resolve_dsv, resolve_workflow, run_view
 from .registry import Registry, Tool, ToolContext, ToolDenied, ToolResult
 from .workflow_tools import CreateWorkflowArgs, MetricId, TaskName, _saved, create_workflow, user_tuning
 
@@ -110,18 +110,24 @@ def _inherited(ctx: ToolContext, run: Optional[Dict[str, Any]]) -> Dict[str, Any
 
 def propose_auto_plan(a: AutoPlanArgs, ctx: ToolContext) -> ToolResult:
     run = best_run(ctx)
-    inh = {} if a.target and a.dataset_version_id else _inherited(ctx, run)
-    task = inh.get("task") or a.task
+    inh = _inherited(ctx, run)
+    dsv = a.dataset_version_id or inh.get("dataset_version_id")
+    cols = {c["name"] for c in resolve_dsv(dsv, ctx).get("schema") or []}
+    given = a.target if a.target in cols or not cols else None   # "f1_macro" is a metric, not a choice of target
+    # the user confirmed the inherited target when their workflow was built; another column must still be asked
+    confirmed = bool(inh.get("target")) and dsv == inh.get("dataset_version_id") and given in (None, inh["target"])
+    task = inh.get("task") or a.task if confirmed else a.task
     models = portfolio(task, ctx.clients.model_catalog(task))
     if run and run.get("model_id") in {m["id"] for m in ctx.clients.model_catalog(task) if not m.get("disabled")}:
         models = list(dict.fromkeys([run["model_id"], *models]))[:policy.AUTO_PORTFOLIO_SIZE]   # the best model stays in
     if len(models) < 2:
         raise wb.BuildError(f"Pas assez de modèles disponibles pour un portefeuille ({', '.join(models) or 'aucun'}).")
-    target = a.target or inh.get("target")
-    res = create_workflow(CreateWorkflowArgs(task=task, dataset_version_id=a.dataset_version_id or inh.get("dataset_version_id"),
-                                             target=target, primary_metric=a.primary_metric or inh.get("primary_metric"),
+    target = given or inh.get("target")
+    res = create_workflow(CreateWorkflowArgs(task=task, dataset_version_id=dsv,
+                                             target=target, primary_metric=(inh.get("primary_metric") or a.primary_metric) if confirmed
+                                             else a.primary_metric or inh.get("primary_metric"),
                                              models=models), ctx, with_register=False,
-                          confirmed_target=bool(inh.get("target")) and not a.target)
+                          confirmed_target=confirmed)
     if run:
         res.data["best_run"] = run_view(run)
     budget = plan_budget(len(models))

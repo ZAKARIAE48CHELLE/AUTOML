@@ -290,3 +290,20 @@ def test_a_tuning_version_made_this_turn_is_always_in_the_reply(env):
               reg).run("Améliore mon modèle.", ctx)
     v = r.invocations[0]["data"]
     assert r.fallback_used and v["version_id"] in r.answer and v["change"] in r.answer
+
+
+def test_improve_keeps_the_inherited_target_when_the_model_fills_it_in(env):
+    """Browser retest on 91c0f4a: the model passed the inherited target (or the metric) itself, and the plan asked
+    for the target again ("Vous n'avez pas indiqué la cible « f1_macro »")."""
+    reg, ctx, e4, _ = env
+    plan(env)                                   # the user's workflow: target churn, confirmed when it was built
+    new_turn(ctx)
+    ctx.user_text = ctx.user_message = "Améliore mon modèle, son score f1_macro est trop faible."
+    for given in ({"target": "churn", "dataset_version_id": DSV}, {"target": "f1_macro", "dataset_version_id": DSV},
+                  {"target": "valeur_cible", "primary_metric": "accuracy"}, {}):
+        inv = dispatch(reg, "propose_auto_plan", {"task": "classification", **given}, ctx)
+        assert inv["outcome"] == "ok", (given, inv.get("error"))
+        meta = e4.versions[inv["data"]["version_id"]]["spec"]["metadata"]
+        assert meta["target"] == "churn" and meta["objective"]["primary_metric"] == "f1_macro"   # the metric the user named
+    inv = dispatch(reg, "propose_auto_plan", {"task": "classification", "target": "contract"}, ctx)
+    assert inv["outcome"] == "invalid_args" and "contract" in inv["error"]["message"]   # another column: still asked
