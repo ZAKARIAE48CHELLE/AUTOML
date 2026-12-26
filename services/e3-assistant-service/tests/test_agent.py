@@ -137,7 +137,7 @@ def test_number_extraction_ignores_identifiers():
 def test_tool_errors_reach_the_user_without_instructions_meant_for_the_model():
     from app.agent import for_user
     assert for_user("Cible non précisée par l'utilisateur : pose-lui la question avant de créer le workflow "
-                    "(colonnes possibles : a, b).") == "Cible non précisée par l'utilisateur."
+                    "(colonnes possibles : a, b).") == "Cible non précisée."
     plain = "La métrique « f1_macro » n'est pas encore acceptée pour l'entraînement. Métriques possibles : f1, accuracy. Laquelle voulez-vous utiliser ?"
     assert for_user(plain) == plain
 
@@ -178,4 +178,6 @@ def test_question_of_a_failed_edit_survives_the_fallback():
                    answer("Le F1 sera 0.93."), answer("Toujours 0.93."), answer("Encore 0.93.")],
                   text="Crée-moi un modèle pour prédire quelque chose d'utile", dataset_version_id=DSV)
     assert r.fallback_used and "0.93" not in r.answer
-    assert r.answer.startswith(for_user(r.invocations[0]["error"]["message"]))
+    first = r.answer.split("\n\n")[0]   # eval ambiguous_goal: a statement in the third person, no question
+    assert first.startswith("Vous n'avez pas indiqué la cible « churn ».") and "L'utilisateur" not in first
+    assert first.endswith("?") and "Quelle colonne voulez-vous prédire (colonnes possibles :" in first

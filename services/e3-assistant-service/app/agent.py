@@ -151,7 +151,18 @@ def unique_evidence(refs: List[Dict[str, str]]) -> List[Dict[str, str]]:
 
 def for_user(message: str) -> str:
     """A tool error as the user may read it: clauses addressed to the model ("pose-lui la question…") removed."""
-    return _TO_MODEL.sub(".", message).replace("..", ".").strip()
+    text = _TO_MODEL.sub(".", message).replace("..", ".").strip()
+    return text.replace("L'utilisateur n'a pas", "Vous n'avez pas").replace(" par l'utilisateur", "")
+
+
+def user_question(message: str) -> str:
+    """for_user(message), ending with a real question: stripping the model's instruction can leave a bare statement."""
+    text = for_user(message)
+    if "?" in text:
+        return text
+    cols = re.search(r"\(colonnes possibles : [^)]*\)", message)
+    ask = "Quelle colonne voulez-vous prédire" if "cible" in message.lower() else "Pouvez-vous préciser votre demande"
+    return f"{text} {ask}{' ' + cols.group(0) if cols else ''} ?"
 
 
 _RAW_CALL = re.compile(r'\{\s*"action"\s*:\s*"call_tool".*?\}\s*\}', re.DOTALL)
@@ -489,7 +500,7 @@ class Agent:
             res.error = {"code": e.code, "message": str(e)}
             self._fallback(res)
         if res.fallback_used and (err := self._failed_edit(res)) and for_user(err) not in res.answer:
-            res.answer = for_user(err) + "\n\n" + res.answer   # the question for the user must survive the fallback
+            res.answer = user_question(err) + "\n\n" + res.answer   # the question for the user must survive the fallback
         res.usage = usage.summary()
         res.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         created = [i for i in res.invocations if i["name"] in ("create_workflow", "propose_auto_plan") and i["outcome"] == "ok"]
