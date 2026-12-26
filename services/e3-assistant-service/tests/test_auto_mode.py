@@ -307,3 +307,48 @@ def test_improve_keeps_the_inherited_target_when_the_model_fills_it_in(env):
         assert meta["target"] == "churn" and meta["objective"]["primary_metric"] == "f1_macro"   # the metric the user named
     inv = dispatch(reg, "propose_auto_plan", {"task": "classification", "target": "contract"}, ctx)
     assert inv["outcome"] == "invalid_args" and "contract" in inv["error"]["message"]   # another column: still asked
+
+
+def test_launch_after_approval_runs_the_approved_version_that_has_not_run(env):
+    """Browser retest on 91c0f4a: 'J'ai approuvé le plan, lance l'exécution' launched 0 of 2 times: the model passed
+    the version id as workflow_id (404), then built a new workflow whose target was the column named in « le plan »."""
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    new_turn(ctx)
+    dispatch(reg, "propose_auto_plan", {"task": "classification", "target": "churn"}, ctx)   # a newer draft, not approved
+    new_turn(ctx)
+    ctx.user_text = ctx.user_message = "J'ai approuvé le plan, lance l'exécution"
+    for args in ({"workflow_id": d["version_id"]}, {}):   # version id given as workflow id / no id at all
+        ctx.workflow_id = None
+        inv = dispatch(reg, "request_execution", args, ctx)
+        assert inv["outcome"] == "ok" and inv["data"].get("execution_id"), (args, inv.get("error"), inv.get("data"))
+        assert inv["data"]["version_id"] == d["version_id"]
+        if not args:
+            break
+        new_turn(ctx)
+        e4.executions.clear()   # the second form must find it again
+    new_turn(ctx)
+    again = dispatch(reg, "request_execution", {}, ctx)   # already run: nothing approved is left to launch
+    assert again["outcome"] != "ok" or not again["data"].get("execution_id")
+    built = dispatch(reg, "create_workflow", {"task": "classification"}, ctx)
+    assert built["outcome"] == "invalid_args" and "request_execution" in built["error"]["message"]
+
+
+def test_a_launch_request_still_launches_after_reads_used_the_budget(env):
+    """Browser retest: 'J'ai approuvé le plan, lance l'exécution' ended on a list of facts, with no launch."""
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    new_turn(ctx)
+    reads = [{"action": "call_tool", "tool": t, "args": a} for t, a in [
+        ("list_experiments", {}), ("list_workflows", {}), ("list_datasets", {}),
+        ("recommend_models", {"task_type": "classification"}), ("list_models", {})]]
+    llm = FakeLLM(reads + [{"action": "call_tool", "tool": "get_workflow", "args": {"workflow_id": d["workflow_id"]}},
+                           {"action": "answer", "answer": "Voici les informations du projet."},
+                           {"action": "call_tool", "tool": "request_execution", "args": {}},
+                           {"action": "answer", "answer": "Exécution acceptée par E4, suivez-la dans le Studio."}])
+    r = Agent(llm, reg).run("J'ai approuvé le plan, lance l'exécution", ctx)
+    assert r.invocations[-1]["name"] == "request_execution" and r.invocations[-1]["data"].get("execution_id")
+    capped = [m["content"] for m in llm.requests[-1].messages if m["content"].startswith("Plafond")]
+    assert capped and "request_execution" in capped[0]

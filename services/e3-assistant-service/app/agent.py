@@ -28,7 +28,7 @@ from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, fo
 from .metric_check import mislabeled
 from .wording import LANGUAGE_NOTE, is_english, is_french, plain_answer
 from .tools import Registry, ToolContext, dispatch
-from .tools.workflow_tools import _IMPROVE
+from .tools.workflow_tools import _IMPROVE, _LAUNCH
 
 FORBIDDEN = ["train_model", "run_execution", "final_test", "promote_model", "export_data", "delete_data",
              "run_code", "run_sql", "change_permissions", "other"]
@@ -338,14 +338,12 @@ class Agent:
                                     max_repairs=self.limits.max_repairs, schema=self._schema, should_stop=should_stop)
                 msgs.append({"role": "assistant", "content": d.model_dump_json(exclude_none=True)})
                 if d.action == "call_tool":
-                    writes = (t := self.registry.get(d.tool or "")) is not None and t.mutates
+                    writes = ((t := self.registry.get(d.tool or "")) is not None and t.mutates) or d.tool == "request_execution"
                     # reads may have used the budget: one write still goes through, else the turn can only pretend
-                    if len(res.invocations) >= self.limits.max_steps + (writes and not self._mutated(res, any_outcome=True)):
-                        improve = (ctx.mode == "auto" and _IMPROVE.search(user_text)
-                                   and not self._mutated(res, any_outcome=True))
-                        msgs.append({"role": "user", "content": "Plafond d'appels de lecture atteint : appelle maintenant "
-                                     "propose_auto_plan (ou derive_tuning_version)." if improve else
-                                     "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
+                    if len(res.invocations) >= self.limits.max_steps + (writes and not self._acted(res)):
+                        todo = self._auto_todo(ctx, user_text, res)
+                        msgs.append({"role": "user", "content": f"Plafond d'appels de lecture atteint : appelle maintenant {todo}."
+                                     if todo else "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
                         continue
                     if d.tool == "search_knowledge":
                         norm_q = " ".join(str((d.args or {}).get("query") or "").strip().lower().split())
@@ -404,11 +402,19 @@ class Agent:
                 planned = any(i["name"] in ("propose_auto_plan", "derive_tuning_version") and i["outcome"] == "ok" for i in res.invocations)
                 if (ctx.mode == "auto" and _IMPROVE.search(user_text) and not planned
                         and grounding_repairs < self.limits.max_repairs
-                        and len(res.invocations) < self.limits.max_steps + (not self._mutated(res, any_outcome=True))):
+                        and len(res.invocations) < self.limits.max_steps + (not self._acted(res))):
                     grounding_repairs += 1   # live: "je vais créer un plan…" and the turn ended without one
                     msgs.append({"role": "user", "content": "Mode Auto, demande d'amélioration : n'annonce pas le plan, "
                                                             "appelle maintenant propose_auto_plan (ou derive_tuning_version "
                                                             "s'il existe déjà une exécution réussie du plan)."})
+                    continue
+                if (self._auto_todo(ctx, user_text, res) == "request_execution (sans identifiant)"
+                        and grounding_repairs < self.limits.max_repairs
+                        and len(res.invocations) < self.limits.max_steps + 1):
+                    grounding_repairs += 1   # live: "lance l'exécution" ended on a list of facts
+                    msgs.append({"role": "user", "content": "Mode Auto, demande de lancement : appelle maintenant "
+                                                            "request_execution sans identifiant (elle lance la version "
+                                                            "approuvée pas encore exécutée)."})
                     continue
                 failed_edit = self._failed_edit(res)
                 if failed_edit and _CLAIM.search(answer):
@@ -569,6 +575,18 @@ class Agent:
         res.answer = plain_answer(res.answer, self.registry.names(), english)
         res.evidence = unique_evidence(res.evidence)[:12]
         return res
+
+    def _acted(self, res: TurnResult) -> bool:
+        """A write or a launch was attempted this turn (the one call allowed past the read cap is used)."""
+        return self._mutated(res, any_outcome=True) or any(i["name"] == "request_execution" for i in res.invocations)
+
+    def _auto_todo(self, ctx: ToolContext, user_text: str, res: TurnResult) -> Optional[str]:
+        """The action an Auto request needs and has not attempted yet: the plan, or the launch."""
+        if ctx.mode != "auto" or self._acted(res):
+            return None
+        if _IMPROVE.search(user_text):
+            return "propose_auto_plan (ou derive_tuning_version)"
+        return "request_execution (sans identifiant)" if _LAUNCH.search(user_text) else None
 
     def _mutated(self, res: TurnResult, any_outcome: bool = False) -> bool:
         """A write tool ran this turn (succeeded, or any outcome)."""

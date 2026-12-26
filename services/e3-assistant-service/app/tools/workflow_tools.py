@@ -169,6 +169,9 @@ def _user_metric(task: str, ctx: ToolContext) -> Optional[str]:
 _IMPROVE = re.compile(r"am[ée]liore|optimise|meilleur mod[eè]le|automl|tuning", re.IGNORECASE)
 
 
+_LAUNCH = re.compile(r"\b(lance|lancer|lancez|exécute|exécuter|démarre|démarrer|run)\b", re.IGNORECASE)
+
+
 _TUNING = re.compile(r"tuning|optimis|hyperparam|réglage", re.IGNORECASE)
 
 
@@ -188,6 +191,9 @@ def create_workflow(a: CreateWorkflowArgs, ctx: ToolContext, with_register: bool
     if with_register and ctx.mode == "auto" and _IMPROVE.search(ctx.user_message or ""):
         raise wb.BuildError("Mode Auto : pour améliorer le meilleur modèle, appelle propose_auto_plan (il reprend la cible, "
                             "le dataset et la métrique du workflow existant et garde le meilleur modèle) au lieu de create_workflow.")
+    if ctx.mode == "auto" and _LAUNCH.search(ctx.user_message or ""):   # live: « le plan » was read as the column plan
+        raise wb.BuildError("L'utilisateur demande de lancer une exécution, pas un nouveau workflow : appelle "
+                            "request_execution (sans identifiant, elle lance la version approuvée pas encore exécutée).")
     v = resolve_dsv(a.dataset_version_id, ctx)
     target = a.target if confirmed_target else _require_named_target(a.target, v.get("schema") or [], ctx, a.task)
     a = a.model_copy(update={"target": target,
