@@ -48,26 +48,30 @@ interface DeclTabProps<K extends DeclKind> {
   extra?: (d: DeclTypes[K]) => ReactNode
 }
 
+/** Accord : « métrique » est le seul nom féminin de la page. */
+const fem = (noun: string) => (noun === 'métrique' ? 'e' : '')
+const article = (noun: string) => `un${fem(noun)} ${noun}`
+
 function DeclTab<K extends DeclKind>({ kind, noun, blank, toInput, Form, row, extra }: DeclTabProps<K>) {
   const qc = useQueryClient()
   const list = useQuery({ queryKey: ['admin', kind], queryFn: () => adminApi.list(kind) })
   const [draft, setDraft] = useState<{ value: DeclInputs[K]; editing: boolean } | null>(null)
   const refresh = async () => { await loadAdminCatalog(); await qc.invalidateQueries({ queryKey: ['admin'] }); await qc.invalidateQueries({ queryKey: ['models'] }) }
   const save = useMutation({
-    meta: { toast: (_d: unknown, v: { editing: boolean }) => (v.editing ? `${noun} mis à jour` : `${noun} déclaré`) },
+    meta: { toast: (_d: unknown, v: { editing: boolean }) => (v.editing ? `${noun} mis${fem(noun)} à jour` : `${noun} déclaré${fem(noun)}`) },
     mutationFn: (d: { value: DeclInputs[K]; editing: boolean }) => (d.editing ? adminApi.update(kind, d.value.id, d.value) : adminApi.create(kind, d.value)),
     onSuccess: async () => { setDraft(null); await refresh() },
   })
-  const remove = useMutation({ meta: { toast: `${noun} supprimé` }, mutationFn: (id: string) => adminApi.remove(kind, id), onSuccess: refresh })
+  const remove = useMutation({ meta: { toast: `${noun} supprimé${fem(noun)}` }, mutationFn: (id: string) => adminApi.remove(kind, id), onSuccess: refresh })
   const open = (value: DeclInputs[K], editing: boolean) => { save.reset(); setDraft({ value, editing }) }
 
   if (list.isLoading) return <Spinner shape="table" />
   if (list.error) return <ErrorBanner error={list.error} />
   const items = list.data ?? []
   return (
-    <Card title={`${items.length} ${noun}(s) déclaré(s)`} actions={<Button size="sm" onClick={() => open(blank(), false)}><Plus className="h-3.5 w-3.5" />Déclarer un {noun}</Button>}>
+    <Card title={`${items.length} ${noun}(s) déclaré${fem(noun)}(s)`} actions={<Button size="sm" onClick={() => open(blank(), false)}><Plus className="h-3.5 w-3.5" />Déclarer {article(noun)}</Button>}>
       {remove.error && <div className="mb-3"><ErrorBanner error={remove.error} onClose={() => remove.reset()} /></div>}
-      {!items.length ? <EmptyState title={`Aucun ${noun} déclaré`} hint="Les déclarations s'ajoutent au catalogue de base, sans le remplacer." /> : (
+      {!items.length ? <EmptyState title={`Auc${article(noun)} déclaré${fem(noun)}`} hint="Les déclarations s'ajoutent au catalogue de base, sans le remplacer." /> : (
         <ul className="divide-y divide-slate-100">{items.map((d) => (
           <li key={d.id} className="flex items-start justify-between gap-3 py-2.5">
             <div className="min-w-0"><code className="text-[11px] text-slate-400">{d.id}</code>{row(d)}</div>
@@ -78,7 +82,7 @@ function DeclTab<K extends DeclKind>({ kind, noun, blank, toInput, Form, row, ex
             </div>
           </li>))}
         </ul>)}
-      <Modal open={!!draft} onClose={() => setDraft(null)} title={draft?.editing ? `Modifier « ${draft.value.id} »` : `Déclarer un ${noun}`}
+      <Modal open={!!draft} onClose={() => setDraft(null)} title={draft?.editing ? `Modifier « ${draft.value.id} »` : `Déclarer ${article(noun)}`}
         footer={<><Button variant="secondary" onClick={() => setDraft(null)}>Annuler</Button><Button loading={save.isPending} onClick={() => draft && save.mutate(draft)}>Enregistrer</Button></>}>
         {save.error && <div className="mb-3"><ErrorBanner error={save.error} /></div>}
         {draft && <Form value={draft.value} editing={draft.editing} onChange={(value) => setDraft({ ...draft, value })} />}

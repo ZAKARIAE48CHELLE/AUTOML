@@ -22,7 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import store
 from .database import check_db_health, init_db
-from .schemas import BUILTIN_IDS, KINDS, ComponentTestRequest, Param, params_schema
+from .schemas import BUILTIN_IDS, KINDS, NAME, SLUG, ComponentTestRequest, Param, params_schema
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,22 @@ def _errors(errs) -> list:
     return [{"loc": list(e.get("loc", [])), "msg": e.get("msg"), "type": e.get("type")} for e in errs]
 
 
+def _field_error(e: Dict[str, Any]) -> str:
+    """One pydantic error as "field: what to correct", shown as is by the Admin page."""
+    field, kind, ctx = ".".join(str(x) for x in e.get("loc", [])) or "déclaration", e.get("type", ""), e.get("ctx") or {}
+    if ctx.get("pattern") in (SLUG, NAME):
+        why = "minuscules, chiffres et _ seulement, en commençant par une lettre (40 caractères au plus)"
+    elif kind in ("missing", "string_too_short", "too_short"):
+        why = "à remplir"
+    elif kind in ("string_too_long", "too_long"):
+        why = f"trop long ({ctx.get('max_length')} au plus)"
+    elif kind == "value_error" and ctx.get("error"):
+        why = str(ctx["error"]).rstrip(".")
+    else:
+        why = "valeur refusée"
+    return f"{field} : {why}"
+
+
 # ------------------------------------------------------------------ public views (what every E and the client sees)
 def _hint(enc: Optional[str]) -> Optional[str]:
     f = _fernet()
@@ -131,7 +147,8 @@ def _parse(kind: str, body: Any):
     try:
         return _kind(kind).model_validate(body)
     except ValidationError as e:
-        raise api_error(422, "VALIDATION_ERROR", "Déclaration invalide.", {"errors": _errors(e.errors())}) from e
+        raise api_error(422, "VALIDATION_ERROR", f"Déclaration invalide : {' ; '.join(_field_error(x) for x in e.errors())}.",
+                        {"errors": _errors(e.errors())}) from e
 
 
 def _store(kind: str, decl, previous: Optional[Dict[str, Any]]) -> Dict[str, Any]:
