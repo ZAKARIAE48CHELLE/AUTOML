@@ -29,3 +29,12 @@ def test_a_creation_claim_without_a_creation_gets_the_call_made():
 def test_a_creation_claim_that_stays_false_is_never_shown():
     r = Agent(FakeLLM(READS + [CLAIM] * 6), build_registry()).run(ASK, ctx())
     assert "trois modèles" not in r.answer and r.false_action_claim and "n'a été créé" in r.answer
+
+
+def test_an_explanation_that_describes_past_work_is_not_a_false_claim():
+    """Browser retest on 91c0f4a: Expliquer on an execution answered 'Aucun workflow ... n'a été créé' instead of the
+    explanation: 'le modèle a été enregistré' described the run, it was not a claim of this turn's work."""
+    text = "Le meilleur modèle de cette exécution a été enregistré dans le registre ; le prétraitement a été ajouté avant."
+    r = Agent(FakeLLM([{"action": "answer", "answer": text}] * 3), build_registry()).run(
+        "Explique l'exécution exec_f8b13793. Appelle d'abord get_execution pour le lire, puis résume en 3 à 5 phrases.", ctx())
+    assert r.answer == text and not r.false_action_claim

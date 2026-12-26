@@ -211,6 +211,11 @@ _DONE_CLAIM = re.compile(r"(j'ai (?:créé|ajouté|modifié|enregistré)|(?:a|on
                          r"(?:created|added))", re.IGNORECASE)
 
 
+# A request to make or change something: only then can "a été créé" be a false claim about this turn.
+_MAKE_ASK = re.compile(r"\b(cr[ée]e[rz]?|ajoute[rz]?|construi\w*|pr[ée]pare[rz]?|g[ée]n[èe]re[rz]?|modifie[rz]?|"
+                       r"enregistre[rz]?|remplace[rz]?|relie[rz]?|connecte[rz]?|create|build|add|make)\b", re.IGNORECASE)
+
+
 def claims_done(answer: str) -> bool:
     return any(not _NEGATION.search(answer[:m.start()]) for m in _DONE_CLAIM.finditer(answer or ""))
 
@@ -535,7 +540,7 @@ class Agent:
                                   "Pouvez-vous préciser l'élément visé (nom ou identifiant affiché dans l'application) ?"
                                   + ("\n\n" + res.answer if res.evidence else ""))
                     break
-                if not self._mutated(res) and claims_done(answer):
+                if _MAKE_ASK.search(user_text) and not self._mutated(res) and claims_done(answer):
                     if grounding_repairs < self.limits.max_repairs:
                         grounding_repairs += 1
                         msgs.append({"role": "user", "content": "Rien n'a été créé ni modifié dans ce tour. Appelle "
