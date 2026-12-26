@@ -55,3 +55,18 @@ def test_list_experiments_puts_the_best_run_within_the_agent_cut(monkeypatch):
     seen = json.dumps(data, ensure_ascii=False, default=str)[:6000]
     assert data["best_run_id"] == "run_ca04a450" and '"best_run_id": "run_ca04a450"' in seen and "0.8095" in seen
     assert data["n_runs"] == 42 and len(data["runs"]) == 42 and data["n_test_evaluated"] == 2
+
+
+def test_diagnosis_is_computed_from_the_scores_and_params():
+    """Browser test 2026-12-26: test above validation called overfitting, balanced accuracy 0.5 called overfitting,
+    C=0.0001 answered with 'more regularisation', a tuned model sent back to tuning."""
+    better_on_test = {"id": "run_t", "model_id": "random_forest", "primary_metric": "f1", "metrics": {"f1": 0.77},
+                      "test_metrics": {"f1": 0.98}}
+    notes = " ".join(run_notes(better_on_test))
+    assert "meilleur sur le test (0.98) qu'en validation croisée (0.77) : ce n'est pas du surapprentissage" in notes
+    assert "chute" not in notes
+    assert "Ce n'est pas du surapprentissage" in " ".join(run_notes(LR_4027))           # balanced accuracy 0.5
+    weak = {**LR_4027, "params": {"C": 0.0001}}
+    assert "augmenter C (moins de régularisation)" in " ".join(run_notes(weak))
+    tuned = {**RF_9600, "name": "DAG n9 Best"}
+    assert "déjà le résultat d'un tuning" in " ".join(run_notes(tuned))

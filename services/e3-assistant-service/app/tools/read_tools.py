@@ -192,9 +192,23 @@ def run_notes(r: Dict[str, Any]) -> List[str]:
     for label, ms in (("validation croisée", cv), ("test", test)):
         if ms.get("balanced_accuracy") is not None and ms["balanced_accuracy"] <= 0.5:
             notes.append(f"balanced_accuracy {ms['balanced_accuracy']} en {label} : le modèle prédit surtout la classe "
-                         "majoritaire (pas mieux que le hasard).")
-    if test and m and (v := _score(cv, m)) is not None and (t := _score(test, m)) is not None and v - t > 0.1:
-        notes.append(f"{m} chute de {v} (validation croisée) à {t} (test) : surapprentissage probable.")
+                         "majoritaire (pas mieux que le hasard). Ce n'est pas du surapprentissage : le modèle n'a pas appris "
+                         "à séparer les classes (sous-apprentissage ou classes déséquilibrées).")
+    if test and m and (v := _score(cv, m)) is not None and (t := _score(test, m)) is not None:
+        if v - t > 0.1:
+            notes.append(f"{m} chute de {v} (validation croisée) à {t} (test) : surapprentissage probable.")
+        elif t - v > 0.02:
+            notes.append(f"{m} est meilleur sur le test ({t}) qu'en validation croisée ({v}) : ce n'est pas du "
+                         "surapprentissage (jeu de test petit ou plus facile).")
+    c = (r.get("params") or {}).get("C")
+    if isinstance(c, (int, float)) and c <= 0.01:
+        notes.append(f"C = {c} : régularisation très forte (plus C est petit, plus elle est forte), sous-apprentissage "
+                     "probable. Piste : augmenter C (moins de régularisation), surtout pas la renforcer.")
+    elif isinstance(c, (int, float)) and c >= 100:
+        notes.append(f"C = {c} : régularisation très faible, risque de surapprentissage. Piste : diminuer C.")
+    if (r.get("name") or "").endswith(" Best"):
+        notes.append("Ce modèle est déjà le résultat d'un tuning : ne propose pas de le régler à nouveau ; proposer "
+                     "d'autres modèles ou davantage de données.")
     return notes
 
 
@@ -347,6 +361,9 @@ def get_execution(a: ExecutionArgs, ctx: ToolContext) -> ToolResult:
     raw = [x for x in ctx.clients.experiments(ctx.project_id) if x.get("execution_id") == e["id"]]
     trained = [{**run_view(x), "best": x["id"] == best} for x in raw]
     data.update({"best_run_id": best, "runs": trained})
+    if best:
+        data["final_test_note"] = (f"Le test final ne s'applique qu'au run retenu par la comparaison ({best}) ; ne conseille "
+                                   "pas de lancer le test final sur un autre modèle de cette exécution.")
     evidence = [ev("execution", e["id"], f"Exécution {e['id']} : {e['status']}")]
     evidence += [ev("run", x["id"], run_summary(x)) for x in raw]
     evidence += [ev("execution", f"{e['id']}#{n['node_id']}", f"{n['label']} ({n['node_id']}) : {n.get('error_code')} — "
