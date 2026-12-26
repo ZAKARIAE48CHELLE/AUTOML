@@ -5,14 +5,19 @@ checksum and the numeric/bool/missing checks cover every row; a seeded random sa
 (PREVIEW_MAX_ROWS) is kept in the database for preview and profiling.
 """
 import csv
+import datetime
 import re
 import hashlib
 import io
 import math
 import random
 import statistics
+import zipfile
 from collections import Counter
+from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple
+
+from openpyxl import load_workbook
 
 PREVIEW_MAX_ROWS = 1000
 NA_TOKENS = {"", "na", "n/a", "nan", "null", "none"}
@@ -208,6 +213,48 @@ def parse_csv(f: BinaryIO, max_rows: int = PREVIEW_MAX_ROWS, seed: int = 0) -> D
         "checksum": f"sha256:{hasher.hexdigest()}",
         "delimiter": delimiter,
     }
+
+
+def excel_kind(path: Path) -> Optional[str]:
+    """"xlsx", "xls" (old binary Excel, or a password-protected .xlsx) or None, from the first bytes: a renamed file is still recognised."""
+    with open(path, "rb") as f:
+        head = f.read(8)
+    if head.startswith(b"PK\x03\x04"):
+        return "xlsx"
+    return "xls" if head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" else None
+
+
+def _cell(v: Any) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, datetime.datetime):  # Excel has no plain date: midnight means a date
+        return v.date().isoformat() if v.time() == datetime.time() else v.isoformat(sep=" ", timespec="seconds")
+    return str(v)
+
+
+def xlsx_to_csv(src: Path, dst: Path, max_bytes: int) -> None:
+    """Writes the first sheet of an .xlsx as CSV (formulas: the value Excel saved), so that everything after the
+    import, E2 included, reads the same format. max_bytes bounds the unzipped size (a small file can hide a huge one)."""
+    try:
+        with zipfile.ZipFile(src) as z:
+            size = sum(i.file_size for i in z.infolist())
+        if size > max_bytes:
+            raise CsvError("Fichier Excel trop volumineux une fois décompressé.")
+        with open(src, "rb") as f, open(dst, "w", encoding="utf-8", newline="") as out:
+            book = load_workbook(f, read_only=True, data_only=True)
+            w, width = csv.writer(out), 0
+            for row in book.worksheets[0].iter_rows(values_only=True):
+                rec = [_cell(v) for v in row]
+                if not any(c.strip() for c in rec):
+                    continue
+                if not width:  # the header sets the width: formatted but empty columns on the right are left out
+                    width = max(i for i, c in enumerate(rec) if c.strip()) + 1
+                w.writerow(rec[:width])
+            book.close()
+    except CsvError:
+        raise
+    except Exception as e:  # not a workbook, damaged, ...
+        raise CsvError(f"Fichier Excel illisible : {e}")
 
 
 def read_records(f: BinaryIO):

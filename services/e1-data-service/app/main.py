@@ -36,8 +36,8 @@ from .schemas import (
     PreprocessValidateRequest, SpecPreviewRequest, ProfileRequest,
     SplitCreate, SplitCreateResponse, SplitVersion, StatTestRunRequest,
 )
-from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, iter_rows, parse_csv,
-                      read_records, split_counts, target_distribution)
+from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, excel_kind, iter_rows, parse_csv,
+                      read_records, split_counts, target_distribution, xlsx_to_csv)
 from . import knowledge, stat_tests, stat_tests_pairs
 from .preview import apply_preview_steps
 
@@ -319,6 +319,17 @@ def store_upload(src) -> Path:
 
 
 def _parse_file(path: Path) -> Dict[str, Any]:
+    """Reads the uploaded file. An .xlsx is first replaced by its first sheet as CSV, in the same place."""
+    kind = excel_kind(path)
+    if kind == "xls":
+        raise CsvError("Ancien format Excel (.xls) ou fichier protégé par un mot de passe : enregistrez-le en .xlsx ou en CSV.")
+    if kind == "xlsx":
+        sheet = path.with_suffix(".sheet.csv")
+        try:
+            xlsx_to_csv(path, sheet, MAX_UPLOAD_BYTES)
+            os.replace(sheet, path)
+        finally:
+            sheet.unlink(missing_ok=True)
     with open(path, "rb") as fh:
         return parse_csv(fh)
 
