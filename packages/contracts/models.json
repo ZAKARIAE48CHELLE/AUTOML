@@ -875,7 +875,7 @@
       "id": "naive_bayes",
       "version": "1.0",
       "family": "Probabiliste",
-      "label": "Bayes naïf multinomial",
+      "label": "Bayes naïf (Bernoulli)",
       "task": [
         "text_classification"
       ],
