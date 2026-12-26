@@ -156,7 +156,12 @@ const ACTIONS = new Set(`cree creer creez fais faire faites lance lancer lancez 
 supprime supprimer entraine entrainer teste tester calcule calculer explique expliquer analyse analyser genere generer
 prepare preparer compare comparer modifie modifier renomme renommer execute executer refais recommence continue oui non ok
 create make build run train add test explain compute generate delete remove yes no`.split(/\s+/))
+/** « Trouve le meilleur modèle pour prédire churn » demande un travail à l'assistant, pas où se trouve quelque chose. */
+const WORK = /\b(meilleure?s?|optimale?|best|better|(pour|to) (predire|prevoir|predict|forecast))\b/
+const PLACE = /^ou\b|\b(ou (est|sont|se)|where|montre[rz]?|affiche[rz]?|show|situe|localise)\b/
 export function locateRequest(text: string): { targets: string[]; words: string[]; strength: number } | null {
+  const n = normalize(text).trim()
+  if (WORK.test(n) && !PLACE.test(n)) return null
   const r = resolveTargets(text), q = parseQuery(text)
   // Une demande d'emplacement est courte ; une longue phrase (« fais un test…, valide-le et montre l'aperçu ») va à l'assistant.
   if (q.words.length > MAX_LOCATE_WORDS) return null

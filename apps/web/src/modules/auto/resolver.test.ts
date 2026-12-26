@@ -79,6 +79,10 @@ describe('résolution des demandes « où est… »', () => {
     expect(screenWins(1, 0.5, true)).toBe(true)                          // le nom exact d'un jeu de données
     expect(screenWins(0.4, 1, false)).toBe(true)                         // rien ailleurs : la recherche à l'écran reste
   })
+  it('« trouve le meilleur modèle » va à l’assistant, « où est le meilleur modèle » reste une recherche', () => {
+    for (const t of ['Trouve le meilleur modèle pour prédire churn', 'find the best model', 'Trouve un modèle pour prédire le prix']) expect(locateRequest(t)).toBeNull()
+    for (const t of ['où est le meilleur modèle', 'montre moi le meilleur run', 'trouve le bouton annuler']) expect(locateRequest(t)).not.toBeNull()
+  })
   it('page la plus probable', () => {
     expect(bestPage(['experiments'])?.path).toBe('/training/experiments')
     expect(bestPage(['predire'])?.path).toBe('/studio/registry')
