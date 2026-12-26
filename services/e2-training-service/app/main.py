@@ -539,11 +539,24 @@ def _fail_interrupted_jobs() -> None:
         db.commit()
 
 
+# models.json has no contamination parameter for these two: the "Part d'anomalies attendue" of the pipeline type sets it.
+CONTAMINATION_MODELS = ("isolation_forest", "local_outlier_factor")
+
+
+def _anomaly_options(req: Any, task: str) -> tuple[Dict[str, Any], int]:
+    """(model parameters given by the options of the anomaly pipeline, k of precision@k)."""
+    o = (req.task_options or {}) if task == "anomaly_detection" else {}
+    params = {"contamination": float(o["contamination"])} if o.get("contamination") and req.model_id in CONTAMINATION_MODELS else {}
+    return params, int(o.get("k") or 50)
+
+
 def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, study: Any) -> None:
     m = admin_catalog.model_by_id(req.model_id) or contracts.MODEL_BY_ID[req.model_id]
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
+    options, precision_k = _anomaly_options(req, task)
+    params = {**options, **req.params}
     split = _fetch_split(req.split_id)
     X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target, req.preprocess_spec_id)
     preprocessor = build_split_preprocessor(split, req.preprocess_spec_id, req.target)
@@ -557,7 +570,7 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
         X_val=X_val,
         y_val=y_val,
         task=task,
-        params=req.params,
+        params=params,
         seed=req.seed,
         run_id=run_id,
         cv_folds=cv_folds,
@@ -566,16 +579,17 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
         extra_metrics=admin_catalog.custom_metrics(),
         input_schema=raw_input_schema,
         class_labels=class_labels,
+        precision_k=precision_k,
     )
 
-    config_hash = calculate_config_hash(req.model_id, req.params, req.seed)
+    config_hash = calculate_config_hash(req.model_id, params, req.seed)
     protocol_hash = calculate_protocol_hash(req.split_id, req.preprocess_spec_id, req.primary_metric, req.target or "")
 
     mlflow_run_id = log_training_run(
         project_id=req.project_id,
         run_id=run_id,
         model_id=req.model_id,
-        params=req.params,
+        params=params,
         metrics=result["metrics"],
         tags={"protocol_hash": protocol_hash, "split_id": req.split_id},
         artifact_path=result.get("artifact_path")
@@ -591,7 +605,7 @@ def _train_job_body(req: TrainModelRequest, db: Session, job: TrainingJobModel, 
         split_id=req.split_id,
         preprocess_spec_id=req.preprocess_spec_id,
         primary_metric=req.primary_metric,
-        params=req.params,
+        params=params,
         metrics=result["metrics"],
         metrics_std=result.get("metrics_std"),
         test_evaluated=False,
@@ -691,6 +705,7 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
     run_id = f"run_{uuid.uuid4().hex[:8]}"
     now_str = job.created_at
     task = req.task or "classification"
+    options, precision_k = _anomaly_options(req, task)
     split = _fetch_split(req.split_id)
     X_train, y_train, X_val, y_val = load_train_val(req.split_id, task, req.seed, req.target, req.preprocess_spec_id)
     preprocessor = build_split_preprocessor(split, req.preprocess_spec_id, req.target)
@@ -716,7 +731,9 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
         primary_metric=req.primary_metric,
         n_trials=req.n_trials,
         timeout_seconds=req.max_minutes * 60,
-        seed=req.seed
+        seed=req.seed,
+        fixed_params=options,
+        precision_k=precision_k,
     )
 
     # Save all trials into database
@@ -734,7 +751,7 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
     db.add_all(trials_models)
 
     # Train final winning model with best parameters
-    best_params = hpo_res["best_params"]
+    best_params = {**options, **hpo_res["best_params"]}
     final_model_res = train_model(
         model_id=req.model_id,
         X_train=X_train,
@@ -751,6 +768,7 @@ def _tune_job_body(req: TuneModelRequest, db: Session, job: TrainingJobModel, st
         extra_metrics=admin_catalog.custom_metrics(),
         input_schema=raw_input_schema,
         class_labels=class_labels,
+        precision_k=precision_k,
     )
 
     config_hash = calculate_config_hash(req.model_id, best_params, req.seed)

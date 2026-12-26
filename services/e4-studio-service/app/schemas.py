@@ -62,6 +62,7 @@ class WorkflowEdge(BaseModel):
 class WorkflowMetadata(BaseModel):
     task: Task
     target: Optional[str] = None
+    task_options: Optional[Dict[str, Any]] = None  # options of the pipeline type (contamination, k, n_clusters…)
     objective: Optional[Dict[str, str]] = None
     origin: Literal["human", "ai"] = "human"
     goal_id: Optional[str] = None

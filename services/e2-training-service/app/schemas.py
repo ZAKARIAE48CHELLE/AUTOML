@@ -50,6 +50,7 @@ class TrainModelRequest(BaseModel):
     task: Optional[Task] = "classification"
     seed: int = 42
     target: Optional[str] = "churn"
+    task_options: Optional[Dict[str, Any]] = None  # options of the pipeline type (anomalies: contamination, k)
     execution_ref: Optional[Dict[str, Any]] = None
     execution_id: Optional[str] = None
     workflow_version_id: Optional[str] = None
@@ -65,6 +66,7 @@ class TuneModelRequest(BaseModel):
     max_minutes: int = 2
     seed: int = 42
     target: Optional[str] = "churn"
+    task_options: Optional[Dict[str, Any]] = None  # options of the pipeline type (anomalies: contamination, k)
     execution_ref: Optional[Dict[str, Any]] = None
     execution_id: Optional[str] = None
     workflow_version_id: Optional[str] = None

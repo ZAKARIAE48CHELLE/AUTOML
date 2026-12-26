@@ -10,6 +10,11 @@ import { fmtDate, fmtNum, shortId } from '@/lib/format'
 import { RowActions } from '@/components/RowActions'
 import { ConfusionMatrixTable } from './ConfusionMatrixTable'
 
+/** Métriques du classement des anomalies : calculées seulement si le découpage a une étiquette. */
+const UNLABELLED = ['average_precision', 'roc_auc', 'precision_at_k']
+/** Un classement n'existe que si au moins un run a une valeur pour la métrique principale. */
+export const ranked = (b: { primary_metric: string; entries: { metrics: Record<string, unknown> }[] }) => b.entries.some((e) => e.metrics[b.primary_metric] != null)
+
 export function Experiments() {
   const { projectId } = useSession(); const [sel, setSel] = useState<string[]>([]); const [modelF, setModelF] = useState('')
   const q = useQuery({ queryKey: ['runs', projectId], queryFn: () => trainingApi.runs(projectId!), refetchInterval: 4000 })
@@ -24,8 +29,9 @@ export function Experiments() {
       <PageHeader title="Expériences" subtitle="Comparez uniquement des runs du même protocole (même split, métrique principale et validation)." actions={<Button disabled={sel.length < 1} loading={cmp.isPending} onClick={() => cmp.mutate()}><Scale className="h-4 w-4" />Comparer ({sel.length})</Button>} />
       {mismatch ? <div role="alert" className="mb-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><b>Comparaison refusée : protocoles différents.</b> Un classement n'a de sens que sur le même protocole.<ul className="mt-1 list-disc pl-5 text-xs">{(cmp.error as any).details.protocols.map((p: any) => <li key={p.run_id}>{byId[p.run_id]?.name ?? p.run_id} — métrique {p.primary_metric}, protocole {p.protocol_hash}</li>)}</ul></div> : <ErrorBanner error={cmp.error ?? q.error} />}
       {cmp.data && <Card className="mb-4" title={`Classement — ${cmp.data.primary_metric} (${cmp.data.direction === 'maximize' ? 'à maximiser' : 'à minimiser'})`}>
-        <MetricBars keys={[cmp.data.primary_metric]} rows={cmp.data.entries.map((e) => ({ name: byId[e.run_id]?.name ?? e.run_id, [cmp.data!.primary_metric]: e.metrics[cmp.data!.primary_metric] }))} />
-        <Table head={['Rang', 'Run', ...Object.keys(cmp.data.entries[0].metrics)]}>{cmp.data.entries.map((e) => <tr key={e.run_id}><td className="td font-semibold">{e.rank}</td><td className="td"><Link className="text-brand-700 hover:underline" to={`/training/experiments/${e.run_id}`}>{byId[e.run_id]?.name}</Link></td>{Object.values(e.metrics).map((v, i) => <td key={i} className="td">{fmtNum(v)}</td>)}</tr>)}</Table>
+        {ranked(cmp.data) ? <MetricBars keys={[cmp.data.primary_metric]} rows={cmp.data.entries.map((e) => ({ name: byId[e.run_id]?.name ?? e.run_id, [cmp.data!.primary_metric]: e.metrics[cmp.data!.primary_metric] }))} />
+          : <p role="status" className="mb-3 rounded-md border border-amber-200 bg-amber-50 p-2 text-sm text-amber-800">Aucun de ces runs n'a de valeur pour {cmp.data.primary_metric} : pas de classement.{UNLABELLED.includes(cmp.data.primary_metric) && " En détection d'anomalies, cette métrique demande une étiquette à deux valeurs comme cible du découpage, présente aussi en validation."}</p>}
+        <Table head={['Rang', 'Run', ...Object.keys(cmp.data.entries[0].metrics)]}>{cmp.data.entries.map((e) => <tr key={e.run_id}><td className="td font-semibold">{e.metrics[cmp.data!.primary_metric] == null ? '—' : e.rank}</td><td className="td"><Link className="text-brand-700 hover:underline" to={`/training/experiments/${e.run_id}`}>{byId[e.run_id]?.name}</Link></td>{Object.values(e.metrics).map((v, i) => <td key={i} className="td">{fmtNum(v)}</td>)}</tr>)}</Table>
         {cmp.data.entries.some((e) => byId[e.run_id]?.confusion_matrix?.length) && (
           <div className="mt-4 border-t border-slate-100 pt-4">
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Matrices de confusion</h4>

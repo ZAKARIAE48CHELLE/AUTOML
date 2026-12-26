@@ -119,7 +119,7 @@ def start(node: Dict[str, Any], inputs: Dict[str, List[str]], ref: Dict[str, Any
     train = {"split_id": one("split") if "split" in inputs else None, "preprocess_spec_id": one("spec") if "spec" in inputs else None,
              "model_id": p.get("model_id"), "primary_metric": p.get("primary_metric"), "seed": p.get("seed"),
              # E2 falls back to its own defaults (project p_churn, classification) when these are missing.
-             **{k: v for k, v in (ctx or {}).items() if k in ("project_id", "workflow_version_id", "task", "target") and v}}
+             **{k: v for k, v in (ctx or {}).items() if k in ("project_id", "workflow_version_id", "task", "target", "task_options") and v}}
     if t == "train.model":
         r = post("E2", "/training/jobs", {**train, "params": p.get("params") or {}})
         return _job("E2", "/training/jobs", r.get("job_id") or r["id"], "run")

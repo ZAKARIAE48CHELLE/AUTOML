@@ -405,6 +405,7 @@ def train_model(
     extra_metrics: Optional[List[str]] = None,
     input_schema: Optional[List[Dict[str, Any]]] = None,
     class_labels: Optional[List[str]] = None,
+    precision_k: int = 50,
 ) -> Dict[str, Any]:
     """Trains a model on training data, validates on validation data, and serializes artifact."""
     start_time = time.time()
@@ -443,8 +444,9 @@ def train_model(
         val_labels = estimator.predict(X_val)
         train_scores = estimator.decision_function(X_train) if hasattr(estimator, "decision_function") else None
         val_scores = estimator.decision_function(X_val) if hasattr(estimator, "decision_function") else None
-        val_metrics = compute_anomaly_metrics(X_val, val_labels, val_scores)
-        train_metrics = compute_anomaly_metrics(X_train, train_labels, train_scores)
+        val_metrics = compute_anomaly_metrics(X_val, val_labels, val_scores, y_val, precision_k)
+        train_metrics = compute_anomaly_metrics(X_train, train_labels, train_scores, y_train, precision_k)
+        setattr(estimator, "_aistudio_precision_k", precision_k)  # the final test uses the same k
 
     else:
         estimator.fit(X_train, y_train)
@@ -566,6 +568,16 @@ def _fetch_preprocess_spec(preprocess_spec_id: Optional[str]) -> Optional[List[D
     return r.json().get("steps") or []
 
 
+def _anomaly_labels(split: Dict[str, Any], df: Any, target: Optional[str]) -> np.ndarray:
+    """Optional label of an anomaly split, only read to evaluate: 1 = anomaly (the rarer of the two values), nan = not labelled.
+    Zeros without a two-valued label: the label-based metrics are then left out."""
+    shares = {str(d["label"]): float(d.get("train") or 0) for d in split.get("target_distribution") or []}
+    if not target or target not in df.columns or len(shares) != 2:
+        return np.zeros(len(df))
+    rare = min(sorted(shares, reverse=True), key=lambda label: shares[label])
+    return df[target].map({label: float(label == rare) for label in shares}).to_numpy(dtype=float)
+
+
 def _split_part_xy(
     split: Dict[str, Any],
     part: str,
@@ -600,7 +612,7 @@ def _split_part_xy(
             }
         )
         if task in UNSUPERVISED:
-            return X_df, np.zeros(len(X_df))
+            return X_df, _anomaly_labels(split, df, target) if task == "anomaly_detection" else np.zeros(len(X_df))
         if task in ("classification", "text_classification"):
             labels = sorted(str(d["label"]) for d in split.get("target_distribution") or []) or sorted(df[target].dropna().unique())
             keep = df[target].isin(labels).to_numpy()
@@ -616,7 +628,7 @@ def _split_part_xy(
                       for c in cols})
     X = X.fillna(X.median()).fillna(0.0)
     if task in UNSUPERVISED:
-        return X.to_numpy(dtype=float), np.zeros(len(X))
+        return X.to_numpy(dtype=float), _anomaly_labels(split, df, target) if task == "anomaly_detection" else np.zeros(len(X))
     if task in ("classification", "text_classification"):
         labels = sorted(str(d["label"]) for d in split.get("target_distribution") or []) or sorted(df[target].dropna().unique())
         keep = df[target].isin(labels).to_numpy()
@@ -698,5 +710,5 @@ def evaluate_on_test(
         return compute_clustering_metrics(X_eval, labels)
     if task == "anomaly_detection":
         scores = estimator.decision_function(X) if hasattr(estimator, "decision_function") else None
-        return compute_anomaly_metrics(X, estimator.predict(X), scores)
+        return compute_anomaly_metrics(X, estimator.predict(X), scores, y, getattr(estimator, "_aistudio_precision_k", 50))
     return _evaluate_supervised(estimator, X, y, task, extra_metrics=extra_metrics)

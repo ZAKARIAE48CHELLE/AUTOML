@@ -5,10 +5,10 @@ from optuna.samplers import TPESampler
 from optuna.pruners import MedianPruner
 
 try:
-    from .metrics import compute_classification_metrics, compute_regression_metrics
+    from .metrics import compute_anomaly_metrics, compute_classification_metrics, compute_regression_metrics
     from .trainer import get_estimator
 except (ImportError, ValueError):
-    from engine.metrics import compute_classification_metrics, compute_regression_metrics
+    from engine.metrics import compute_anomaly_metrics, compute_classification_metrics, compute_regression_metrics
     from engine.trainer import get_estimator
 
 # Mute optuna info logging to avoid cluttering stdout
@@ -71,7 +71,9 @@ def run_optuna_study(
     primary_metric: str = "f1",
     n_trials: int = 10,
     timeout_seconds: Optional[int] = 60,
-    seed: int = 42
+    seed: int = 42,
+    fixed_params: Optional[Dict[str, Any]] = None,
+    precision_k: int = 50,
 ) -> Dict[str, Any]:
     """Runs a Bayesian HPO optimization study using Optuna with TPE Sampler."""
     # Resolve metric direction safely without fragile relative imports
@@ -91,7 +93,7 @@ def run_optuna_study(
 
     def objective(trial: optuna.Trial) -> float:
         # Sample parameters from schema
-        params = sample_parameters_from_schema(trial, params_schema)
+        params = {**(fixed_params or {}), **sample_parameters_from_schema(trial, params_schema)}
 
         # Train estimator
         estimator = get_estimator(model_id=model_id, task=task, params=params, seed=seed)
@@ -108,6 +110,10 @@ def run_optuna_study(
                 except Exception:
                     val_prob = None
             metrics = compute_classification_metrics(y_val, val_pred, val_prob)
+        elif task == "anomaly_detection":
+            metrics = compute_anomaly_metrics(X_val, val_pred, estimator.decision_function(X_val), y_val, precision_k)
+            if primary_metric not in metrics:
+                raise ValueError(f"Optimisation impossible : {primary_metric} demande une étiquette d'anomalie à deux valeurs dans le découpage.")
         else:
             metrics = compute_regression_metrics(y_val, val_pred)
 

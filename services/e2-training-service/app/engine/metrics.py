@@ -155,8 +155,11 @@ def compute_anomaly_metrics(
     X: np.ndarray,
     labels: np.ndarray,
     scores: np.ndarray | None = None,
+    y_true: np.ndarray | None = None,
+    k: int = 50,
 ) -> dict[str, float]:
-    """Computes unsupervised anomaly detection summary metrics (inliers=1, outliers=-1)."""
+    """Unsupervised anomaly detection summary (inliers=1, outliers=-1). With the optional label of the split (y_true: 1 = anomaly),
+    also average_precision, roc_auc and precision_at_k of the ranking (sklearn scores: the lower, the more abnormal)."""
     lbl_arr = np.asarray(labels)
     if len(lbl_arr) == 0:
         return {}
@@ -171,4 +174,13 @@ def compute_anomaly_metrics(
         s_arr = np.asarray(scores, dtype=np.float64)
         metrics["mean_score"] = round(float(np.mean(s_arr)), 4)
         metrics["score_std"] = round(float(np.std(s_arr)), 4)
+        if y_true is not None:
+            y = np.asarray(y_true, dtype=np.float64)
+            known = ~np.isnan(y)
+            y, abnormality = y[known], -s_arr[known]
+            if len(np.unique(y)) == 2:  # no label, or a single class in this partition: nothing to rank against
+                top = np.argsort(-abnormality, kind="stable")[:max(1, min(int(k), len(y)))]
+                metrics["average_precision"] = round(float(average_precision_score(y, abnormality)), 4)
+                metrics["roc_auc"] = round(float(roc_auc_score(y, abnormality)), 4)
+                metrics["precision_at_k"] = round(float(np.mean(y[top])), 4)
     return metrics

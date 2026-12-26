@@ -47,11 +47,14 @@ def node_keys(spec: Dict[str, Any]) -> Dict[str, str]:
     """Content key of each node: its type, params and the keys of its inputs (same key = same result)."""
     nodes = {n["id"]: n for n in spec["nodes"]}
     keys: Dict[str, str] = {}
+    options = (spec.get("metadata") or {}).get("task_options")
     for nid in topo_order(spec):
         n = nodes[nid]
         ins = sorted((e["to"]["port"], e["from"]["port"], keys[e["from"]["node"]]) for e in spec["edges"] if e["to"]["node"] == nid)
-        raw = json.dumps({"type": n["type"], "type_version": n.get("type_version"), "params": n.get("params") or {}, "inputs": ins},
-                         sort_keys=True)
+        content = {"type": n["type"], "type_version": n.get("type_version"), "params": n.get("params") or {}, "inputs": ins}
+        if options and n["type"].startswith("train."):
+            content["task_options"] = options  # sent to E2 with the job: another contamination is another run
+        raw = json.dumps(content, sort_keys=True)
         keys[nid] = hashlib.sha256(raw.encode()).hexdigest()
     return keys
 
@@ -167,6 +170,7 @@ class Executor:
             "task": meta.get("task"),
             "target": meta.get("target"),
             "components": self.store[exec_id].get("component_snapshots") or {},  # code frozen with the version
+            "task_options": meta.get("task_options"),
         }
         for nid in topo_order(spec):
             e = self.store[exec_id]
