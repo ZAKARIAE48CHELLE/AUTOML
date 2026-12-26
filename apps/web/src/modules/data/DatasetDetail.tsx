@@ -131,6 +131,9 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
     for (const f of hiddenFields) delete clean[f]
     return clean as SplitSpec
   }
+  // En passant à 1 pli, la part de validation apparaît : elle affiche la valeur du contrat au lieu d'un champ vide.
+  const change = (v: Record<string, any>) =>
+    setSpec(v.cv_folds === 1 && spec.cv_folds !== 1 ? { val_ratio: nt.params_schema.properties!.val_ratio.default, ...v } : v)
   // Même règle que les messages du formulaire : une valeur hors bornes (ex. part de test 0,9) bloque l'envoi.
   const invalid = validateSchema(buildPayload(), nt.params_schema).length > 0
 
@@ -158,7 +161,7 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
             {SPLIT_TASK_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </div>
-        <SchemaForm schema={nt.params_schema} value={spec} onChange={setSpec} options={{ columns: cols }} hide={hiddenFields} />
+        <SchemaForm schema={nt.params_schema} value={spec} onChange={change} options={{ columns: cols }} hide={hiddenFields} />
         <Button className="mt-4 w-full" disabled={invalid} onClick={() => create.mutate()} loading={create.isPending}>Créer le split</Button>
         {create.data && (
           <p className={`mt-2 text-xs ${create.data.already_exists ? 'text-blue-700' : 'text-green-700'}`}>

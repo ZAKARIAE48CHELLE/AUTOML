@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Literal, Optional
 
 from .contracts import contracts
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # Common error schema
 class ApiErrorDetail(BaseModel):
@@ -206,7 +206,7 @@ class SplitSpec(BaseModel):
     strategy: Literal["random", "stratified", "group", "time"] = "stratified"
     test_ratio: float = Field(0.2, gt=0, lt=1)
     cv_folds: int = Field(5, ge=1)
-    val_ratio: Optional[float] = Field(0.1, ge=0, lt=1)
+    val_ratio: Optional[float] = Field(None, ge=0, lt=1)
     seed: int = 42
     target: Optional[str] = None  # requise selon le type de pipeline (règle V11 côté E4)
     group_column: Optional[str] = None
@@ -215,6 +215,14 @@ class SplitSpec(BaseModel):
     image_column: Optional[str] = None
     user_column: Optional[str] = None
     item_column: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _default_val_ratio(self):
+        """One fold: the 0.2 of the data.split contract. With several folds the value is unused, and stays 0.1 so that
+        the checksum of the splits already saved does not change (an identical split is reused)."""
+        if self.val_ratio is None:
+            self.val_ratio = 0.2 if self.cv_folds == 1 else 0.1
+        return self
 
 class SplitCreate(BaseModel):
     dataset_version_id: str
