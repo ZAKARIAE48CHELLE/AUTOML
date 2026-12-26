@@ -54,7 +54,7 @@ function ModelPanel({ mv, onChanged }: { mv: ModelVersion; onChanged: () => void
       <PredictCard mv={mv} projectId={projectId!} />
       <Modal open={!!alias} onClose={() => setAlias(null)} title={`Promouvoir en ${alias}`} footer={<><Button variant="secondary" onClick={() => setAlias(null)}>Annuler</Button><Button variant="danger" loading={promote.isPending} disabled={!checks.test} onClick={() => promote.mutate()}>Je comprends, promouvoir</Button></>}>
         <ErrorBanner error={promote.error} />
-        <div className="mb-3 flex gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><AlertOctagon className="h-5 w-5 shrink-0" />Action engageante (L3) : votre clic crée une approbation individuelle liée à cette version de modèle. L'alias précédent repassera en « candidate ».</div>
+        <div className="mb-3 flex gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800"><AlertOctagon className="h-5 w-5 shrink-0" />Action engageante (L3) : votre clic crée une approbation individuelle liée à cette version de modèle.{alias === 'production' && ' S\'il y a déjà une version en production, elle repassera en « staging ».'}</div>
         <ul className="space-y-1 text-sm"><li className="flex items-center gap-2">{checks.test ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <XCircle className="h-4 w-4 text-red-500" />}Évalué sur le jeu de test</li><li className="flex items-center gap-2">{checks.repro ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <XCircle className="h-4 w-4 text-red-500" />}Informations de reproductibilité (exécution, artefacts)</li></ul>
       </Modal>
     </div>)

@@ -150,7 +150,8 @@ export function registerTraining() {
   route('PUT', '/models/registry/{model_version_id}/alias', ({ params, body }) => {
     const m = db.registry.find((x) => x.id === params.model_version_id); if (!m) throw notFound('ModelVersion', params.model_version_id)
     if (!body?.promotion_id) throw bad('PROMOTION_REQUIRED', 'promotion_id requis : le changement d\'alias passe par la porte de promotion (E4).')
-    db.registry.filter((x) => x.name === m.name && x.alias === body.alias).forEach((x) => (x.alias = 'candidate')); m.alias = body.alias; return clone(m)
+    if (body.alias === 'production') db.registry.filter((x) => x.name === m.name && x.alias === 'production').forEach((x) => (x.alias = 'staging')); // même règle que E2
+    m.alias = body.alias; return clone(m)
   }, { internal: true })
 
   route('PUT', '/models/registry/{model_version_id}/threshold', ({ params, body }) => {
