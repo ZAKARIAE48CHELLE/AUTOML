@@ -96,6 +96,7 @@ def handle_train_model(db: Session, req: NodeExecutionRequest) -> NodeExecutionR
             params=hyperparams,
             metrics=result["metrics"],
             metrics_std=result.get("metrics_std"),
+            cv_metrics=result.get("cv_metrics"),
             test_evaluated=False,
             artifacts=[{"name": result["artifact_filename"], "kind": "joblib", "checksum": result["checksum"]}],
             mlflow_run_id=mlflow_run_id,

@@ -79,3 +79,20 @@ def test_confusion_matrix_keeps_a_class_missing_from_the_validation_rows(tmp_pat
     X_val, y_val = pd.DataFrame({"a": [0.0, 0.0]}), np.array([0, 0])  # only "no" rows
     res = train_model("logistic_regression", X, y, X_val, y_val, run_id="run_cm_test", class_labels=["no", "yes"])
     assert res["diagnostics"]["confusion_matrix"] == [[2, 0], [0, 0]]
+
+
+def test_cross_validation_mean_goes_with_its_spread(tmp_path, monkeypatch):
+    """Perfect on the validation rows, not on the folds: the spread belongs to the mean of the folds."""
+    monkeypatch.setenv("ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    load_service("e2-training-service", tmp_path / "e2_cv.db", monkeypatch)
+    from app.engine.trainer import train_model
+
+    X = pd.DataFrame({"a": [0.0, 1.0] * 15})
+    y = np.array([0, 1] * 15)
+    y[:3] = 1 - y[:3]  # three rows the model cannot get right
+    X_val, y_val = pd.DataFrame({"a": [0.0, 1.0] * 5}), np.array([0, 1] * 5)
+    res = train_model("logistic_regression", X, y, X_val, y_val, run_id="run_cv_test", cv_folds=5)
+    assert res["metrics"]["accuracy"] == 1.0
+    assert res["cv_metrics"]["accuracy"] == 0.9 and res["metrics_std"]["accuracy"] > 0
+    no_cv = train_model("logistic_regression", X, y, X_val, y_val, run_id="run_nocv_test", cv_folds=1)
+    assert no_cv["cv_metrics"] is None and no_cv["metrics_std"] is None

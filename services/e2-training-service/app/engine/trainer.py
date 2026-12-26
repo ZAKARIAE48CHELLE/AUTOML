@@ -361,7 +361,8 @@ def _run_cross_validation(
     cv_folds: int,
     preprocessor: Any = None,
     allow_custom: bool = False,
-) -> Optional[Dict[str, float]]:
+) -> Optional[Dict[str, Dict[str, float]]]:
+    """{"mean": ..., "std": ...} of each metric over the folds of the training rows, or None without cross-validation."""
     if cv_folds <= 1 or task not in ("classification", "regression"):
         return None
     if len(X) < cv_folds:
@@ -386,7 +387,10 @@ def _run_cross_validation(
         for k, v in m.items():
             fold_scores.setdefault(k, []).append(float(v))
 
-    return {k: round(float(np.std(vals)), 4) for k, vals in fold_scores.items() if vals}
+    return {
+        "mean": {k: round(float(np.mean(vals)), 4) for k, vals in fold_scores.items() if vals},
+        "std": {k: round(float(np.std(vals)), 4) for k, vals in fold_scores.items() if vals},
+    }
 
 
 def train_model(
@@ -418,7 +422,7 @@ def train_model(
         else base_estimator
     )
     diagnostics: Dict[str, Any] = {}
-    metrics_std: Optional[Dict[str, float]] = None
+    cv: Optional[Dict[str, Dict[str, float]]] = None
 
     if task == "clustering":
         if hasattr(estimator, "predict"):
@@ -456,7 +460,7 @@ def train_model(
             if task in ("classification", "text_classification")
             else compute_regression_metrics(y_train, train_pred)
         )
-        metrics_std = _run_cross_validation(
+        cv = _run_cross_validation(
             model_id, X_train, y_train, task, params, seed, effective_cv, preprocessor=preprocessor, allow_custom=allow_custom
         )
         if task in ("classification", "text_classification"):
@@ -499,7 +503,8 @@ def train_model(
         "estimator": estimator,
         "metrics": val_metrics,
         "train_metrics": train_metrics,
-        "metrics_std": metrics_std,
+        "metrics_std": (cv or {}).get("std"),
+        "cv_metrics": (cv or {}).get("mean"),
         "diagnostics": diagnostics,
         "duration_s": duration_s,
         "artifact_path": str(artifact_path),

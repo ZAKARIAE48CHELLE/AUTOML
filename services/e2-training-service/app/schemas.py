@@ -137,7 +137,8 @@ class ExperimentRun(BaseModel):
     primary_metric: str
     params: Dict[str, Any]
     metrics: Dict[str, float]
-    metrics_std: Optional[Dict[str, float]] = None
+    metrics_std: Optional[Dict[str, float]] = None  # spread of cv_metrics over the folds
+    cv_metrics: Optional[Dict[str, float]] = None  # mean over the folds; metrics = the validation rows
     test_metrics: Optional[Dict[str, float]] = None
     test_evaluated: bool = False
     artifacts: List[ArtifactRef] = []

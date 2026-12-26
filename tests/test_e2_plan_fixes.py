@@ -115,6 +115,8 @@ def test_e2_plan_all_six_fixes(tmp_path, monkeypatch):
         assert run["workflow_version_id"] == "wfv_e2e_1"
         # Item 5: metrics_std populated from cv_folds=5
         assert run["metrics_std"] is not None and "f1" in run["metrics_std"]
+        # ... with the mean it belongs to (the page put it beside the validation score: "1 ± 0.100")
+        assert set(run["cv_metrics"]) == set(run["metrics_std"])
         # Item 6: confusion_matrix stored and exposed
         assert isinstance(run.get("confusion_matrix"), list) and len(run["confusion_matrix"]) == 2
         # ... with the label of each line, in the matrix order (the page showed "Classe 0 / Classe 1")

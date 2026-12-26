@@ -23,8 +23,12 @@ export function RunDetail() {
       <PageHeader title={r.name} subtitle={`${r.model_id} · ${fmtDate(r.created_at)} · ${r.duration_s} s · graine ${r.seed}`} actions={<Button variant="secondary" loading={ex.isPending} onClick={() => ex.mutate()}><Sparkles className="h-4 w-4" />Expliquer ce résultat</Button>} />
       {ex.data && <Card className="mb-4" title={<span className="flex items-center gap-2">Explication de l'assistant {ex.data.simulated && <SimBadge />}</span>}><Markdown text={ex.data.text} className="text-sm" /><EvidenceList items={ex.data.evidence_refs} /></Card>}
       <ErrorBanner error={ex.error} />
-      <h2 className="mb-2 text-sm font-semibold text-slate-700">Validation croisée</h2>
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">{Object.entries(r.metrics).map(([k, v]) => <Metric key={k} label={k + (k === r.primary_metric ? ' ★' : '')} value={fmtNum(v)} sub={r.metrics_std ? `± ${fmtNum(r.metrics_std[k])}` : undefined} />)}</div>
+      <h2 className="mb-2 text-sm font-semibold text-slate-700">Validation</h2>
+      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">{Object.entries(r.metrics).map(([k, v]) => <Metric key={k} label={k + (k === r.primary_metric ? ' ★' : '')} value={fmtNum(v)} />)}</div>
+      {/* L'écart type est celui des plis : il va avec leur moyenne, pas avec le score des lignes de validation. */}
+      {r.cv_metrics && <>
+        <h2 className="mb-2 text-sm font-semibold text-slate-700">Validation croisée (moyenne des plis)</h2>
+        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">{Object.entries(r.cv_metrics).map(([k, v]) => <Metric key={k} label={k + (k === r.primary_metric ? ' ★' : '')} value={fmtNum(v)} sub={r.metrics_std ? `± ${fmtNum(r.metrics_std[k])}` : undefined} />)}</div></>}
       <h2 className="mb-2 text-sm font-semibold text-slate-700">Jeu de test</h2>
       {r.test_evaluated && r.test_metrics ? <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">{Object.entries(r.test_metrics).map(([k, v]) => <Metric key={k} label={k} value={fmtNum(v)} />)}</div> : <div className="mb-4"><Note>Le jeu de test n'a pas été utilisé pour ce run. Il ne peut l'être qu'une fois, via un nœud eval.final_test approuvé individuellement.</Note></div>}
       <div className="grid gap-4 lg:grid-cols-2">
