@@ -332,7 +332,7 @@ class Agent:
         seen_calls: set = set()
         grounding_repairs = 0
         try:
-            for _ in range(self.limits.max_steps + self.limits.max_repairs + 1):
+            for _ in range(self.limits.max_steps + self.limits.max_repairs + 2):   # +1: the one write allowed past the cap
                 checkpoint()
                 d = call_structured(self.llm, msgs, Decision, usage=usage, purpose="decide",
                                     max_repairs=self.limits.max_repairs, schema=self._schema, should_stop=should_stop)
@@ -341,7 +341,11 @@ class Agent:
                     writes = (t := self.registry.get(d.tool or "")) is not None and t.mutates
                     # reads may have used the budget: one write still goes through, else the turn can only pretend
                     if len(res.invocations) >= self.limits.max_steps + (writes and not self._mutated(res, any_outcome=True)):
-                        msgs.append({"role": "user", "content": "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
+                        improve = (ctx.mode == "auto" and _IMPROVE.search(user_text)
+                                   and not self._mutated(res, any_outcome=True))
+                        msgs.append({"role": "user", "content": "Plafond d'appels de lecture atteint : appelle maintenant "
+                                     "propose_auto_plan (ou derive_tuning_version)." if improve else
+                                     "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
                         continue
                     if d.tool == "search_knowledge":
                         norm_q = " ".join(str((d.args or {}).get("query") or "").strip().lower().split())

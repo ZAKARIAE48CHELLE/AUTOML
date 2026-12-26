@@ -233,12 +233,15 @@ def test_improve_request_still_plans_after_reads_used_the_budget(env, monkeypatc
     reads = [{"action": "call_tool", "tool": t, "args": a} for t, a in [
         ("list_experiments", {}), ("list_workflows", {}), ("list_datasets", {}),
         ("recommend_models", {"task_type": "classification"}), ("list_models", {})]]
-    llm = FakeLLM(reads + [{"action": "answer", "answer": "Je vais créer un plan AutoML pour améliorer knn."},
+    llm = FakeLLM(reads + [{"action": "call_tool", "tool": "get_experiment", "args": {"run_id": "run_x"}},   # live: one more read
+                           {"action": "answer", "answer": "Je vais créer un plan AutoML pour améliorer knn."},
                            {"action": "call_tool", "tool": "propose_auto_plan", "args": {"task": "classification"}},
                            {"action": "answer", "answer": "Plan proposé : 3 modèles, à approuver dans le Studio."}])
     r = Agent(llm, reg).run("Améliore mon modèle, son score f1 est trop faible.", ctx)
     assert r.invocations[-1]["name"] == "propose_auto_plan" and r.invocations[-1]["outcome"] == "ok"
     assert r.answer.startswith("Plan proposé")
+    capped = [m["content"] for m in llm.requests[-1].messages if m["content"].startswith("Plafond")]
+    assert capped and "propose_auto_plan" in capped[0]   # the cap points to the plan, not to "answer now"
 
 def test_best_run_never_compares_runs_of_another_dataset_or_metric(env, monkeypatch):
     """Browser test: best_run() picked a 0.99 of another dataset over the user's latest work."""
