@@ -204,3 +204,19 @@ def test_auto_mode_sends_improve_requests_from_create_workflow_to_the_auto_plan(
     ctx.user_text = ctx.user_message = "Améliore le meilleur modèle."
     inv = dispatch(reg, "create_workflow", {"task": "classification", "target": "churn"}, ctx)
     assert inv["outcome"] == "invalid_args" and "propose_auto_plan" in inv["error"]["message"]
+
+
+def test_improve_request_that_only_announces_a_plan_is_made_to_call_it(env, monkeypatch):
+    """Live 2026-12-26: 'Améliore le meilleur modèle.' got 'je vais créer un plan…' and no plan."""
+    import fakes
+    reg, ctx, e4, _ = env
+    plan(env)
+    monkeypatch.setattr(fakes, "RUNS", [{**fakes.RUNS[0], "model_id": "knn", "metrics": {"f1": 0.95}}])
+    new_turn(ctx)
+    llm = FakeLLM([{"action": "call_tool", "tool": "list_experiments", "args": {}},
+                   {"action": "answer", "answer": "Je vais créer un plan AutoML pour améliorer knn."},
+                   {"action": "call_tool", "tool": "propose_auto_plan", "args": {"task": "classification"}},
+                   {"action": "answer", "answer": "Plan proposé : 3 modèles, à approuver dans le Studio."}])
+    r = Agent(llm, reg).run("Améliore le meilleur modèle.", ctx)
+    assert [i["name"] for i in r.invocations] == ["list_experiments", "propose_auto_plan"]
+    assert r.invocations[-1]["outcome"] == "ok" and r.answer.startswith("Plan proposé")

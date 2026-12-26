@@ -26,6 +26,7 @@ from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, fo
                               grounded_hyperparam_numbers, normalize_model_name, stat_tests_in,
                               ungrounded_hyperparams, ungrounded_models, ungrounded_stat_tests)
 from .tools import Registry, ToolContext, dispatch
+from .tools.workflow_tools import _IMPROVE
 
 FORBIDDEN = ["train_model", "run_execution", "final_test", "promote_model", "export_data", "delete_data",
              "run_code", "run_sql", "change_permissions", "other"]
@@ -364,6 +365,14 @@ class Agent:
                     grounding_repairs += 1   # "I need to call X" without calling it: make it call X
                     msgs.append({"role": "user", "content": f"Tu as mentionné l'outil {named[0]} sans l'appeler. "
                                                             "Appelle-le maintenant avec l'action call_tool."})
+                    continue
+                planned = any(i["name"] in ("propose_auto_plan", "derive_tuning_version") for i in res.invocations)
+                if (ctx.mode == "auto" and _IMPROVE.search(user_text) and not planned
+                        and grounding_repairs < self.limits.max_repairs and len(res.invocations) < self.limits.max_steps):
+                    grounding_repairs += 1   # live: "je vais créer un plan…" and the turn ended without one
+                    msgs.append({"role": "user", "content": "Mode Auto, demande d'amélioration : n'annonce pas le plan, "
+                                                            "appelle maintenant propose_auto_plan (ou derive_tuning_version "
+                                                            "s'il existe déjà une exécution réussie du plan)."})
                     continue
                 failed_edit = self._failed_edit(res)
                 if failed_edit and _CLAIM.search(answer):
