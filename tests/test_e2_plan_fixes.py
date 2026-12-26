@@ -117,6 +117,8 @@ def test_e2_plan_all_six_fixes(tmp_path, monkeypatch):
         assert run["metrics_std"] is not None and "f1" in run["metrics_std"]
         # Item 6: confusion_matrix stored and exposed
         assert isinstance(run.get("confusion_matrix"), list) and len(run["confusion_matrix"]) == 2
+        # ... with the label of each line, in the matrix order (the page showed "Classe 0 / Classe 1")
+        assert run["class_labels"] == ["no", "yes"]
 
         # Register BEFORE final evaluation, then run final evaluation -> test_evaluated syncs
         reg = client.post("/models/registry", json={

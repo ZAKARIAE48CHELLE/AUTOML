@@ -143,6 +143,7 @@ class ExperimentRun(BaseModel):
     artifacts: List[ArtifactRef] = []
     curve: Optional[List[LearningCurvePoint]] = None
     confusion_matrix: Optional[List[List[int]]] = None
+    class_labels: Optional[List[str]] = None  # label of each line/column of confusion_matrix
     mlflow_run_id: str
     execution_id: Optional[str] = None
     workflow_version_id: Optional[str] = None

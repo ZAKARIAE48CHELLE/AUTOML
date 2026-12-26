@@ -67,3 +67,15 @@ def test_e2_train_model_with_packages_prep_and_adaboost(tmp_path, monkeypatch):
     loaded = joblib.load(res["artifact_path"])
     preds = loaded.predict(X_val)
     assert len(preds) == n_va
+
+
+def test_confusion_matrix_keeps_a_class_missing_from_the_validation_rows(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARTIFACTS_DIR", str(tmp_path / "artifacts"))
+    load_service("e2-training-service", tmp_path / "e2_cm.db", monkeypatch)
+    from app.engine.trainer import train_model
+
+    X = pd.DataFrame({"a": [0.0, 1.0] * 10})
+    y = np.array([0, 1] * 10)
+    X_val, y_val = pd.DataFrame({"a": [0.0, 0.0]}), np.array([0, 0])  # only "no" rows
+    res = train_model("logistic_regression", X, y, X_val, y_val, run_id="run_cm_test", class_labels=["no", "yes"])
+    assert res["diagnostics"]["confusion_matrix"] == [[2, 0], [0, 0]]

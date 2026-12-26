@@ -461,7 +461,10 @@ def train_model(
         )
         if task in ("classification", "text_classification"):
             try:
-                diagnostics["confusion_matrix"] = confusion_matrix(y_val, val_pred).tolist()
+                # y is the index of each label (see _split_part_xy): give them all, so a class missing from the validation
+                # rows keeps its line and class_labels always matches the matrix
+                all_classes = list(range(len(class_labels))) if class_labels else None
+                diagnostics["confusion_matrix"] = confusion_matrix(y_val, val_pred, labels=all_classes).tolist()
             except Exception:
                 pass
 

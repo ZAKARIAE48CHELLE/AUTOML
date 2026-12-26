@@ -31,7 +31,7 @@ export function RunDetail() {
         {r.curve && <Card title="Courbe d'apprentissage"><CurveChart data={r.curve} /></Card>}
         {r.confusion_matrix && r.confusion_matrix.length > 0 && (
           <Card title="Matrice de confusion">
-            <ConfusionMatrixTable matrix={r.confusion_matrix} />
+            <ConfusionMatrixTable matrix={r.confusion_matrix} labels={r.class_labels} />
           </Card>
         )}
         <Card title="Configuration"><pre className="overflow-auto rounded bg-slate-50 p-3 text-xs">{JSON.stringify({ model_id: r.model_id, params: r.params, primary_metric: r.primary_metric, seed: r.seed }, null, 2)}</pre></Card>

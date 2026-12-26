@@ -42,7 +42,7 @@ export function Experiments() {
                       </Link>
                       <span className="shrink-0 font-mono text-[11px] text-slate-500">{run?.model_id}</span>
                     </div>
-                    <ConfusionMatrixTable matrix={cm} />
+                    <ConfusionMatrixTable matrix={cm} labels={run?.class_labels} />
                   </div>
                 )
               })}
