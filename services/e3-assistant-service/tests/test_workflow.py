@@ -270,3 +270,16 @@ def test_get_execution_returns_the_trained_runs_scores_and_the_best_run(env, mon
     assert g["data"]["runs"][0]["validation_metrics"] == {"f1 (F1)": 0.9}
     assert f"run_{trains[0]}" in g["data"]["final_test_note"]           # the final test is for the compared best only
 
+
+
+def test_a_requested_tuning_and_its_time_limit_are_built_and_said(env):
+    """Browser test 2026-12-26: 'tuning limité à 10 min' gave a plan with no tuning, and the reply did not say so."""
+    reg, ctx, e4 = env
+    ctx.user_text = ctx.user_message = "Crée un workflow de classification pour prédire churn, avec un tuning limité à 10 min."
+    inv = created(env)
+    tune = wb.nodes_of(e4.versions[inv["data"]["version_id"]]["spec"], "train.tune")
+    assert len(tune) == 1 and tune[0]["params"]["budget"]["max_minutes"] == 10
+    assert "tuning de" in inv["data"]["change"] and "10 min max" in inv["data"]["change"]
+    ctx.user_text = ctx.user_message = "Prédis churn en classification avec un tuning de 90 minutes."
+    inv = created(env)
+    assert "60 min max" in inv["data"]["change"] and "90 min demandées" in inv["data"]["change"]

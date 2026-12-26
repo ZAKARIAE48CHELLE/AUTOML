@@ -22,7 +22,7 @@ from ..contracts import contracts
 from ..policy import policy
 from .read_tools import ev, pick_best, resolve_workflow, run_view
 from .registry import Registry, Tool, ToolContext, ToolDenied, ToolResult
-from .workflow_tools import CreateWorkflowArgs, MetricId, TaskName, _saved, create_workflow
+from .workflow_tools import CreateWorkflowArgs, MetricId, TaskName, _saved, create_workflow, user_tuning
 
 RUN_ACTION = "execution_requested"
 
@@ -125,6 +125,9 @@ def propose_auto_plan(a: AutoPlanArgs, ctx: ToolContext) -> ToolResult:
     if run:
         res.data["best_run"] = run_view(run)
     budget = plan_budget(len(models))
+    asked = user_tuning(ctx)
+    if asked:   # "tuning limité à 10 min": the plan's tuning step and budget take the user's limit
+        budget["max_minutes"] = asked["max_minutes"]
     res.data["auto_plan"] = {
         "portfolio": models, "plan_budget": budget,
         "steps": [f"1. Entraîner {len(models)} modèles et les comparer (même split, même prétraitement, même métrique).",
@@ -233,7 +236,9 @@ def derive_tuning_version(a: TuneArgs, ctx: ToolContext) -> ToolResult:
         raise wb.BuildError(f"Le meilleur run {best} ne provient d'aucun nœud train.model de cette version.")
     if wb.nodes_of(spec, "train.tune"):
         raise wb.BuildError("Cette version contient déjà une étape de tuning.")
-    new = wb.add_tuning(spec, winner["id"], dict(policy.AUTO_TUNE_BUDGET))
+    asked = user_tuning(ctx)
+    new = wb.add_tuning(spec, winner["id"], {"trials": asked["trials"], "max_minutes": asked["max_minutes"]} if asked
+                        else dict(policy.AUTO_TUNE_BUDGET))
     model_id = winner["params"]["model_id"]
     change = f"Tuning de {model_id} (meilleur run {best}, {policy.AUTO_TUNE_BUDGET['trials']} essais)"
     r = ctx.clients.create_version(wf["id"], e["workflow_version_id"], new, f"IA : {change}"[:80])

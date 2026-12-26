@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import workflow_builder as wb
 from ..contracts import contracts
+from ..policy import policy
 from .read_tools import ev, resolve_dsv, resolve_workflow, summarize_spec
 from .registry import Registry, Tool, ToolContext, ToolResult
 
@@ -168,6 +169,20 @@ def _user_metric(task: str, ctx: ToolContext) -> Optional[str]:
 _IMPROVE = re.compile(r"am[ée]liore|optimise|meilleur mod[eè]le|automl|tuning", re.IGNORECASE)
 
 
+_TUNING = re.compile(r"tuning|optimis|hyperparam|réglage", re.IGNORECASE)
+
+
+def user_tuning(ctx: ToolContext) -> Optional[Dict[str, Any]]:
+    """Tuning the user asked for, with their time limit ("tuning limité à 10 min"), within the shared caps; None if not asked."""
+    text = ctx.user_message or ctx.user_text or ""
+    if not _TUNING.search(text):
+        return None
+    m = re.search(r"(\d+)\s*min", text, re.IGNORECASE)
+    asked = int(m.group(1)) if m else None
+    minutes = min(asked or policy.AUTO_TUNE_BUDGET["max_minutes"], policy.BUDGET_CAPS["max_minutes"])
+    return {"trials": policy.AUTO_TUNE_BUDGET["trials"], "max_minutes": minutes, "asked_minutes": asked}
+
+
 def create_workflow(a: CreateWorkflowArgs, ctx: ToolContext, with_register: bool = True,
                     confirmed_target: bool = False) -> ToolResult:
     if with_register and ctx.mode == "auto" and _IMPROVE.search(ctx.user_message or ""):
@@ -183,13 +198,20 @@ def create_workflow(a: CreateWorkflowArgs, ctx: ToolContext, with_register: bool
         raise wb.BuildError(f"Modèle(s) indisponible(s) dans le catalogue E2 : {', '.join(blocked)}.")
     spec = wb.build_workflow(a.task, v["id"], v.get("schema") or [], a.target, a.primary_metric, list(a.models),
                             with_register=with_register)
+    tuning, tuning_text = user_tuning(ctx) if with_register else None, ""
+    if tuning:   # asked in the same sentence: built now, never dropped silently
+        first = wb.nodes_of(spec, "train.model")[0]
+        spec = wb.add_tuning(spec, first["id"], {"trials": tuning["trials"], "max_minutes": tuning["max_minutes"]})
+        capped = tuning["asked_minutes"] and tuning["asked_minutes"] > tuning["max_minutes"]
+        tuning_text = (f", tuning de {first['params']['model_id']} ({tuning['trials']} essais, {tuning['max_minutes']} min max"
+                       + (f", plafond de la politique au lieu des {tuning['asked_minutes']} min demandées" if capped else "") + ")")
     target = spec["metadata"].get("target")
     name = a.name or f"Plan IA — {target or a.task} ({v.get('name')})"
     r = ctx.clients.create_workflow(ctx.project_id, name, spec)
     models = [n["params"]["model_id"] for n in wb.nodes_of(spec, "train.model")]
     return _saved(ctx, r["workflow_id"], r["version_id"], None, spec,
                   f"Workflow {a.task} créé : cible {target}, métrique {spec['metadata']['objective']['primary_metric']}, "
-                  f"modèles {', '.join(models)}" + (", puis test final et enregistrement (à approuver)" if with_register else ""), name)
+                  f"modèles {', '.join(models)}{tuning_text}" + (", puis test final et enregistrement (à approuver)" if with_register else ""), name)
 
 
 def _edit(ctx: ToolContext, wf_id: Optional[str], op) -> ToolResult:
