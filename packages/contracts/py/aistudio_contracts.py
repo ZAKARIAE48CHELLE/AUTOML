@@ -154,12 +154,16 @@ def _defaults(props: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 def build_template_spec(task: str, dsv_id: str, schema: List[Dict[str, Any]], target: Optional[str] = None,
                         metric: Optional[str] = None, origin: str = "human", goal_id: Optional[str] = None,
-                        model_name: Optional[str] = None, gate_dl: bool = False, full: bool = True) -> Dict[str, Any]:
-    """Complete, valid pipeline for a type (mirror of buildTemplateSpec in pipelines.ts)."""
+                        model_name: Optional[str] = None, gate_dl: bool = False, full: bool = True,
+                        model_id: Optional[str] = None, model_params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Complete, valid pipeline for a type (mirror of buildTemplateSpec in pipelines.ts).
+    model_id: train only this model, with model_params over its defaults, instead of the models of the template."""
     pt = pipeline_type(task)
     roles = guess_roles(schema, task, target)
     metric = metric if metric in pt["metrics"] else pt["default_metric"]
     models = [m for m in pt["template"]["models"] if gate_dl or not MODEL_BY_ID.get(m, {}).get("deep_learning")] or pt["template"]["models"][:1]
+    if model_id:
+        models = [model_id]
     split = {"strategy": pt["default_split"], "test_ratio": 0.2, "cv_folds": 3 if task in ("image_classification", "forecasting") else 5, "seed": 42, **roles}
     node = lambda i, t, p, col, row=0.0: {"id": i, "type": t, "type_version": "1.0", "params": p, "ui": {"x": col * 250, "y": row * 150}}  # noqa: E731
     edge = lambda i, fn, fp, tn, tp: {"id": i, "from": {"node": fn, "port": fp}, "to": {"node": tn, "port": tp}}  # noqa: E731
@@ -170,7 +174,8 @@ def build_template_spec(task: str, dsv_id: str, schema: List[Dict[str, Any]], ta
     for i, mid in enumerate(models):
         nid = f"n{4 + i}"
         train_ids.append(nid)
-        nodes.append(node(nid, "train.model", {"model_id": mid, "params": _defaults(MODEL_BY_ID.get(mid, {}).get("params_schema", {}).get("properties")),
+        nodes.append(node(nid, "train.model", {"model_id": mid, "params": {**_defaults(MODEL_BY_ID.get(mid, {}).get("params_schema", {}).get("properties")),
+                                                                               **(model_params or {} if model_id else {})},
                                                "primary_metric": metric, "seed": 42}, 3, i - (len(models) - 1) / 2))
         edges += [edge(f"e{len(edges) + 1}", "n2", "split", nid, "split"), edge(f"e{len(edges) + 2}", "n3", "spec", nid, "spec")]
     k = 4 + len(models)

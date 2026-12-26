@@ -722,6 +722,27 @@ def test_require_auth_blocks_anonymous_requests_but_not_health(e4, monkeypatch):
         assert sse_ok.status_code == 404  # authenticated through the query string, then not found
 
 
+def test_quick_training_trains_the_model_picked_in_the_form(e4):
+    """The model and its hyperparameters were ignored: the template's own models were trained instead."""
+    m = e4()
+    form = {"template_id": "quick_train", "project_id": "p1", "dataset_version_id": "dsv_1", "target": "churn"}
+    with TestClient(m.app) as c:
+        def created(**body):
+            r = c.post("/workflows/from-template", json={**form, **body})
+            assert r.status_code == 201, r.text
+            spec = m.VERSIONS_DB[r.json()["version_id"]]["spec"]
+            report = c.post(f"/workflows/{r.json()['workflow_id']}/versions/{r.json()['version_id']}/validate").json()
+            assert next(x for x in report["layers"] if x["layer"] == "structure")["status"] != "error", report
+            return [n["params"] for n in spec["nodes"] if n["type"] == "train.model"]
+
+        picked = created(model_id="adaboost", params={"n_estimators": 80}, primary_metric="f1_macro")
+        assert [(p["model_id"], p["primary_metric"]) for p in picked] == [("adaboost", "f1_macro")]
+        assert picked[0]["params"] == {"n_estimators": 80, "learning_rate": 1.0}  # typed value over the model's defaults
+        regression = created(task="regression", target="price", model_id="ridge", params={}, primary_metric="mae")
+        assert [(p["model_id"], p["primary_metric"]) for p in regression] == [("ridge", "mae")]
+        assert len(created()) == 2  # no model given: the template's models, as before
+
+
 # ---------------------------------------------------------------------------
 # Reproducibility proof: the bundle's own scripts re-train and must give back the recorded metric
 # ---------------------------------------------------------------------------

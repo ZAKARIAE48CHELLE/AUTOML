@@ -499,10 +499,14 @@ def create_from_template(p: Dict[str, Any]):
     if not project_id:
         raise api_error(400, "BAD_REQUEST", "project_id requis.")
     origin = p.get("origin") if p.get("origin") in ("human", "ai") else "human"
+    # Quick training sends the model picked in the form and its hyperparameters (in params, beside the template's own keys).
+    model_id = p.get("model_id") if template_id == "quick_train" else None
+    model_params = {k: v for k, v in params.items() if k not in ("dataset_version_id", "target", "task")}
     if version or task != "classification" or template_id in ("full_pipeline", "quick_train"):
         spec = contracts.build_template_spec(task, dsv or "", (version or {}).get("schema") or [], target=target,
                                              metric=p.get("primary_metric"), origin=origin, goal_id=p.get("goal_id"),
-                                             model_name=p.get("model_name"), full=template_id != "quick_train")
+                                             model_name=p.get("model_name"), full=template_id != "quick_train",
+                                             model_id=model_id, model_params=model_params)
         if target and not (version or {}).get("schema"):
             # Sans schéma (E1 injoignable) : la cible indiquée reste appliquée au split et aux métadonnées.
             spec["metadata"]["target"] = target
