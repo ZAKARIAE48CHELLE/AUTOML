@@ -204,6 +204,17 @@ def claims_run(answer: str) -> bool:
     return any(not _NEGATION.search(answer[:m.start()]) for m in _RUN_CLAIM.finditer(answer or ""))
 
 
+# Claims that something was made this turn ("a été créé", "j'ai ajouté"); a description of an old item may match too,
+# which only costs one repair message.
+_DONE_CLAIM = re.compile(r"(j'ai (?:créé|ajouté|modifié|enregistré)|(?:a|ont) été (?:créée?s?|ajoutée?s?|modifiée?s?|"
+                         r"enregistrée?s?)|(?:was|were|has been|have been) (?:created|added|saved)|i(?: have|'ve)? "
+                         r"(?:created|added))", re.IGNORECASE)
+
+
+def claims_done(answer: str) -> bool:
+    return any(not _NEGATION.search(answer[:m.start()]) for m in _DONE_CLAIM.finditer(answer or ""))
+
+
 def numbers_in(text: str) -> List[str]:
     """Numbers written in prose, ignoring identifiers such as dsv_299f274c or n4."""
     return _NUM.findall(_ID_TOKEN.sub(" ", text or ""))
@@ -327,7 +338,9 @@ class Agent:
                                     max_repairs=self.limits.max_repairs, schema=self._schema, should_stop=should_stop)
                 msgs.append({"role": "assistant", "content": d.model_dump_json(exclude_none=True)})
                 if d.action == "call_tool":
-                    if len(res.invocations) >= self.limits.max_steps:
+                    writes = (t := self.registry.get(d.tool or "")) is not None and t.mutates
+                    # reads may have used the budget: one write still goes through, else the turn can only pretend
+                    if len(res.invocations) >= self.limits.max_steps + (writes and not self._mutated(res, any_outcome=True)):
                         msgs.append({"role": "user", "content": "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
                         continue
                     if d.tool == "search_knowledge":
@@ -511,6 +524,17 @@ class Agent:
                                   "Pouvez-vous préciser l'élément visé (nom ou identifiant affiché dans l'application) ?"
                                   + ("\n\n" + res.answer if res.evidence else ""))
                     break
+                if not self._mutated(res) and claims_done(answer):
+                    if grounding_repairs < self.limits.max_repairs:
+                        grounding_repairs += 1
+                        msgs.append({"role": "user", "content": "Rien n'a été créé ni modifié dans ce tour. Appelle "
+                                                                "maintenant l'outil qui le fait (create_workflow…), ou dis "
+                                                                "que ce n'est pas encore fait."})
+                        continue
+                    res.answer, res.fallback_used, res.false_action_claim = (
+                        "Rien n'a été créé ni modifié dans ce tour (aucun workflow n'a été créé). Redemandez-le en "
+                        "précisant le dataset et la colonne à prédire, ou créez-le depuis le Studio.", True, True)
+                    break
                 res.answer, res.grounded = answer, True
                 break
             if not res.answer:
@@ -531,6 +555,11 @@ class Agent:
         res.answer = plain_answer(res.answer, self.registry.names(), english)
         res.evidence = unique_evidence(res.evidence)[:12]
         return res
+
+    def _mutated(self, res: TurnResult, any_outcome: bool = False) -> bool:
+        """A write tool ran this turn (succeeded, or any outcome)."""
+        return any((t := self.registry.get(i["name"])) is not None and t.mutates and (any_outcome or i["outcome"] == "ok")
+                   for i in res.invocations)
 
     def _failed_edit(self, res: TurnResult) -> Optional[str]:
         """Error of the last workflow edit attempted this turn, if no edit succeeded (else None)."""
