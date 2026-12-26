@@ -102,3 +102,16 @@ def test_a_vague_goal_is_answered_with_questions_and_no_plan(api):
     before = len(e4.workflows)
     p = c.post("/assistant/proposals", json={"goal_id": r["goal"]["id"], "dataset_version_id": DSV, "project_id": PROJECT})
     assert p.status_code == 422 and p.json()["code"] == "GOAL_INCOMPLETE" and len(e4.workflows) == before
+
+
+def test_a_goal_that_asks_for_tuning_gets_a_tuning_node_with_its_limit(api):
+    """Browser retest on 91c0f4a: 'Prédire churn avec run2_churn, tuning limité à 10 min' in the goal form gave a plan
+    with no tuning node (the chat built one)."""
+    c, e4, _ = api
+    g = c.post("/assistant/goals/parse", json={"text": "Prédire le churn, avec un tuning limité à 10 min",
+                                                "dataset_version_id": DSV}).json()["goal"]["id"]
+    r = c.post("/assistant/proposals", json={"goal_id": g, "dataset_version_id": DSV, "project_id": PROJECT})
+    assert r.status_code == 200, r.text
+    tune = [n for n in e4.versions[r.json()["workflow_version_id"]]["spec"]["nodes"] if n["type"] == "train.tune"]
+    assert len(tune) == 1 and tune[0]["params"]["budget"]["max_minutes"] == 10
+    assert any("10 min" in a for a in r.json()["assumptions"])

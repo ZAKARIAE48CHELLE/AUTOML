@@ -336,7 +336,7 @@ class FakeE4:
                           for w in self.workflows.values() if w["project_id"] == q.get("project_id")])
         if p == "/workflows/from-template" and req.method == "POST":
             dsv = (body.get("params") or {}).get("dataset_version_id") or ""
-            spec = contracts.build_template_spec(body["task"], dsv, [], target=(body.get("params") or {}).get("target"),
+            spec = contracts.build_template_spec(body["task"], dsv, SCHEMA if dsv == DSV else [], target=(body.get("params") or {}).get("target"),
                                                  origin="ai", goal_id=body.get("goal_id"))
             body = {"project_id": body["project_id"], "name": body.get("name") or "Plan", "spec": spec, "origin": "ai"}
             p = "/workflows"

@@ -177,7 +177,11 @@ _TUNING = re.compile(r"tuning|optimis|hyperparam|réglage", re.IGNORECASE)
 
 def user_tuning(ctx: ToolContext) -> Optional[Dict[str, Any]]:
     """Tuning the user asked for, with their time limit ("tuning limité à 10 min"), within the shared caps; None if not asked."""
-    text = ctx.user_message or ctx.user_text or ""
+    return tuning_from_text(ctx.user_message or ctx.user_text or "")
+
+
+def tuning_from_text(text: str) -> Optional[Dict[str, Any]]:
+    """Same, from any text (the goal form's sentence included)."""
     if not _TUNING.search(text):
         return None
     m = re.search(r"(\d+)\s*min", text, re.IGNORECASE)

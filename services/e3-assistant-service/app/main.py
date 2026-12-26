@@ -25,7 +25,9 @@ from .clients import ServiceClients, ServiceError
 from .database import check_db_health, get_db, init_db
 from .llm import LLMCancelled, LLMUnavailable, build_llm
 from .models import ConversationModel, MessageModel, PlanProposalRecord, ProjectModeModel, ProposalModel
+from . import workflow_builder as wb
 from .tools import ToolContext, build_registry
+from .tools.workflow_tools import tuning_from_text
 from .schemas import (
     ChatMessage, ChatMessageRequest, ChatMessageResponse, ConversationDetail, ConversationRename, ConversationSummary,
     GoalParseRequest, GoalParseResponse, GoalSpec, ObjectiveSpec,
@@ -438,7 +440,7 @@ def parse_goal(req: GoalParseRequest):
                     objective=ObjectiveSpec(primary_metric=metric, direction=contracts.metric_direction(metric)),
                     constraints=constraints, ambiguities=ambiguities)
     GOALS_DB[goal.id] = {**goal.model_dump(), "dataset_version_id": req.dataset_version_id, "project_id": version.get("project_id"),
-                         "blocking_questions": blocking}
+                         "blocking_questions": blocking, "text": text}
     warnings = ["Vérifiez le déséquilibre potentiel des classes avant le split stratifié."] if task == "classification" else []
     return GoalParseResponse(goal=goal, questions=questions, warnings=warnings, simulated=False, parsed_by=g["parser"])
 
@@ -461,6 +463,7 @@ def upstream_error(e: ServiceError) -> HTTPException:
 def create_proposal(req: PlanProposalRequest, db: Session = Depends(get_db)):
     p_id = f"prop_{uuid.uuid4().hex[:8]}"
     goal = GOALS_DB.get(req.goal_id) or {}
+    tuned = ""
     if goal.get("blocking_questions"):   # no workflow without a problem type and, when needed, a target: ask first
         raise HTTPException(status_code=422, detail={
             "code": "GOAL_INCOMPLETE", "details": {"questions": goal["blocking_questions"]},
@@ -477,6 +480,13 @@ def create_proposal(req: PlanProposalRequest, db: Session = Depends(get_db)):
         created = CLIENTS.create_from_template(body)
         wf_id, wfv_id = created["workflow_id"], created["version_id"]
         spec = CLIENTS.workflow_version(wf_id, wfv_id).get("spec") or {}
+        tuning, trains = tuning_from_text(goal.get("text") or ""), wb.nodes_of(spec, "train.model")
+        if tuning and trains and not wb.nodes_of(spec, "train.tune"):   # "tuning limité à 10 min": built, like the chat
+            spec = wb.add_tuning(spec, trains[0]["id"], {"trials": tuning["trials"], "max_minutes": tuning["max_minutes"]})
+            tuned = (f"Tuning de {trains[0]['params']['model_id']} : {tuning['trials']} essais, {tuning['max_minutes']} min max"
+                     + (f" (plafond de la politique au lieu des {tuning['asked_minutes']} min demandées)"
+                        if tuning["asked_minutes"] and tuning["asked_minutes"] > tuning["max_minutes"] else "") + ".")
+            wfv_id = CLIENTS.create_version(wf_id, wfv_id, spec, f"IA : {tuned}"[:80])["version_id"]
         node_types = (CLIENTS.node_types() or {}).get("node_types") or []
     except ServiceError as e:
         logger.warning(f"E4 proposal workflow creation failed: {e}")
@@ -490,7 +500,8 @@ def create_proposal(req: PlanProposalRequest, db: Session = Depends(get_db)):
             "architecture": f"Gabarit {pt['label']} : dataset → split ({pt['default_split']}) → prétraitement adapté → modèles → comparaison → test final.",
             "policy": "Approbations requises selon le mode de gouvernance avant exécution.",
         },
-        assumptions=[f"Type de pipeline : {pt['label']}."] + ([f"Cible : « {goal['target']} »."] if goal.get("target") else []),
+        assumptions=[f"Type de pipeline : {pt['label']}."] + ([f"Cible : « {goal['target']} »."] if goal.get("target") else [])
+                    + ([tuned] if tuned else []),
         warnings=[],
         evidence_refs=[
             {"source_type": "rule", "source_id": f"R-TPL-{task}", "summary": f"Gabarit du catalogue partagé pour {pt['label']}"},
