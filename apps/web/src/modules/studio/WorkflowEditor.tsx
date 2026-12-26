@@ -263,7 +263,8 @@ export function WorkflowEditor() {
           {diffQ.data.edges_added.length > 0 && <p className="text-green-700">+ arêtes : {diffQ.data.edges_added.join(', ')}</p>}
           {diffQ.data.edges_removed.length > 0 && <p className="text-red-700">− arêtes : {diffQ.data.edges_removed.join(', ')}</p>}
           {diffQ.data.nodes_changed.map((n) => <div key={n.id} className="rounded border p-2"><b>{n.id}</b>{n.changes.map((c, i) => <div key={i} className="font-mono text-xs"><span className="text-slate-500">{c.path}</span> : <span className="text-red-700">{JSON.stringify(c.before)}</span> → <span className="text-green-700">{JSON.stringify(c.after)}</span></div>)}</div>)}
-          {!diffQ.data.nodes_added.length && !diffQ.data.nodes_removed.length && !diffQ.data.nodes_changed.length && !diffQ.data.edges_added.length && !diffQ.data.edges_removed.length && <p>Aucune différence de contenu.</p>}</div>}
+          {!!diffQ.data.metadata_changed?.length && <div className="rounded border p-2"><b>pipeline</b>{diffQ.data.metadata_changed.map((c) => <div key={c.path} className="font-mono text-xs"><span className="text-slate-500">{c.path}</span> : <span className="text-red-700">{JSON.stringify(c.before)}</span> → <span className="text-green-700">{JSON.stringify(c.after)}</span></div>)}</div>}
+          {!diffQ.data.metadata_changed?.length && !diffQ.data.nodes_added.length && !diffQ.data.nodes_removed.length && !diffQ.data.nodes_changed.length && !diffQ.data.edges_added.length && !diffQ.data.edges_removed.length && <p>Aucune différence de contenu.</p>}</div>}
       </Modal>
     </div>,
     document.body,

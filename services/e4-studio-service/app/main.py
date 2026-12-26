@@ -630,7 +630,9 @@ def diff_version(wf: str, v: str, against: str):
             changed.append(NodeDiff(id=nid, changes=changes))
     ce = {e["id"] for e in cur["spec"]["edges"]}
     be = {e["id"] for e in base["spec"]["edges"]}
-    return WorkflowDiff(against=against, nodes_added=sorted(set(cn) - set(bn)), nodes_removed=sorted(set(bn) - set(cn)),
+    ma, mb = ({k: x for k, x in _flatten(v_["spec"].get("metadata") or {}).items() if k not in ("origin", "goal_id")} for v_ in (base, cur))
+    meta = [NodeDiffChange(path=p, before=ma.get(p), after=mb.get(p)) for p in sorted(set(ma) | set(mb)) if ma.get(p) != mb.get(p)]
+    return WorkflowDiff(against=against, metadata_changed=meta, nodes_added=sorted(set(cn) - set(bn)), nodes_removed=sorted(set(bn) - set(cn)),
                         nodes_changed=changed, edges_added=sorted(ce - be), edges_removed=sorted(be - ce))
 
 

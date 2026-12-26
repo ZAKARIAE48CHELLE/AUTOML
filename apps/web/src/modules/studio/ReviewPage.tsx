@@ -59,7 +59,8 @@ export function ReviewPage() {
             {dq.data.nodes_added.length > 0 && <li className="text-green-700">+ nœuds : {dq.data.nodes_added.join(', ')}</li>}{dq.data.nodes_removed.length > 0 && <li className="text-red-700">− nœuds : {dq.data.nodes_removed.join(', ')}</li>}
             {dq.data.edges_added.length > 0 && <li className="text-green-700">+ liens : {dq.data.edges_added.map((id) => link(v.spec, id)).join(', ')}</li>}{dq.data.edges_removed.length > 0 && <li className="text-red-700">− liens : {dq.data.edges_removed.join(', ')}</li>}
             {dq.data.nodes_changed.map((n) => <li key={n.id}><b>{n.id}</b> : {n.changes.map((c) => `${c.path}: ${JSON.stringify(c.before)} → ${JSON.stringify(c.after)}`).join(' ; ')}</li>)}
-            {!dq.data.nodes_added.length && !dq.data.nodes_removed.length && !dq.data.nodes_changed.length && !dq.data.edges_added.length && !dq.data.edges_removed.length && <li className="text-slate-500">Aucune différence de contenu.</li>}</ul></Card>}
+            {!!dq.data.metadata_changed?.length && <li><b>pipeline</b> : {dq.data.metadata_changed.map((c) => `${c.path}: ${JSON.stringify(c.before)} → ${JSON.stringify(c.after)}`).join(' ; ')}</li>}
+            {!dq.data.metadata_changed?.length && !dq.data.nodes_added.length && !dq.data.nodes_removed.length && !dq.data.nodes_changed.length && !dq.data.edges_added.length && !dq.data.edges_removed.length && <li className="text-slate-500">Aucune différence de contenu.</li>}</ul></Card>}
         </div>
         <div className="space-y-4">
           <Card title="1. Validation" actions={<Button size="sm" variant="secondary" loading={validate.isPending} onClick={() => validate.mutate()}><ShieldCheck className="h-3.5 w-3.5" />{report ? 'Revalider' : 'Valider'}</Button>}>

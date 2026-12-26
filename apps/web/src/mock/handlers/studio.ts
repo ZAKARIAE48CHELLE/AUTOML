@@ -90,7 +90,8 @@ function diff(a: C.WorkflowSpec, b: C.WorkflowSpec, against: string): C.Workflow
   }
   for (const [id, n] of bm) { const o = am.get(id); if (!o) continue; const ch: any[] = []; walk(o.params, n.params, 'params', ch); if (o.type !== n.type) ch.push({ path: 'type', before: o.type, after: n.type }); if (ch.length) changed.push({ id, changes: ch }) }
   const ae = new Set(a.edges.map((e) => e.id)), be = new Set(b.edges.map((e) => e.id))
-  return { against, nodes_added: [...bm.keys()].filter((k) => !am.has(k)), nodes_removed: [...am.keys()].filter((k) => !bm.has(k)), nodes_changed: changed, edges_added: [...be].filter((k) => !ae.has(k)), edges_removed: [...ae].filter((k) => !be.has(k)) }
+  const meta: any[] = []; walk({ ...a.metadata, origin: 0, goal_id: 0 }, { ...b.metadata, origin: 0, goal_id: 0 }, '', meta)
+  return { against, metadata_changed: meta, nodes_added: [...bm.keys()].filter((k) => !am.has(k)), nodes_removed: [...am.keys()].filter((k) => !bm.has(k)), nodes_changed: changed, edges_added: [...be].filter((k) => !ae.has(k)), edges_removed: [...ae].filter((k) => !be.has(k)) }
 }
 
 const TEMPLATES = [

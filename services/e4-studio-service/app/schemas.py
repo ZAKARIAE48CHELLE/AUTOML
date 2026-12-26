@@ -130,6 +130,7 @@ class WorkflowDiff(BaseModel):
     nodes_changed: List[NodeDiff] = []
     edges_added: List[str] = []
     edges_removed: List[str] = []
+    metadata_changed: List[NodeDiffChange] = []  # type, target, metric and options of the pipeline
 
 class ValidationIssue(BaseModel):
     code: str

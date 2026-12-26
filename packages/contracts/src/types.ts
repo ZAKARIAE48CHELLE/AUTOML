@@ -56,7 +56,7 @@ export interface WorkflowSpec { schema_version: string; catalog_version: string;
 export interface Workflow { id: string; project_id: string; name: string; created_at: string; latest_version_id: string }
 export interface WorkflowVersionMeta { id: string; workflow_id: string; parent_version_id: string | null; content_hash: string; author: { type: 'user' | 'assistant'; id: string }; created_at: string; origin: 'human' | 'ai'; readiness: Readiness; label?: string }
 export interface WorkflowVersion extends WorkflowVersionMeta { spec: WorkflowSpec }
-export interface WorkflowDiff { against: string; nodes_added: string[]; nodes_removed: string[]; nodes_changed: { id: string; changes: { path: string; before: unknown; after: unknown }[] }[]; edges_added: string[]; edges_removed: string[] }
+export interface WorkflowDiff { against: string; nodes_added: string[]; nodes_removed: string[]; nodes_changed: { id: string; changes: { path: string; before: unknown; after: unknown }[] }[]; edges_added: string[]; edges_removed: string[]; /** Type, cible, métrique et options du pipeline. */ metadata_changed?: { path: string; before: unknown; after: unknown }[] }
 
 export interface PortDef { name: string; type: PortType; multiple: boolean }
 export interface NodeType { type: string; version: string; label: string; owner: string; operation_class: OpClass; adapter: string; input_ports: PortDef[]; output_ports: PortDef[]; params_schema: JsonSchema; params_doc: string }
