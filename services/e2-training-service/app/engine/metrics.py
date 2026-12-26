@@ -96,6 +96,12 @@ def compute_regression_metrics(
     }
 
 
+# Declared metrics that compute_extra_metrics can compute: the declaration carries no code, its id names the metric.
+_CLF_EXTRA = ("cohen_kappa", "matthews_corrcoef", "jaccard")
+EXTRA_METRICS = {"classification": _CLF_EXTRA, "text_classification": _CLF_EXTRA,
+                 "regression": ("explained_variance", "median_absolute_error", "max_error")}
+
+
 def compute_extra_metrics(
     y_true: np.ndarray,
     y_pred: np.ndarray,

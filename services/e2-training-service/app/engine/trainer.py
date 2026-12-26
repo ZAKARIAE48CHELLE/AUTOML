@@ -129,6 +129,10 @@ def _instantiate_filtered(cls: Any, params: Dict[str, Any], seed: int) -> Any:
     return cls(**filtered)
 
 
+# Declared models that _build_custom_estimator can train: the declaration carries no code, its id names the algorithm.
+CUSTOM_IMPLEMENTED = ("extra_trees", "decision_tree", "hist_gradient_boosting", "bagging", "sgd", "elastic_net", "lasso", "svc", "svr")
+
+
 def _build_custom_estimator(model_id: str, task: str, params: Dict[str, Any], seed: int) -> Any:
     """Instantiates an Admin-declared custom model using matching sklearn estimators."""
     from sklearn.ensemble import (
@@ -143,11 +147,6 @@ def _build_custom_estimator(model_id: str, task: str, params: Dict[str, Any], se
     from sklearn.svm import SVR
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
-    if task == "clustering":
-        return _instantiate_filtered(KMeans, {"n_clusters": 3, **params}, seed)
-    if task == "anomaly_detection":
-        return _instantiate_filtered(IsolationForest, params, seed)
-
     is_clf = task in ("classification", "text_classification")
     custom_map: Dict[str, Any] = {
         "extra_trees": ExtraTreesClassifier if is_clf else ExtraTreesRegressor,
@@ -160,8 +159,9 @@ def _build_custom_estimator(model_id: str, task: str, params: Dict[str, Any], se
         "svc": SVC,
         "svr": SVR,
     }
-    cls = custom_map.get(model_id) or (HistGradientBoostingClassifier if is_clf else HistGradientBoostingRegressor)
-    return _instantiate_filtered(cls, params, seed)
+    if model_id not in custom_map or task in ("clustering", "anomaly_detection"):  # never train another algorithm under the declared name
+        raise ValueError(f"Le modèle déclaré « {model_id} » n'a pas de code d'entraînement pour le type {task} (identifiants pris en charge : {', '.join(CUSTOM_IMPLEMENTED)}).")
+    return _instantiate_filtered(custom_map[model_id], params, seed)
 
 
 def get_estimator(

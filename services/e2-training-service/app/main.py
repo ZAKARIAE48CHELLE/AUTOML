@@ -33,6 +33,8 @@ try:
         calculate_config_hash,
         calculate_protocol_hash,
         evaluate_on_test,
+        CUSTOM_IMPLEMENTED,
+        EXTRA_METRICS,
         is_model_available,
         run_optuna_study,
         load_train_val,
@@ -93,6 +95,8 @@ except (ImportError, ValueError):
         calculate_config_hash,
         calculate_protocol_hash,
         evaluate_on_test,
+        CUSTOM_IMPLEMENTED,
+        EXTRA_METRICS,
         is_model_available,
         run_optuna_study,
         load_train_val,
@@ -243,10 +247,13 @@ def health_ready():
 # -------------------------------------------------------------
 def _is_untrainable(m: Dict[str, Any]) -> bool:
     """Listed in the catalog, but its training code or its package is missing here."""
-    return not m.get("custom") and not is_model_available(m["id"])
+    return m["id"] not in CUSTOM_IMPLEMENTED if m.get("custom") else not is_model_available(m["id"])
 
 
 def _untrainable_message(m: Dict[str, Any]) -> str:
+    if m.get("custom"):
+        return (f"{m['label']} est déclaré sans code d'entraînement : l'identifiant « {m['id']} » ne correspond à aucun algorithme "
+                f"pris en charge ({', '.join(CUSTOM_IMPLEMENTED)}).")
     return f"{m['label']} n'est pas encore disponible à l'entraînement."
 
 
@@ -335,6 +342,10 @@ def validate_training(req: TrainingValidateRequest):
         allowed = ", ".join(contracts.pipeline_type(req.task)["metrics"])
         issues.append(ValidationIssue(code="T_METRIC", severity="error", path="primary_metric",
                                       message=f"La métrique « {req.primary_metric} » ne convient pas au type {req.task}.", hint=f"Choisissez parmi : {allowed}."))
+    elif req.primary_metric in admin_catalog.custom_metrics() and req.primary_metric not in EXTRA_METRICS.get(req.task or "classification", ()):
+        issues.append(ValidationIssue(code="T_METRIC", severity="error", path="primary_metric",
+                                      message=f"La métrique déclarée « {req.primary_metric} » n'a pas de calcul : les modèles seraient comparés sans valeur.",
+                                      hint=f"Identifiants calculés : {', '.join(EXTRA_METRICS.get(req.task or 'classification', ())) or 'aucun pour ce type'}."))
     caps = {"trials": 100, "max_minutes": 60}
     for k, cap in caps.items():
         if req.budget and req.budget.get(k, 0) > cap:
