@@ -64,8 +64,30 @@ def latest(project_id: str) -> Optional[Dict[str, Any]]:
     return ev[0] if ev else None
 
 
+# Only in E4's own journal (GET /audit): the approvals and executions read below don't show them.
+JOURNAL_ACTIONS = ("final_test_run", "model_promoted", "export_created")
+
+
+def _journal_events(clients, project_id: str) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    try:
+        rows = [x for action in JOURNAL_ACTIONS
+                for x in clients.call("E4", "GET", "/audit", params={"project_id": project_id, "action": action, "limit": 1000})]
+    except Exception as e:   # noqa: BLE001 - an E4 without the journal still gives its approvals and executions
+        logger.warning(f"studio journal unavailable: {e}")
+        return out
+    for x in rows:
+        details = x.get("details") or {}
+        out.append({"id": f"studio_{x['id']}", "project_id": project_id, "source": "studio",
+                    "actor": {"type": "user", "id": x.get("actor") or "user"}, "ts": x.get("ts") or "", "action": x["action"],
+                    "resource_ref": (x.get("subject") or {}).get("id"), "outcome": "ok",
+                    "reason": " · ".join(f"{k} {v}" for k, v in details.items() if k != "approval_id"),
+                    "approval_id": details.get("approval_id"), "request_id": x["id"]})
+    return out
+
+
 def studio_events(clients, project_id: str) -> List[Dict[str, Any]]:
-    """The project's Studio approvals and executions, read from E4 (read-only) as audit events with source=studio.
+    """The project's Studio approvals, executions, final tests, promotions and exports, read from E4 (read-only) as audit events with source=studio.
     Best effort: if E4 can't be reached the page still shows the assistant's own events."""
     out: List[Dict[str, Any]] = []
     try:
@@ -94,4 +116,4 @@ def studio_events(clients, project_id: str) -> List[Dict[str, Any]]:
             out.append({**base, "id": f"studio_{x['id']}_end", "ts": x["finished_at"], "action": "execution_finished",
                         "outcome": "ok" if x.get("status") == "succeeded" else "error",
                         "reason": f"statut {x.get('status')}" + (f" · nœuds en échec : {', '.join(failed)}" if failed else "")})
-    return out
+    return out + _journal_events(clients, project_id)

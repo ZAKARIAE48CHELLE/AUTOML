@@ -44,9 +44,9 @@ def test_audit_endpoint_reads_the_persisted_log():
 
 
 class _StubE4:
-    """E4's existing read endpoints: GET /approvals (every project) and GET /executions?project_id=."""
-    def __init__(self, fail=False):
-        self.fail = fail
+    """E4's existing read endpoints: GET /approvals (every project), GET /executions?project_id= and GET /audit?action=."""
+    def __init__(self, fail=False, journal=()):
+        self.fail, self.journal = fail, journal
 
     def list_approvals(self):
         if self.fail:
@@ -56,6 +56,11 @@ class _StubE4:
                 {"id": "appr_x", "project_id": "p_other", "created_at": "2026-12-19T10:00:00Z"}]
 
     def call(self, owner, method, path, params=None, **_):
+        if path == "/audit":
+            assert params["project_id"] == "p_st"
+            if self.journal is None:
+                raise RuntimeError("no journal")
+            return [x for x in self.journal if x["action"] == params["action"]]
         assert (owner, method, path, params) == ("E4", "GET", "/executions", {"project_id": "p_st"})
         return [{"id": "exec_1", "workflow_id": "wf_1", "workflow_version_id": "wfv_1", "approval_ids": ["appr_1"],
                  "status": "failed", "requested_by": "u1", "created_at": "2026-12-19T10:00:02Z",
@@ -68,6 +73,23 @@ def test_studio_approvals_and_executions_become_audit_events_of_that_project_onl
         ("approval_created", "wfv_1", "ok"), ("execution_requested", "exec_1", "ok"), ("execution_finished", "exec_1", "error")]
     assert {e["source"] for e in evs} == {"studio"} and "n8" in evs[-1]["reason"]
     assert audit.studio_events(_StubE4(fail=True), "p_st") == []     # E4 down: the page keeps the assistant's events
+
+
+def test_final_tests_promotions_and_exports_come_from_the_studio_journal():
+    """The page offers these three filters, but E3 only read approvals and executions: they never had a row."""
+    journal = [{"id": "ft_exec_1_n7", "action": "final_test_run", "project_id": "p_st", "actor": "u1", "ts": "2026-12-26T14:55:00Z",
+                "subject": {"kind": "Execution", "id": "exec_1"}, "details": {"node_id": "n7"}},
+               {"id": "aud_1", "action": "model_promoted", "project_id": "p_st", "actor": "u1", "ts": "2026-12-26T14:58:00Z",
+                "subject": {"kind": "ModelVersion", "id": "mv_1"}, "details": {"alias": "staging", "approval_id": "appr_9"}},
+               {"id": "aud_2", "action": "export_created", "project_id": "p_st", "actor": "u1", "ts": "2026-12-26T14:57:00Z",
+                "subject": {"kind": "Export", "id": "exp_1"}, "details": {"execution_id": "exec_1", "include_data": False}}]
+    evs = {e["action"]: e for e in audit.studio_events(_StubE4(journal=journal), "p_st")}
+    assert (evs["final_test_run"]["resource_ref"], evs["final_test_run"]["reason"]) == ("exec_1", "node_id n7")
+    assert (evs["model_promoted"]["resource_ref"], evs["model_promoted"]["approval_id"]) == ("mv_1", "appr_9")
+    assert "staging" in evs["model_promoted"]["reason"] and evs["export_created"]["resource_ref"] == "exp_1"
+    assert {e["source"] for e in evs.values()} == {"studio"}
+    # E4 without the journal: approvals and executions are still shown
+    assert len(audit.studio_events(_StubE4(journal=None), "p_st")) == 3
 
 
 def test_audit_route_merges_both_sources_sorted_and_filters_by_source(monkeypatch):
