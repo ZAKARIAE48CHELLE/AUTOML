@@ -39,3 +39,18 @@ def test_best_run_prefers_test_scores_then_the_metric():
 def test_summary_is_one_readable_line_not_a_dict():
     s = run_summary(RF_9600)
     assert s == "random_forest (run_f1908325) : f1_macro 0.4545 sur le jeu de test" and "{" not in s
+
+
+def test_list_experiments_puts_the_best_run_within_the_agent_cut(monkeypatch):
+    """Browser test: 33 runs in p_f4223e96, best_run_id came after the 6000-character cut and the model never saw it."""
+    import json
+    import fakes
+    from app.tools import ToolContext, build_registry
+    from app.tools.dispatcher import dispatch
+    many = [{**RF_CV_ONLY, "id": f"run_cv{i:02d}", "project_id": fakes.PROJECT} for i in range(40)]
+    monkeypatch.setattr(fakes, "RUNS", many + [{**RF_9600, "project_id": fakes.PROJECT}, {**LR_D3EA, "project_id": fakes.PROJECT}])
+    clients, *_ = fakes.make_clients()
+    data = dispatch(build_registry(), "list_experiments", {}, ToolContext(project_id=fakes.PROJECT, mode="guided", clients=clients))["data"]
+    seen = json.dumps(data, ensure_ascii=False, default=str)[:6000]
+    assert data["best_run_id"] == "run_ca04a450" and '"best_run_id": "run_ca04a450"' in seen and "0.8095" in seen
+    assert data["n_runs"] == 42 and len(data["runs"]) == 42 and data["n_test_evaluated"] == 2

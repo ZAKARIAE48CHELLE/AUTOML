@@ -214,11 +214,15 @@ def run_summary(r: Dict[str, Any]) -> str:
 def list_experiments(_: NoArgs, ctx: ToolContext) -> ToolResult:
     runs = [r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id]
     best = pick_best(runs)
-    tested = [r["id"] for r in runs if r.get("test_metrics")]
-    data = {"project_id": ctx.project_id, "n_runs": len(runs), "runs": [run_view(r) for r in runs],
-            "best_run_id": best["id"] if best else None, "best_run_rule": "Les runs évalués sur le jeu de test passent "
-            "avant ceux qui n'ont qu'une validation croisée ; ensuite la métrique principale.",
-            "n_test_evaluated": len(tested), "test_evaluated_run_ids": tested}
+    tested = [r for r in runs if r.get("test_metrics")]
+    # the agent cuts a tool result at 6000 characters: the computed answer comes first, then one short line per run
+    data = {"project_id": ctx.project_id, "best_run_id": best["id"] if best else None,
+            "best_run": run_view(best) if best else None,
+            "best_run_rule": "Les runs évalués sur le jeu de test passent avant ceux qui n'ont qu'une validation croisée ; "
+                             "ensuite la métrique principale.",
+            "n_runs": len(runs), "n_test_evaluated": len(tested),
+            "test_evaluated_runs": [run_summary(r) for r in tested],
+            "runs": [run_summary(r) for r in runs]}
     return ToolResult(data, [ev("run", r["id"], run_summary(r)) for r in runs])
 
 

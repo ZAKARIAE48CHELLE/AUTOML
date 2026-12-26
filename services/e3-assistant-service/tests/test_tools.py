@@ -74,7 +74,7 @@ def test_other_projects_resources_are_refused(env):
     inv = dispatch(reg, "get_experiment", {"run_id": "run_secret"}, ctx)
     assert inv["outcome"] == "refused"
     runs = dispatch(reg, "list_experiments", {}, ctx)["data"]["runs"]
-    assert [r["run_id"] for r in runs] == ["run_rf_01"]                 # filtered to the caller's project
+    assert [r for r in runs if "run_secret" in r] == [] and len(runs) == 1     # filtered to the caller's project
 
 
 def test_service_errors_are_reported_not_hidden(env):
