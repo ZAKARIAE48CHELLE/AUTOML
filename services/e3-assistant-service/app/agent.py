@@ -394,7 +394,7 @@ class Agent:
                                                                 "corrige l'appel d'outil ou explique l'échec."})
                         continue
                     res.answer, res.fallback_used, res.false_action_claim = (
-                        f"Je n'ai pas pu effectuer la modification demandée : {for_user(failed_edit)}", True, True)
+                        f"Je n'ai pas pu effectuer la modification demandée : {user_question(failed_edit)}", True, True)
                     break
                 started = any(i["name"] == "request_execution" and i["outcome"] == "ok"
                               and (i.get("data") or {}).get("execution_id") for i in res.invocations)

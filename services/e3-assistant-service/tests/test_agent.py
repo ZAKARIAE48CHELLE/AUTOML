@@ -181,3 +181,12 @@ def test_question_of_a_failed_edit_survives_the_fallback():
     first = r.answer.split("\n\n")[0]   # eval ambiguous_goal: a statement in the third person, no question
     assert first.startswith("Vous n'avez pas indiqué la cible « churn ».") and "L'utilisateur" not in first
     assert first.endswith("?") and "Quelle colonne voulez-vous prédire (colonnes possibles :" in first
+
+
+def test_false_claim_after_a_refused_target_still_asks_which_column():
+    """Eval ambiguous_goal: 'Je n'ai pas pu effectuer la modification demandée : Vous n'avez pas indiqué la cible.' no question."""
+    r, _, e4 = run([call("create_workflow", task="classification", target="churn"),
+                    answer("Workflow créé."), answer("C'est créé."), answer("Workflow créé avec succès.")],
+                   text="Crée-moi un modèle pour prédire quelque chose d'utile", dataset_version_id=DSV)
+    assert r.false_action_claim and e4.workflows == {}
+    assert r.answer.endswith("?") and "Quelle colonne voulez-vous prédire (colonnes possibles :" in r.answer
