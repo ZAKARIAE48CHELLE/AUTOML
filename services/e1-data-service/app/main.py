@@ -34,7 +34,7 @@ from .schemas import (
     PreprocessTransform, RecommendationRequest, RecommendationResponse,
     ValidationReport, ValidationLayer, ValidationIssue, PreprocessSpec, PreprocessSpecCreate,
     PreprocessValidateRequest, SpecPreviewRequest, ProfileRequest,
-    SplitCreate, SplitCreateResponse, SplitVersion, StatTestRunRequest,
+    SplitCreate, SplitCreateResponse, SplitSpec, SplitVersion, StatTestRunRequest,
 )
 from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, iter_rows, parse_csv,
                       read_records, split_counts, target_distribution)
@@ -765,10 +765,22 @@ def split_to_schema(s: SplitModel) -> SplitVersion:
                         checksum=s.checksum, counts=s.counts, target_distribution=s.target_distribution)
 
 
+def _check_split_bounds(spec: SplitSpec) -> None:
+    """Same bounds as the form and E4 (V4): the data.split node of packages/contracts. Checked on creation only, so a
+    split saved before this rule can still be listed and deleted."""
+    props = contracts.NODE_TYPE_BY_ID["data.split"]["params_schema"]["properties"]
+    for name in ("test_ratio", "cv_folds"):
+        low, high, value = props[name]["minimum"], props[name]["maximum"], getattr(spec, name)
+        if not low <= value <= high:
+            raise api_error(400, "SPLIT_INVALID", f"{props[name]['title']} : {value} doit être entre {low} et {high}.",
+                            {"field": name, "minimum": low, "maximum": high})
+
+
 @app.post("/splits", status_code=status.HTTP_201_CREATED, response_model=SplitCreateResponse, tags=["Splits"])
 def create_split(req: SplitCreate, db: Session = Depends(get_db)):
     v = get_version_or_404(db, req.dataset_version_id)
     spec = req.split_spec
+    _check_split_bounds(spec)
     cols = schema_by_name(v)
     if spec.target and spec.target not in cols:
         raise api_error(400, "SPLIT_INVALID", f"Colonne cible absente du dataset : {spec.target}")

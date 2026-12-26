@@ -3,7 +3,7 @@ import { validationToast } from '@/components/Feedback'
 import { useParams, Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { PreprocessStep, SplitSpec, ValidationReport, Task } from '@contracts/src'
-import { ADMIN, NODE_TYPE_BY_ID } from '@contracts/src'
+import { ADMIN, NODE_TYPE_BY_ID, validateSchema } from '@contracts/src'
 import { Formula } from '@/components/Formula'
 import { dataApi, isProfile } from '@/api/data'
 import { Button, Card, EmptyState, ErrorBanner, JobProgress, Metric, Note, PageHeader, Spinner, StatusBadge, Table, Tabs } from '@/components/ui'
@@ -131,6 +131,8 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
     for (const f of hiddenFields) delete clean[f]
     return clean as SplitSpec
   }
+  // Même règle que les messages du formulaire : une valeur hors bornes (ex. part de test 0,9) bloque l'envoi.
+  const invalid = validateSchema(buildPayload(), nt.params_schema).length > 0
 
   const create = useMutation({
     meta: {
@@ -157,7 +159,7 @@ function SplitsTab({ versionId, schema }: { versionId: string; schema: { name: s
           </select>
         </div>
         <SchemaForm schema={nt.params_schema} value={spec} onChange={setSpec} options={{ columns: cols }} hide={hiddenFields} />
-        <Button className="mt-4 w-full" onClick={() => create.mutate()} loading={create.isPending}>Créer le split</Button>
+        <Button className="mt-4 w-full" disabled={invalid} onClick={() => create.mutate()} loading={create.isPending}>Créer le split</Button>
         {create.data && (
           <p className={`mt-2 text-xs ${create.data.already_exists ? 'text-blue-700' : 'text-green-700'}`}>
             {create.data.already_exists

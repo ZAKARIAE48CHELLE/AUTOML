@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -91,6 +92,31 @@ def test_split_already_exists_detection(e1):
     assert b3["already_exists"] is False
     assert b3["split_id"] != b1["split_id"]
     assert b3["checksum"] != b1["checksum"]
+
+
+def test_split_outside_the_contract_bounds_is_refused(e1):
+    """The form allows a test share of 0.05-0.5 and 1-10 folds: the API must not create a split outside of that."""
+    m, client = e1
+    _, version_id = _create_project_and_dataset(client)
+    base = {"strategy": "stratified", "test_ratio": 0.2, "cv_folds": 5, "seed": 42, "target": "churn"}
+    for bad in ({"test_ratio": 0.9}, {"test_ratio": 0.01}, {"cv_folds": 11}):
+        r = client.post("/splits", json={"dataset_version_id": version_id, "split_spec": {**base, **bad}})
+        assert r.status_code == 400 and r.json()["code"] == "SPLIT_INVALID", r.text
+        assert r.json()["details"]["field"] in bad
+    assert client.get("/splits", params={"dataset_version_id": version_id}).json() == []
+    edge = {"dataset_version_id": version_id, "split_spec": {**base, "test_ratio": 0.5, "cv_folds": 1}}
+    assert client.post("/splits", json=edge).status_code == 201  # the bounds themselves are accepted
+
+
+def test_split_saved_before_the_bounds_can_still_be_listed(e1):
+    m, client = e1
+    _, version_id = _create_project_and_dataset(client)
+    with sys.modules["app.database"].SessionLocal() as db:
+        db.add(m.SplitModel(id="split_old", dataset_version_id=version_id, checksum="sha256:old", target_distribution=[],
+                            split_spec={"strategy": "random", "test_ratio": 0.9, "cv_folds": 5, "seed": 42},
+                            counts={"train": 1, "validation": 1, "test": 13}))
+        db.commit()
+    assert [s["id"] for s in client.get("/splits", params={"dataset_version_id": version_id}).json()] == ["split_old"]
 
 
 def test_stat_tests_catalog_endpoint(e1):
