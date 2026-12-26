@@ -3,6 +3,7 @@ import { ReactFlow, Controls, Handle, Position, ReactFlowProvider, useReactFlow,
 import type { WorkflowSpec, NodeStatus, PortType } from '@contracts/src'
 import { NODE_TYPE_BY_ID } from '@contracts/src'
 import { clsx } from '@/lib/format'
+import { statusLabel } from '@/components/ui'
 import { useTheme } from '@/lib/theme'
 import { GridFx, createFxBus } from './GridFx'
 import { BLOCK_MIME } from './palette/blocks'
@@ -18,7 +19,7 @@ function StudioNode({ data, selected }: NodeProps<Node<NData>>) {
   return (
     <div className={clsx('studio-node node-pop min-w-[180px] rounded-lg border bg-white shadow-sm transition-shadow hover:shadow-md', selected ? 'border-brand-600 ring-2 ring-brand-500/30' : 'border-slate-300', data.severity === 'error' && '!border-red-500 ring-2 ring-red-300', data.severity === 'warning' && !selected && '!border-amber-400', data.status && STATUS_RING[data.status])} style={{ minHeight: 48 + rows * 22 }}>
       <div className="flex items-center justify-between gap-2 rounded-t-lg border-b bg-slate-50 px-2.5 py-1.5"><span className="text-xs font-semibold text-slate-800">{t?.label ?? data.type}</span><span className={clsx('rounded px-1 text-[10px] font-medium', CLS[t?.operation_class ?? 'L0'])}>{t?.operation_class}</span></div>
-      <div className="px-2.5 py-1.5 text-[11px] text-slate-500"><span className="font-mono text-slate-400">{data.id}</span> · {data.summary}{data.status && <div className="mt-0.5 font-medium text-slate-700">{data.status}{data.cached ? ' (cache)' : ''}</div>}</div>
+      <div className="px-2.5 py-1.5 text-[11px] text-slate-500"><span className="font-mono text-slate-400">{data.id}</span> · {data.summary}{data.status && <div className="mt-0.5 font-medium text-slate-700">{statusLabel(data.status)}{data.cached ? ' (cache)' : ''}</div>}</div>
       {t?.input_ports.map((p, i) => <Handle key={p.name} id={p.name} type="target" position={Position.Left} style={{ top: 58 + i * 22, background: PORT_COLOR[p.type], width: 10, height: 10 }} title={`${p.name} : ${p.type}${p.multiple ? ' (1..n)' : ''}`} />)}
       {t?.output_ports.map((p, i) => <Handle key={p.name} id={p.name} type="source" position={Position.Right} style={{ top: 58 + i * 22, background: PORT_COLOR[p.type], width: 10, height: 10 }} title={`${p.name} : ${p.type}`} />)}
       <div className="flex justify-between px-2.5 pb-1.5 text-[10px] text-slate-400"><div>{t?.input_ports.map((p) => <div key={p.name} style={{ color: PORT_COLOR[p.type] }}>● {p.name}</div>)}</div><div className="text-right">{t?.output_ports.map((p) => <div key={p.name} style={{ color: PORT_COLOR[p.type] }}>{p.name} ●</div>)}</div></div>

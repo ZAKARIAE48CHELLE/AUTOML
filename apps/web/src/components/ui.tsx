@@ -71,6 +71,7 @@ const ST: Record<string, { c: string; l: string; i: any }> = {
   active: { c: 'bg-green-100 text-green-800', l: 'Active', i: CheckCircle2 }, revoked: { c: 'bg-red-100 text-red-800', l: 'Révoquée', i: Ban }, expired: { c: 'bg-slate-100 text-slate-600', l: 'Consommée/expirée', i: Clock },
   ok: { c: 'bg-green-100 text-green-800', l: 'OK', i: CheckCircle2 }, warning: { c: 'bg-amber-100 text-amber-800', l: 'Avertissement', i: AlertTriangle }, error: { c: 'bg-red-100 text-red-800', l: 'Erreur', i: XCircle },
 }
+export const statusLabel = (status: string) => ST[status]?.l ?? status
 export function StatusBadge({ status, cached }: { status: string; cached?: boolean }) {
   const s = ST[status] ?? { c: 'bg-slate-100 text-slate-700', l: status, i: Clock }; const I = s.i
   const live = status === 'running' || status === 'importing'
