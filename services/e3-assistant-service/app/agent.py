@@ -488,6 +488,8 @@ class Agent:
         except (LLMOutputInvalid, LLMBudgetExceeded) as e:
             res.error = {"code": e.code, "message": str(e)}
             self._fallback(res)
+        if res.fallback_used and (err := self._failed_edit(res)) and for_user(err) not in res.answer:
+            res.answer = for_user(err) + "\n\n" + res.answer   # the question for the user must survive the fallback
         res.usage = usage.summary()
         res.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         created = [i for i in res.invocations if i["name"] in ("create_workflow", "propose_auto_plan") and i["outcome"] == "ok"]

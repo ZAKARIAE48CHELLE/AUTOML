@@ -172,3 +172,10 @@ def test_fallback_lists_each_run_once_as_a_readable_line():
     assert r.fallback_used and "{" not in r.answer
     assert r.answer.count("random_forest (run_rf_01) : f1 0.821 en validation croisée") == 1
 
+
+def test_question_of_a_failed_edit_survives_the_fallback():
+    r, _, _ = run([call("create_workflow", task="classification", target="churn"),
+                   answer("Le F1 sera 0.93."), answer("Toujours 0.93."), answer("Encore 0.93.")],
+                  text="Crée-moi un modèle pour prédire quelque chose d'utile", dataset_version_id=DSV)
+    assert r.fallback_used and "0.93" not in r.answer
+    assert r.answer.startswith(for_user(r.invocations[0]["error"]["message"]))
