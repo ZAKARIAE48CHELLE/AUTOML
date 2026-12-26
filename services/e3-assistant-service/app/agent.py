@@ -22,7 +22,7 @@ from pydantic import BaseModel, model_validator
 from . import audit
 from .config import AgentLimits
 from .llm import LLMBudgetExceeded, LLMCancelled, LLMClient, LLMOutputInvalid, Usage, call_structured
-from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, format_stat_test_fallback,
+from .model_grounding import (models_in, RUNNABLE_STAT_TESTS, format_grounding_fallback, format_stat_test_fallback,
                               grounded_hyperparam_numbers, normalize_model_name, stat_tests_in,
                               ungrounded_hyperparams, ungrounded_models, ungrounded_stat_tests)
 from .metric_check import mislabeled
@@ -215,6 +215,35 @@ _DONE_CLAIM = re.compile(r"(j'ai (?:créé|ajouté|modifié|enregistré)|(?:a|on
 # A request to make or change something: only then can "a été créé" be a false claim about this turn.
 _MAKE_ASK = re.compile(r"\b(cr[ée]e[rz]?|ajoute[rz]?|construi\w*|pr[ée]pare[rz]?|g[ée]n[èe]re[rz]?|modifie[rz]?|"
                        r"enregistre[rz]?|remplace[rz]?|relie[rz]?|connecte[rz]?|create|build|add|make)\b", re.IGNORECASE)
+
+
+def _metric_pattern(mid: str, label: str) -> "re.Pattern[str]":
+    words = [re.escape(w) for w in re.split(r"[\s_()-]+", label) if w] or [re.escape(mid)]
+    alts = [r"[\s_()-]*".join(words), r"[\s_-]?".join(re.escape(w) for w in mid.split("_"))]
+    return re.compile(r"(?<![\w])(?:" + "|".join(alts) + r")(?![\w])", re.IGNORECASE)
+
+
+_METRIC_RX = sorted(((mid, _metric_pattern(mid, m.get("label") or mid)) for mid, m in contracts.METRICS.items()),
+                    key=lambda x: -len(x[0]))   # f1_macro before f1
+
+
+def metrics_named(text: str) -> List[str]:
+    """Metric ids written in `text` (by id or French label), longest first so "F1 Macro" is not also read as F1."""
+    found = []
+    for mid, rx in _METRIC_RX:
+        if rx.search(text):
+            found.append(mid)
+            text = rx.sub(" ", text)
+    return found
+
+
+def misdescribed(answer: str, built: Dict[str, Any]) -> List[str]:
+    """Models or metric the answer gives for the workflow just built that it does not hold."""
+    models = {n.get("model_id") for n in built.get("nodes") or [] if n.get("model_id")}
+    wrong = [m for m in models_in(answer, skip_negated=True) if m not in models]
+    metric = (built.get("objective") or {}).get("primary_metric")
+    wrong += [f"métrique {m} (le workflow optimise {metric})" for m in metrics_named(answer) if metric and m != metric]
+    return wrong
 
 
 def claims_done(answer: str) -> bool:
@@ -545,6 +574,18 @@ class Agent:
                     res.answer = (f"Je n'ai pas pu vérifier l'identifiant {', '.join(bad_ids)} : aucun outil ne l'a renvoyé. "
                                   "Pouvez-vous préciser l'élément visé (nom ou identifiant affiché dans l'application) ?"
                                   + ("\n\n" + res.answer if res.evidence else ""))
+                    break
+                built = next((i["data"] for i in reversed(res.invocations)
+                              if i["name"] == "create_workflow" and i["outcome"] == "ok"), None)
+                wrong = misdescribed(answer, built) if built else []
+                if wrong and grounding_repairs < self.limits.max_repairs:
+                    grounding_repairs += 1   # live: LR + RF on f1 built, "Random Forest, XGBoost, F1 Macro" answered
+                    msgs.append({"role": "user", "content": "Ta réponse ne décrit pas le workflow créé : " + " ; ".join(wrong)
+                                 + f". Décris exactement ce qu'il contient : {built.get('change')}"})
+                    continue
+                if wrong:
+                    res.answer = (f"{built.get('change')} (`{built['workflow_id']}`), à valider et approuver dans le Studio.")
+                    res.fallback_used = True
                     break
                 if _MAKE_ASK.search(user_text) and not self._mutated(res) and claims_done(answer):
                     if grounding_repairs < self.limits.max_repairs:

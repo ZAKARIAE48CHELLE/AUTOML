@@ -38,3 +38,15 @@ def test_an_explanation_that_describes_past_work_is_not_a_false_claim():
     r = Agent(FakeLLM([{"action": "answer", "answer": text}] * 3), build_registry()).run(
         "Explique l'exécution exec_f8b13793. Appelle d'abord get_execution pour le lire, puis résume en 3 à 5 phrases.", ctx())
     assert r.answer == text and not r.false_action_claim
+
+
+def test_the_reply_describes_the_workflow_that_was_built():
+    """Browser retest on 91c0f4a: the chat built logistic regression + random forest on f1, and its answer named
+    Random Forest, XGBoost and F1 Macro."""
+    build = {"action": "call_tool", "tool": "create_workflow",
+             "args": {"task": "classification", "target": "churn", "models": ["logistic_regression", "random_forest"]}}
+    wrong = {"action": "answer", "answer": "Le workflow est prêt avec Random Forest et XGBoost, optimisés sur la F1 Macro."}
+    rec = {"action": "call_tool", "tool": "recommend_models", "args": {"task_type": "classification"}}   # lists XGBoost
+    r = Agent(FakeLLM([rec, build] + [wrong] * 3), build_registry()).run("Crée un workflow pour prédire churn.", ctx())
+    assert "XGBoost" not in r.answer and "Macro" not in r.answer
+    assert "logistic_regression" in r.answer and "random_forest" in r.answer and "métrique f1" in r.answer
