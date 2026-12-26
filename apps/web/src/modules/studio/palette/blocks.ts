@@ -50,6 +50,7 @@ function nodeParams(type: string, spec: WorkflowSpec, columns: DatasetColumn[], 
     const m = defaultModel(spec.metadata.task, models)
     const p: Record<string, unknown> = { ...base, model_id: m?.id, primary_metric: metric, seed: 42 }
     if (type === 'train.model') p.params = defaults(m?.params_schema.properties as Props)
+    else p.budget = defaults(NODE_TYPE_BY_ID[type]?.params_schema.properties?.budget.properties as Props) // objet imbriqué : essais et durée du contrat
     return p
   }
   if (type === 'model.register') return { name: `${spec.metadata.task.replace(/_/g, '-')}-model` }
