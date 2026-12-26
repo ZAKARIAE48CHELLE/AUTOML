@@ -269,3 +269,4 @@ def test_get_execution_returns_the_trained_runs_scores_and_the_best_run(env, mon
     assert [(r["run_id"], r["best"]) for r in g["data"]["runs"]] == [(f"run_{t}", i == 0) for i, t in enumerate(trains)]
     assert g["data"]["runs"][0]["validation_metrics"] == {"f1 (F1)": 0.9}
     assert f"run_{trains[0]}" in g["data"]["final_test_note"]           # the final test is for the compared best only
+

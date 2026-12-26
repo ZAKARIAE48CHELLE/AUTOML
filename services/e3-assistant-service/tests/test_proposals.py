@@ -92,3 +92,13 @@ def test_versions_edited_by_the_assistant_are_marked_ai(api):
     spec = e4.versions[prop["workflow_version_id"]]["spec"]
     out = main.CLIENTS.create_version(prop["workflow_id"], prop["workflow_version_id"], spec, "edit")
     assert e4.versions[out["version_id"]]["origin"] == "ai"
+
+
+def test_a_vague_goal_is_answered_with_questions_and_no_plan(api):
+    """Browser test 2026-12-26: 'Je veux un bon modèle' picked clustering, and Générer le plan made a workflow with no target."""
+    c, e4, _ = api
+    r = c.post("/assistant/goals/parse", json={"text": "Je veux un bon modèle", "dataset_version_id": DSV}).json()
+    assert any("prédire une colonne" in q and "clustering" in q for q in r["questions"])
+    before = len(e4.workflows)
+    p = c.post("/assistant/proposals", json={"goal_id": r["goal"]["id"], "dataset_version_id": DSV, "project_id": PROJECT})
+    assert p.status_code == 422 and p.json()["code"] == "GOAL_INCOMPLETE" and len(e4.workflows) == before

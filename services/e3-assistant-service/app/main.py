@@ -419,18 +419,26 @@ def parse_goal(req: GoalParseRequest):
     questions: List[str] = []
     ambiguities: List[str] = []
     needs_target = any(r["role"] == "target" and r["required"] for r in pt["roles"])
+    blocking: List[str] = []
+    # "Je veux un bon modèle" names no problem type and no column: a question, never a guessed task (clustering…)
+    if not contracts.detect_task_from_text(text) and not mentioned:
+        ambiguities.append(f"Type de problème non précisé : « {pt['label']} » supposé.")
+        blocking.append("Que voulez-vous faire : prédire une colonne (laquelle ?) ou regrouper les lignes en groupes "
+                        "similaires (clustering) ?")
     if needs_target and not target:
         ambiguities.append("Cible non identifiée.")
-        questions.append("Quelle colonne faut-il prédire ?")
+        blocking.append("Quelle colonne faut-il prédire ?")
     elif target and target != mentioned:
         ambiguities.append(f"Cible non précisée : « {target} » supposée.")
         questions.append(f"La cible est-elle bien « {target} » ?")
+    questions = blocking + questions
     metric = g["primary_metric"] or pt["default_metric"]
     constraints = [f"Durée maximale d'entraînement : {g['max_minutes']} minutes"] if g["max_minutes"] else []
     goal = GoalSpec(id=f"goal_{uuid.uuid4().hex[:8]}", task=task, target=target,
                     objective=ObjectiveSpec(primary_metric=metric, direction=contracts.metric_direction(metric)),
                     constraints=constraints, ambiguities=ambiguities)
-    GOALS_DB[goal.id] = {**goal.model_dump(), "dataset_version_id": req.dataset_version_id, "project_id": version.get("project_id")}
+    GOALS_DB[goal.id] = {**goal.model_dump(), "dataset_version_id": req.dataset_version_id, "project_id": version.get("project_id"),
+                         "blocking_questions": blocking}
     warnings = ["Vérifiez le déséquilibre potentiel des classes avant le split stratifié."] if task == "classification" else []
     return GoalParseResponse(goal=goal, questions=questions, warnings=warnings, simulated=False, parsed_by=g["parser"])
 
@@ -453,6 +461,10 @@ def upstream_error(e: ServiceError) -> HTTPException:
 def create_proposal(req: PlanProposalRequest, db: Session = Depends(get_db)):
     p_id = f"prop_{uuid.uuid4().hex[:8]}"
     goal = GOALS_DB.get(req.goal_id) or {}
+    if goal.get("blocking_questions"):   # no workflow without a problem type and, when needed, a target: ask first
+        raise HTTPException(status_code=422, detail={
+            "code": "GOAL_INCOMPLETE", "details": {"questions": goal["blocking_questions"]},
+            "message": "Précisez d'abord votre objectif : " + " ".join(goal["blocking_questions"])})
     task = goal.get("task", "classification")
     pt = contracts.pipeline_type(task)
     project_id = req.project_id or goal.get("project_id")
