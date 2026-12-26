@@ -3,6 +3,10 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { dataApi, type StatTestRunResponse } from '@/api/data'
 import { Button, Card, ErrorBanner, Spinner, Table } from '@/components/ui'
 
+/** Décision renvoyée par E1 (valeurs fixes de l'API), en français pour la page. */
+const DECISION: Record<string, string> = { 'Reject H0': 'H0 rejetée', 'Fail to reject H0': 'H0 non rejetée' }
+const decision = (d: string) => DECISION[d] ?? d
+
 /** Exécute un test statistique E1 (/stat-tests) sur deux colonnes du dataset ou sur des valeurs saisies. */
 export function StatTestRunner({ versionId, schema }: { versionId: string; schema: { name: string; dtype: string; nullable: boolean }[] }) {
   const numericCols = schema.filter((c) => c.dtype === 'int' || c.dtype === 'float')
@@ -50,7 +54,7 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
     },
     onSuccess: (res) => {
       const source = mode === 'dataset' ? `${colX} vs ${colY}` : 'Saisie manuelle'
-      setHistory((prev) => [{ at: new Date().toLocaleTimeString(), test: res.name, source, res }, ...prev.slice(0, 9)])
+      setHistory((prev) => [{ at: new Date().toLocaleTimeString('fr-FR'), test: res.name, source, res }, ...prev.slice(0, 9)])
     },
   })
 
@@ -166,7 +170,7 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-slate-800">{run.data.name}</span>
                   <span className={`rounded px-2 py-0.5 text-xs font-medium ${run.data.decision === 'Reject H0' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-700'}`}>
-                    {run.data.decision}
+                    {decision(run.data.decision)}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-3 text-xs">
@@ -195,7 +199,7 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
                       <td className="td text-xs">{h.source}</td>
                       <td className="td font-mono text-xs">{h.res.statistic}</td>
                       <td className="td font-mono text-xs">{h.res.p_value.toExponential(3)}</td>
-                      <td className="td text-xs">{h.res.decision}</td>
+                      <td className="td text-xs">{decision(h.res.decision)}</td>
                     </tr>
                   ))}
                 </Table>
