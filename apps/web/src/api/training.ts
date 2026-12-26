@@ -8,9 +8,10 @@ export interface ModelDetail extends C.ModelVersion { run: C.ExperimentRun }
 export interface Study { id: string; job_id: string; status: C.JobStatus; run_id?: string; trials: { n: number; value: number }[]; best_trial?: { n: number; value: number }; job: C.TrainingJob }
 
 export const trainingApi = {
-  /** Catalogue E2 + modèles déclarés dans le service admin (sans doublon), filtrés par tâche et modalité. */
+  /** Catalogue E2 + modèles déclarés dans le service admin (sans doublon), filtrés par tâche et modalité.
+   * Une tâche donnée suffit : filtrer aussi sur « tabular » cachait les modèles de texte (Bayes naïf, SVM linéaire). */
   models: async (task?: C.Task, modality?: string): Promise<CatalogModel[]> => {
-    const mod = modality === 'all' ? undefined : (modality ?? 'tabular')
+    const mod = modality === 'all' ? undefined : (modality ?? (task ? undefined : 'tabular'))
     const base = await get<CatalogModel[]>('/models/catalog', { task, ...(mod ? { modality: mod } : {}) })
     const extra = ADMIN.models.filter((m) => (!task || m.task.includes(task)) && (!mod || m.modality === mod) && !base.some((b) => b.id === m.id))
     return [...base, ...extra]
