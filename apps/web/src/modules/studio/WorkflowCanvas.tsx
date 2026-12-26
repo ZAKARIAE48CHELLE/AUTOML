@@ -48,11 +48,13 @@ type SyncArgs = Pick<Props, 'spec' | 'readOnly' | 'selected' | 'onSelect' | 'sev
  * Fusionne la spec dans les nœuds React Flow existants au lieu de les recréer.
  * Les champs internes (`measured`, `dragging`…) doivent être conservés : sans `measured`, React Flow
  * réinitialise les positions des poignées (handleBounds) — les liens disparaissent et les connexions échouent.
+ * Sauf si l'identifiant désigne maintenant un autre type de bloc (pipeline remplacé) : ses poignées ont changé, il
+ * est donc recréé et remesuré, sinon ses nouveaux liens ne sont pas dessinés.
  */
-function syncNodes(prev: Node<NData>[], { spec, readOnly, selected, onSelect, severity, status }: SyncArgs): Node<NData>[] {
+export function syncNodes(prev: Node<NData>[], { spec, readOnly, selected, onSelect, severity, status }: SyncArgs): Node<NData>[] {
   const old = new Map(prev.map((n) => [n.id, n]))
   return spec.nodes.map((n, i) => {
-    const o = old.get(n.id)
+    const found = old.get(n.id); const o = found?.data.type === n.type ? found : undefined
     // Lecture seule : déplacement purement visuel (spec intacte). Édition : la spec fait foi, sauf pendant le glissement.
     const position = o && (readOnly || o.dragging) ? o.position : n.ui ?? o?.position ?? { x: i * 220, y: 0 }
     return {
