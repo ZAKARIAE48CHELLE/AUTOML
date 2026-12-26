@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import adapters, admin_catalog, auth, export_bundle, reproduce  # noqa: F401  (adapters: tests swap its HTTP clients)
 from .database import check_db_health, init_db
-from .executor import TERMINAL, AlreadyFinished, Executor, node_keys
+from .executor import TERMINAL, AlreadyFinished, Executor, node_keys, spec_target
 from .policy import BUDGET_CAPS, layer_status, missing_requirements, parse_ts, policy_issues
 from .store import (APPROVALS_DB, AUDIT_DB, EXECUTIONS_DB, EXPORTS_DB, IDEMPOTENCY_DB, PROMOTIONS_DB, VERSIONS_DB,
                     WORKFLOWS_DB)
@@ -271,7 +271,7 @@ def data_issues(spec: Dict[str, Any]) -> List[Dict[str, Any]]:
     dsv = ((ds or {}).get("params") or {}).get("dataset_version_id")
     if not dsv:
         return []  # structure layer already reports the missing dataset
-    target = (spec.get("metadata") or {}).get("target")
+    target = spec_target(spec)
     pre = [n for n in nodes if n["type"] == "data.preprocess"] or [{"id": ds["id"], "params": {"steps": []}}]
     reqs = [(n["id"], {"dataset_version_id": dsv, "spec": {"steps": (n.get("params") or {}).get("steps") or []}, "target": target})
             for n in pre]
@@ -650,8 +650,8 @@ def build_report(ver: Dict[str, Any], approvals: Optional[List[Dict[str, Any]]] 
                                  lambda a: a["workflow_version_id"] in lin, CATALOG)
     meta = spec.get("metadata") or {}
     needs_target = any(r["role"] == "target" and r["required"] for r in contracts.pipeline_type(meta.get("task"))["roles"])
-    t_issues = [] if meta.get("target") or not needs_target else [{"code": "T_NO_TARGET", "severity": "warning",
-                                                                   "message": "Aucune colonne cible définie dans metadata.target."}]
+    t_issues = [] if spec_target(spec) or not needs_target else [{"code": "T_NO_TARGET", "severity": "warning",
+                                                                   "message": "Aucune colonne cible choisie dans le bloc Split."}]
     t_issues += training_issues(spec)
     d_issues = data_issues(spec)
     layers = [

@@ -26,6 +26,12 @@ class AlreadyFinished(Exception):
     pass
 
 
+def spec_target(spec: Dict[str, Any]) -> Optional[str]:
+    """Target column: the split's, the one E1 and E2 use. metadata.target stays empty in a workflow built block by block."""
+    split = next((n for n in spec.get("nodes") or [] if n.get("type") == "data.split"), {})
+    return (split.get("params") or {}).get("target") or (spec.get("metadata") or {}).get("target")
+
+
 def topo_order(spec: Dict[str, Any]) -> List[str]:
     ids = [n["id"] for n in spec["nodes"]]
     indeg = {i: 0 for i in ids}
@@ -165,7 +171,7 @@ class Executor:
             "project_id": self.store[exec_id].get("project_id"),
             "workflow_version_id": self.store[exec_id].get("workflow_version_id"),
             "task": meta.get("task"),
-            "target": meta.get("target"),
+            "target": spec_target(spec),
             "components": self.store[exec_id].get("component_snapshots") or {},  # code frozen with the version
         }
         for nid in topo_order(spec):
