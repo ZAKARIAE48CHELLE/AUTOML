@@ -92,7 +92,7 @@ function ProfileTab({ datasetId, versionId }: { datasetId: string; versionId: st
       {r.alerts.length > 0 && <Card title="Alertes">{<ul className="space-y-1">{r.alerts.map((a, i) => <li key={i} className="flex items-center gap-2 text-sm"><StatusBadge status={a.severity === 'info' ? 'queued' : a.severity} />{a.column && <code className="rounded bg-slate-100 px-1 text-xs">{a.column}</code>}{a.message}</li>)}</ul>}</Card>}
       <div className="grid gap-3 md:grid-cols-2">{r.columns.map((c) => (
         <Card key={c.name} title={<span>{c.name} <span className="font-normal text-slate-400">· {c.dtype}</span></span>}>
-          <div className="mb-2 flex gap-4 text-xs text-slate-500"><span>manquants : <b className={c.missing_pct > 0 ? 'text-amber-700' : ''}>{c.missing_pct} %</b></span><span>valeurs uniques : <b>{fmtNum(c.unique)}</b></span>{c.mean !== undefined && <span>moy. {c.mean} · σ {c.std} · [{c.min}, {c.max}]</span>}</div>
+          <div className="mb-2 flex gap-4 text-xs text-slate-500"><span>manquants : <b className={c.missing_pct > 0 ? 'text-amber-700' : ''}>{c.missing_pct} %</b></span><span>valeurs uniques : <b>{fmtNum(c.unique)}</b></span>{c.mean != null && <span>moy. {c.mean} · σ {c.std} · [{c.min}, {c.max}]</span>}</div>
           {c.histogram && <Histogram data={c.histogram} />}
           {c.top && <ul className="space-y-1">{c.top.map((t) => <li key={t.value} className="flex items-center gap-2 text-xs"><span className="w-28 truncate">{t.value}</span><div className="h-2 flex-1 rounded bg-slate-100"><div className="h-full rounded bg-brand-500" style={{ width: `${Math.round((t.count / r.rows) * 100)}%` }} /></div><span className="w-12 text-right text-slate-500">{pct(t.count / r.rows)}</span></li>)}</ul>}
         </Card>))}</div></div>)
