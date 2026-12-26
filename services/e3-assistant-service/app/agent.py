@@ -26,7 +26,7 @@ from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, fo
                               grounded_hyperparam_numbers, normalize_model_name, stat_tests_in,
                               ungrounded_hyperparams, ungrounded_models, ungrounded_stat_tests)
 from .metric_check import mislabeled
-from .wording import LANGUAGE_NOTE, is_english, plain_answer
+from .wording import LANGUAGE_NOTE, is_english, is_french, plain_answer
 from .tools import Registry, ToolContext, dispatch
 from .tools.workflow_tools import _IMPROVE
 
@@ -535,6 +535,11 @@ class Agent:
                         "Rien n'a été créé ni modifié dans ce tour (aucun workflow n'a été créé). Redemandez-le en "
                         "précisant le dataset et la colonne à prédire, ou créez-le depuis le Studio.", True, True)
                     break
+                if english and is_french(answer) and grounding_repairs < self.limits.max_repairs:
+                    grounding_repairs += 1   # live: the early system note is lost under French tool results
+                    msgs.append({"role": "user", "content": "The user wrote in English: give the same answer in English "
+                                                            "(action answer)."})
+                    continue
                 res.answer, res.grounded = answer, True
                 break
             if not res.answer:

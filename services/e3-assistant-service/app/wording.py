@@ -17,6 +17,11 @@ def is_english(text: str) -> bool:
     return en >= 3 and en > 2 * fr
 
 
+def is_french(text: str) -> bool:
+    en, fr = len(_EN.findall(text or "")), len(_FR.findall(text or ""))
+    return fr >= 3 and fr > en
+
+
 LANGUAGE_NOTE = ("The user writes in English: write your whole answer in English (tool results stay as they are; keep ids, "
                  "column names and metric ids unchanged).")
 

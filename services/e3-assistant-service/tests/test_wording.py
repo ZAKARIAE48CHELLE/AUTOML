@@ -32,3 +32,13 @@ def test_an_english_question_gets_the_english_instruction():
     r = Agent(llm, build_registry()).run("Can you explain how the approval of my plan works?", ToolContext(project_id=PROJECT, mode="guided", clients=clients))
     assert r.answer.startswith("Approve the plan in the Studio.") and "nothing starts by itself" in r.answer
     assert any("writes in English" in m["content"] for m in llm.requests[0].messages if m["role"] == "system")
+
+
+def test_a_french_answer_to_an_english_question_is_asked_again_in_english():
+    """Live 2026-12-26: 'What is the best run in this project and why?' got a French answer despite the note."""
+    clients, *_ = make_clients()
+    llm = FakeLLM([{"action": "answer", "answer": "Le meilleur run est celui avec la plus haute exactitude sur le test."},
+                   {"action": "answer", "answer": "The best run is the one with the highest accuracy on the test set."}])
+    r = Agent(llm, build_registry()).run("What is the best run in this project and why?", ToolContext(project_id=PROJECT, mode="guided", clients=clients))
+    assert r.answer.startswith("The best run is")
+    assert any("in English" in m["content"] for m in llm.requests[-1].messages if m["role"] == "user")
