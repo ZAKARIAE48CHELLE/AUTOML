@@ -370,6 +370,7 @@ def _to_training_job(j: TrainingJobModel) -> TrainingJob:
         model_id=j.model_id,
         # databases created by an older E2 still have a timestamp column here (repair_schema only adds columns)
         created_at=_utc_iso(j.created_at),
+        execution_ref=j.execution_ref,
     )
 
 
@@ -487,7 +488,7 @@ def _check_model(model_id: str) -> Dict[str, Any]:
 
 def _new_job(req: Any, job_id: str, study_id: str | None = None) -> TrainingJobModel:
     return TrainingJobModel(id=job_id, project_id=req.project_id, model_id=req.model_id, status="queued", progress=0.0,
-                            study_id=study_id, created_at=datetime.datetime.now(datetime.UTC).isoformat())
+                            study_id=study_id, execution_ref=req.execution_ref, created_at=datetime.datetime.now(datetime.UTC).isoformat())
 
 
 def _queue_training_job(req: TrainModelRequest, db: Session, background: BackgroundTasks) -> TrainingJob:

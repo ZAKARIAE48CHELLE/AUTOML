@@ -34,6 +34,7 @@ class TrainingJobModel(Base):
     logs_ref = Column(String(255), nullable=True)
     run_id = Column(String(64), nullable=True)
     study_id = Column(String(64), nullable=True)
+    execution_ref = Column(JSON, nullable=True)  # the E4 execution, node and attempt that asked for the job
     error_code = Column(String(64), nullable=True)
     message = Column(Text, nullable=True)
     created_at = Column(String(64), nullable=False)

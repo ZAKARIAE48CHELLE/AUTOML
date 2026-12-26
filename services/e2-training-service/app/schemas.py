@@ -101,6 +101,7 @@ class TrainingJob(BaseModel):
     message: Optional[str] = None
     model_id: str
     created_at: str
+    execution_ref: Optional[Dict[str, Any]] = None  # {execution_id, node_id, attempt}
 
 class StudyTrial(BaseModel):
     n: int
