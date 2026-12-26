@@ -220,3 +220,38 @@ def test_improve_request_that_only_announces_a_plan_is_made_to_call_it(env, monk
     r = Agent(llm, reg).run("Améliore le meilleur modèle.", ctx)
     assert [i["name"] for i in r.invocations] == ["list_experiments", "propose_auto_plan"]
     assert r.invocations[-1]["outcome"] == "ok" and r.answer.startswith("Plan proposé")
+
+
+def test_best_run_never_compares_runs_of_another_dataset_or_metric(env, monkeypatch):
+    """Browser test: best_run() picked a 0.99 of another dataset over the user's latest work."""
+    import fakes
+    from app.tools.auto_tools import best_run
+    _, ctx, _, _ = env
+    other = {**fakes.RUNS[0], "id": "run_other", "split_id": "split_A", "primary_metric": "f1", "metrics": {"f1": 0.99},
+             "created_at": "2026-12-26T10:00:00"}
+    mine = {**fakes.RUNS[0], "id": "run_mine", "split_id": "split_B", "primary_metric": "f1_macro", "metrics": {"f1_macro": 0.6},
+            "created_at": "2026-12-26T12:00:00"}
+    monkeypatch.setattr(fakes, "RUNS", [other, mine])
+    ctx.workflow_id = None
+    assert best_run(ctx)["id"] == "run_mine"
+    ctx.user_text = "Améliore run_other"                     # a run the user names wins
+    assert best_run(ctx)["id"] == "run_other"
+
+
+def test_derive_without_ids_tunes_the_users_run_not_the_latest_draft(env, monkeypatch):
+    """Browser test: derive_tuning_version read the latest workflow (a fresh draft) and said 'Aucune exécution terminée'."""
+    import fakes
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    exec_id = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)["data"]["execution_id"]
+    best = next(ref["ref"] for nr in e4.executions[exec_id]["node_runs"] for ref in nr.get("result_refs") or [] if ref.get("port") == "best")
+    monkeypatch.setattr(fakes, "RUNS", [{**fakes.RUNS[0], "id": best, "execution_id": exec_id, "split_id": "s1",
+                                         "metrics": {"f1": 0.7}, "created_at": "2026-12-26T12:00:00"}])
+    new_turn(ctx)
+    dispatch(reg, "propose_auto_plan", {"task": "classification", "target": "churn"}, ctx)   # a newer draft, never run
+    new_turn(ctx)
+    ctx.execution_id = None
+    inv = dispatch(reg, "derive_tuning_version", {}, ctx)
+    assert inv["outcome"] == "ok", inv.get("error")
+    assert inv["data"]["reuse_from_execution_id"] == exec_id and inv["data"]["best_run_id"] == best

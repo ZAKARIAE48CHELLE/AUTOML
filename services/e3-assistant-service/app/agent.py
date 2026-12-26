@@ -379,7 +379,7 @@ class Agent:
                     msgs.append({"role": "user", "content": f"Tu as mentionné l'outil {named[0]} sans l'appeler. "
                                                             "Appelle-le maintenant avec l'action call_tool."})
                     continue
-                planned = any(i["name"] in ("propose_auto_plan", "derive_tuning_version") for i in res.invocations)
+                planned = any(i["name"] in ("propose_auto_plan", "derive_tuning_version") and i["outcome"] == "ok" for i in res.invocations)
                 if (ctx.mode == "auto" and _IMPROVE.search(user_text) and not planned
                         and grounding_repairs < self.limits.max_repairs and len(res.invocations) < self.limits.max_steps):
                     grounding_repairs += 1   # live: "je vais créer un plan…" and the turn ended without one

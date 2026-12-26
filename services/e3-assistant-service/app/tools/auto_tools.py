@@ -49,9 +49,40 @@ def portfolio(task: str, available: List[Dict[str, Any]]) -> List[str]:
     return [m for m in dict.fromkeys(order) if m in ok][:policy.AUTO_PORTFOLIO_SIZE]
 
 
+def scoped_runs(ctx: ToolContext) -> List[Dict[str, Any]]:
+    """The runs "my model" refers to, so scores of different tasks or datasets are never compared: the run(s) the user
+    names, else the workflow on screen, else the latest run's split (same dataset and protocol); then only the runs
+    scored on that group's primary metric."""
+    runs = [r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id]
+    if not runs:
+        return []
+    text = ctx.user_text or ""
+    named = [r for r in runs if r["id"] in text]
+    if named:
+        return named
+    wf_id = ctx.workflow_id
+    if ctx.execution_id:
+        try:
+            wf_id = ctx.clients.execution(ctx.execution_id).get("workflow_id") or wf_id
+        except Exception:   # noqa: BLE001 - fall back to the latest split
+            pass
+    scope: List[Dict[str, Any]] = []
+    if wf_id:
+        try:
+            execs = {x["id"] for x in ctx.clients.list_executions(wf_id)}
+            scope = [r for r in runs if r.get("execution_id") in execs]
+        except Exception:   # noqa: BLE001
+            scope = []
+    if not scope:
+        latest = max(runs, key=lambda r: r.get("created_at") or "")
+        scope = [r for r in runs if r.get("split_id") == latest.get("split_id")]
+    metric = max(scope, key=lambda r: r.get("created_at") or "").get("primary_metric")
+    return [r for r in scope if r.get("primary_metric") == metric]
+
+
 def best_run(ctx: ToolContext) -> Optional[Dict[str, Any]]:
-    """The project's best run (test scores first, then the primary metric in its direction)."""
-    return pick_best([r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id])
+    """The best run among those "my model" refers to (test scores first, then the primary metric in its direction)."""
+    return pick_best(scoped_runs(ctx))
 
 
 def _inherited(ctx: ToolContext, run: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -158,8 +189,9 @@ def request_execution(a: RunArgs, ctx: ToolContext) -> ToolResult:
 # ------------------------------------------------------------------ 3. tuning of the best model
 class TuneArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    execution_id: Optional[str] = Field(None, description="Id exec_… terminée ; par défaut l'exécution courante ou la dernière du workflow.")
+    execution_id: Optional[str] = Field(None, description="Id exec_… terminée ; par défaut l'exécution qui a produit le run visé.")
     workflow_id: Optional[str] = None
+    run_id: Optional[str] = Field(None, description="Id run_… du modèle à optimiser ; par défaut le meilleur run de l'utilisateur.")
 
 
 def _ref(node_run: Dict[str, Any], port: str) -> Optional[str]:
@@ -167,14 +199,20 @@ def _ref(node_run: Dict[str, Any], port: str) -> Optional[str]:
 
 
 def derive_tuning_version(a: TuneArgs, ctx: ToolContext) -> ToolResult:
-    exec_id = a.execution_id or ctx.execution_id
+    target_run = ctx.clients.experiment(a.run_id) if a.run_id else None
+    exec_id = a.execution_id or ctx.execution_id or (target_run or {}).get("execution_id")
+    if not exec_id and not a.workflow_id:   # the run "my model" means, not the latest workflow (often a fresh draft)
+        target_run = best_run(ctx)
+        exec_id = (target_run or {}).get("execution_id")
     if exec_id:
         e = ctx.clients.execution(exec_id)
     else:
-        wf_id = resolve_workflow(a.workflow_id, ctx)["workflow"]["id"]
-        xs = sorted(ctx.clients.list_executions(wf_id), key=lambda x: x.get("created_at") or "")
+        wf_ids = [resolve_workflow(a.workflow_id, ctx)["workflow"]["id"]] if a.workflow_id else \
+            [w["id"] for w in ctx.clients.list_workflows(ctx.project_id)]
+        xs = sorted((x for w in wf_ids for x in ctx.clients.list_executions(w) if x.get("status") == "succeeded"),
+                    key=lambda x: x.get("created_at") or "")
         if not xs:
-            raise wb.BuildError("Aucune exécution terminée : lancez d'abord le portefeuille de modèles.")
+            raise wb.BuildError("Aucune exécution terminée avec succès dans ce projet : lancez d'abord le portefeuille de modèles.")
         e = xs[-1]
     wf = resolve_workflow(e["workflow_id"], ctx)["workflow"]          # project scope check
     if e.get("status") != "succeeded":
@@ -183,6 +221,11 @@ def derive_tuning_version(a: TuneArgs, ctx: ToolContext) -> ToolResult:
     runs = {r["node_id"]: r for r in e.get("node_runs") or []}
     cmp_ = wb.nodes_of(spec, "eval.compare")
     best = _ref(runs.get(cmp_[0]["id"], {}), "best") if cmp_ else None
+    if target_run and target_run.get("execution_id") == e["id"]:
+        best = target_run["id"]   # the model the user means, even if eval.compare preferred another one
+    if wb.nodes_of(spec, "train.tune") and any(_ref(runs.get(n["id"], {}), "run") == best for n in wb.nodes_of(spec, "train.tune")):
+        raise wb.BuildError(f"Le run {best} est déjà le résultat d'un tuning : le refaire n'apporterait presque rien. "
+                            "Proposez plutôt d'autres modèles (propose_auto_plan) ou davantage de données.")
     if not best:
         raise wb.BuildError("Pas de meilleur modèle (sortie « best » de eval.compare) dans cette exécution.")
     winner = next((n for n in wb.nodes_of(spec, "train.model") if _ref(runs.get(n["id"], {}), "run") == best), None)
