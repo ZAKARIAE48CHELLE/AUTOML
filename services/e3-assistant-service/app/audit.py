@@ -65,7 +65,7 @@ def latest(project_id: str) -> Optional[Dict[str, Any]]:
 
 
 # Only in E4's own journal (GET /audit): the approvals and executions read below don't show them.
-JOURNAL_ACTIONS = ("final_test_run", "model_promoted", "export_created")
+JOURNAL_ACTIONS = ("validation_run", "final_test_run", "model_promoted", "export_created")
 
 
 def _journal_events(clients, project_id: str) -> List[Dict[str, Any]]:
@@ -87,7 +87,7 @@ def _journal_events(clients, project_id: str) -> List[Dict[str, Any]]:
 
 
 def studio_events(clients, project_id: str) -> List[Dict[str, Any]]:
-    """The project's Studio approvals, executions, final tests, promotions and exports, read from E4 (read-only) as audit events with source=studio.
+    """The project's Studio validations, approvals, executions, final tests, promotions and exports, read from E4 (read-only) as audit events with source=studio.
     Best effort: if E4 can't be reached the page still shows the assistant's own events."""
     out: List[Dict[str, Any]] = []
     try:

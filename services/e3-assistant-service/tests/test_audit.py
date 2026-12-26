@@ -103,3 +103,12 @@ def test_audit_route_merges_both_sources_sorted_and_filters_by_source(monkeypatc
     assert {r["source"] for r in c.get("/assistant/audit", params={"project_id": "p_st", "source": "assistant"}).json()} == {"assistant"}
     only = c.get("/assistant/audit", params={"project_id": "p_st", "action": "execution_finished"}).json()
     assert [r["request_id"] for r in only] == ["exec_1"]
+
+
+def test_studio_validations_come_from_the_journal():
+    """Browser test 2026-12-26: E4 journals every validation, but the Audit page had 0 validation_run rows."""
+    journal = [{"id": "aud_v1", "action": "validation_run", "project_id": "p_st", "actor": "u1", "ts": "2026-12-26T15:00:00Z",
+                "subject": {"kind": "WorkflowVersion", "id": "wfv_1"},
+                "details": {"content_hash": "sha256:ab", "catalog_version": "1.4.0", "status": "valid"}}]
+    ev = next(e for e in audit.studio_events(_StubE4(journal=journal), "p_st") if e["action"] == "validation_run")
+    assert ev["resource_ref"] == "wfv_1" and "status valid" in ev["reason"] and ev["source"] == "studio"
