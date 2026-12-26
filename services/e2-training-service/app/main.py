@@ -620,7 +620,7 @@ def list_training_jobs(project_id: str | None = None, db: Session = DB_DEP):
     q = db.query(TrainingJobModel)
     if project_id:
         q = q.filter(TrainingJobModel.project_id == project_id)
-    return [_to_training_job(j) for j in q.all()]
+    return [_to_training_job(j) for j in q.order_by(TrainingJobModel.created_at.desc(), TrainingJobModel.id)]  # newest first: the page shows the first 8
 
 @app.get("/training/jobs/{id}", response_model=TrainingJob, tags=["Training"])
 def get_training_job(id: str, db: Session = DB_DEP):
@@ -856,7 +856,7 @@ def list_experiments(
         q = q.filter(ExperimentRunModel.model_id == model_id)
     if execution_id:
         q = q.filter(ExperimentRunModel.execution_id == execution_id)
-    return [_to_experiment_run(r) for r in q.all()]
+    return [_to_experiment_run(r) for r in q.order_by(ExperimentRunModel.created_at.desc(), ExperimentRunModel.id)]  # newest first
 
 @app.get("/experiments/{id}", response_model=ExperimentRun, tags=["Experiments"])
 def get_experiment_run(id: str, db: Session = DB_DEP):
