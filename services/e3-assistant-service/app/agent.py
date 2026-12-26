@@ -26,6 +26,7 @@ from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, fo
                               grounded_hyperparam_numbers, normalize_model_name, stat_tests_in,
                               ungrounded_hyperparams, ungrounded_models, ungrounded_stat_tests)
 from .metric_check import mislabeled
+from .wording import LANGUAGE_NOTE, is_english, plain_answer
 from .tools import Registry, ToolContext, dispatch
 from .tools.workflow_tools import _IMPROVE
 
@@ -68,7 +69,7 @@ Règles absolues :
    expériences ou workflows, appelle d'abord l'outil adapté. N'invente jamais d'identifiant ni de chiffre.
 2. Chaque chiffre de ta réponse doit provenir d'un résultat d'outil ou du message de l'utilisateur.
 3. Tu peux créer ou modifier des BROUILLONS de workflow (outils L1) ; ils ne lancent rien.
-   Tu ne lances JAMAIS toi-même d'entraînement, de test final, de promotion, d'export ni de SQL.
+   Tu ne lances jamais toi-même d'entraînement, de test final, de promotion, d'export ni de SQL.
 {run_rule}
    Tu PEUX exécuter un test statistique (run_statistical_test). Quand l'utilisateur te DEMANDE de créer un
    composant ou un modèle, fais-le directement (create_component puis add_custom_node, ou create_model) :
@@ -171,7 +172,8 @@ _RAW_CALL = re.compile(r'\{\s*"action"\s*:\s*"call_tool".*?\}\s*\}', re.DOTALL)
 RUN_RULE = {
     "auto": """   Mode Auto : pour « trouve le meilleur modèle » / AutoML, appelle propose_auto_plan (portefeuille de 3 modèles,
    budget du plan). Pour exécuter, appelle request_execution : seul E4 exécute et vérifie les approbations. Si le
-   résultat est status=approval_required, dis à l'utilisateur d'approuver le plan dans le Studio : rien n'est lancé.
+   résultat est status=approval_required, dis à l'utilisateur d'approuver le plan dans le Studio : rien n'est lancé,
+   et après l'approbation rien ne démarre tout seul (il clique sur Lancer ou te redemande de lancer).
    Après une exécution réussie, derive_tuning_version puis request_execution avec reuse_from_execution_id.
    « Améliore le meilleur modèle » : appelle directement propose_auto_plan avec task, sans lire les runs ni le
    dataset avant : il retrouve lui-même le meilleur run, la cible et le dataset du workflow qui l'a entraîné, et
@@ -309,6 +311,9 @@ class Agent:
         msgs: List[Dict[str, str]] = [{"role": "system", "content": self.system_prompt(ctx)},
                                       *([{"role": "system", "content": references}] if references else []),
                                       *(history or [])[-HISTORY_MESSAGES:], {"role": "user", "content": user_text}]
+        english = is_english(user_text)
+        if english:   # computed, not left to the prompt: an English question gets an English answer
+            msgs.insert(1, {"role": "system", "content": LANGUAGE_NOTE})
         res = TurnResult(turn_id=ctx.turn_id, answer="", grounded=True)
         corpus: List[str] = []
         tool_payloads: List[Dict[str, Any]] = []
@@ -523,6 +528,7 @@ class Agent:
             if d.get("workflow_id") and d["workflow_id"] not in res.answer:   # the user must hear that a workflow exists
                 res.answer = (res.answer + "\n\n" if res.answer else "") + (
                     f"Workflow créé : **{d.get('name') or d['workflow_id']}** (`{d['workflow_id']}`), à valider et approuver dans le Studio.")
+        res.answer = plain_answer(res.answer, self.registry.names(), english)
         res.evidence = unique_evidence(res.evidence)[:12]
         return res
 

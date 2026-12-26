@@ -254,7 +254,7 @@ def register_auto_tools(reg: Registry) -> None:
     reg.add(Tool("propose_auto_plan", "Mode Auto : crée un BROUILLON avec un portefeuille de 3 modèles comparés et indique le budget "
                  "du plan à faire approuver. N'exécute rien.", AutoPlanArgs, "L1", "E4", propose_auto_plan, mutates=True))
     reg.add(Tool("request_execution", "Mode Auto uniquement : demande à E4 d'exécuter une version. E4 vérifie les approbations "
-                 "et refuse si l'utilisateur doit encore approuver (budget : 1 par tour, 5 par 24 h).",
+                 "et refuse si l'utilisateur doit encore approuver.",
                  RunArgs, "L1", "E4", request_execution, gate=run_gate))
     reg.add(Tool("derive_tuning_version", "Après une exécution réussie : ajoute le tuning du meilleur modèle (sortie best de "
                  "eval.compare) dans une nouvelle version, qui réutilise l'exécution. N'exécute rien.",
