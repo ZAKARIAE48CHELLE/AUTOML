@@ -35,7 +35,7 @@ export function TrainingCenter() {
   const [confirm, setConfirm] = useState(false)
 
   const prepare = useMutation({ meta: { toast: (r: { report: { status: 'ok' | 'warning' | 'error' } }) => validationToast(r.report) }, mutationFn: async () => {
-    const t = await studioApi.fromTemplate({ template_id: 'quick_train', task, dataset_version_id: selected!.latest_version_id, target, model_id: modelId, params, primary_metric: metric })
+    const t = await studioApi.fromTemplate({ template_id: 'quick_train', name: `Entraînement rapide : ${model?.label ?? modelId} sur ${selected!.name}`, task, dataset_version_id: selected!.latest_version_id, target, model_id: modelId, params, primary_metric: metric })
     const report = await studioApi.validate(t.workflow_id, t.version_id); const version = await studioApi.version(t.workflow_id, t.version_id)
     return { wf: t.workflow_id, version, report }
   }, onSuccess: setPrepared })
