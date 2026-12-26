@@ -49,6 +49,7 @@ export function ChatPanel({ compact }: { compact?: boolean }) {
   // Stop: the server interrupts generation and saves nothing; the typed message stays in the input.
   const turn = useRef<{ id: string; ctrl: AbortController } | null>(null)
   const [stopped, setStopped] = useState(false)
+  useEffect(() => setStopped(false), [projectId, conv]) // le message ne concerne que la question arrêtée
   const send = useMutation({
     mutationFn: (m: string) => {
       const t = { id: `turn_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, ctrl: new AbortController() }
@@ -83,7 +84,7 @@ export function ChatPanel({ compact }: { compact?: boolean }) {
     const hit = autoBus.listening() && !answersQuestion([...(msgs.data ?? []), ...local]) ? locateRequest(t) : null
     if (!hit) { send.mutate(t); return }
     const um: ChatMessage = { id: `local-${Date.now()}`, role: 'user', text: t, ts: new Date().toISOString() }
-    setLocal((l) => [...l, um]); setText('')
+    setLocal((l) => [...l, um]); setText(''); setStopped(false)
     let done = false
     const fallback = (line: string | null) => {
       if (done) return; done = true; clearTimeout(timer)
