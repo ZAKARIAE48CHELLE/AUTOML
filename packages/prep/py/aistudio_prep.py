@@ -39,6 +39,11 @@ _FR_STOPWORDS = (
 _STOPWORDS = {"fr": _FR_STOPWORDS, "en": "english"}
 
 
+def _as_texts(X: Any) -> List[str]:
+    """One column -> list of texts. A missing text is "" whether pandas gives None (pandas 2) or NaN (pandas 3)."""
+    return ["" if v is None or v != v else str(v) for v in np.asarray(X, dtype=object).ravel()]
+
+
 def _text_pipeline(clean: Optional[Dict[str, Any]], tfidf: Dict[str, Any]) -> Pipeline:
     """One raw text column -> TF-IDF. text_clean (its params, or None without that step) is applied by the vectorizer."""
     options: Dict[str, Any] = {"lowercase": False, "token_pattern": r"(?u)\S+"}
@@ -49,8 +54,7 @@ def _text_pipeline(clean: Optional[Dict[str, Any]], tfidf: Dict[str, Any]) -> Pi
             "stop_words": _STOPWORDS.get(clean.get("stopwords", "fr")),
         }
     return Pipeline([
-        ("fill", SimpleImputer(strategy="constant", fill_value="")),
-        ("flatten", FunctionTransformer(np.ravel)),  # the vectorizer takes a 1-D list of texts
+        ("texts", FunctionTransformer(_as_texts)),  # the vectorizer takes a 1-D list of texts
         ("tfidf", TfidfVectorizer(max_features=int(tfidf.get("max_features", 20000)),
                                   ngram_range=(1, int(tfidf.get("ngram_max", 2))), **options)),
     ])
