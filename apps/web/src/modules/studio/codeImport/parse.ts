@@ -75,13 +75,13 @@ const literal = (v?: string): unknown => { if (v === undefined) return undefined
 /** Classe → modèle du catalogue. `approx` : équivalent le plus proche (bibliothèque non disponible). */
 const MODEL_MAP: [RegExp, string, ('ok' | 'approx')?, string?][] = [
   [/\bLogisticRegression\(/, 'logistic_regression'], [/\bRandomForest(Classifier|Regressor)\(/, 'random_forest'],
-  [/\b(Hist)?GradientBoosting(Classifier|Regressor)\(/, 'gradient_boosting'], [/\bXGB(Classifier|Regressor)\(/, 'gradient_boosting', 'approx', 'XGBoost → gradient boosting'],
-  [/\bLGBM(Classifier|Regressor)\(/, 'gradient_boosting', 'approx', 'LightGBM → gradient boosting'], [/\bCatBoost(Classifier|Regressor)\(/, 'gradient_boosting', 'approx', 'CatBoost → gradient boosting'],
+  [/\b(Hist)?GradientBoosting(Classifier|Regressor)\(/, 'gradient_boosting'], [/\bXGB(Classifier|Regressor)\(/, 'xgboost'],
+  [/\bLGBM(Classifier|Regressor)\(/, 'lightgbm'], [/\bCatBoost(Classifier|Regressor)\(/, 'catboost'],
   [/\bKNeighbors(Classifier|Regressor)\(/, 'knn'], [/\bLinearRegression\(/, 'linear_regression'], [/\bRidge\(/, 'ridge'], [/\bMLP(Classifier|Regressor)\(/, 'mlp'],
   [/\bKMeans\(/, 'kmeans'], [/\bGaussianMixture\(/, 'gaussian_mixture'], [/\bDBSCAN\(/, 'dbscan'], [/\bAgglomerativeClustering\(/, 'agglomerative'],
   [/\bIsolationForest\(/, 'isolation_forest'], [/\bLocalOutlierFactor\(/, 'local_outlier_factor'], [/\bOneClassSVM\(/, 'one_class_svm'],
   [/\bExponentialSmoothing\(/, 'exponential_smoothing'], [/\b(S?ARIMA|SARIMAX)\(/, 'arima'], [/\bProphet\(/, 'exponential_smoothing', 'approx', 'Prophet → lissage exponentiel'],
-  [/\b(LinearSVC\(|SVC\([^)]*kernel\s*=\s*['"]linear)/, 'linear_svm'], [/\bMultinomialNB\(/, 'naive_bayes'],
+  [/\b(LinearSVC\(|SVC\([^)]*kernel\s*=\s*['"]linear)/, 'linear_svm'], [/\bBernoulliNB\(/, 'naive_bayes'], [/\bMultinomialNB\(/, 'naive_bayes', 'approx', 'MultinomialNB → Bayes naïf (Bernoulli)'],
   [/\b(AutoModelForSequenceClassification|Trainer)\b/, 'transformer_finetune'], [/\bresnet\d+\(/i, 'resnet_transfer'], [/\befficientnet_?b\d\(/i, 'efficientnet_transfer'],
   [/\bhog\(/, 'hog_svm'], [/\bAlternatingLeastSquares\(/, 'als'], [/\bSVD\(/, 'svd_mf'], [/\b(ItemItemRecommender|CosineRecommender)\(/, 'item_knn'],
 ]

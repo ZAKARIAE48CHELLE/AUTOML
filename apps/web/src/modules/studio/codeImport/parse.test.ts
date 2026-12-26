@@ -35,9 +35,11 @@ describe('code → pipeline', () => {
     expect(spec.nodes.find((n) => n.type === 'model.register')!.params.name).toBe('churn-model')
   })
 
-  it('XGBoost : approximé par gradient boosting ; classe inconnue signalée', () => {
+  it('XGBoost, LightGBM, CatBoost : leur modèle du catalogue ; classe inconnue signalée', () => {
+    for (const [cls, id] of [['LGBMClassifier', 'lightgbm'], ['CatBoostRegressor', 'catboost']])
+      expect(parseCode(`m = ${cls}()`).findings.find((f) => f.kind === 'model')).toMatchObject({ status: 'ok', data: { model_id: id } })
     const r = parseCode('from xgboost import XGBClassifier\nm = XGBClassifier(n_estimators=200)\nnet = MyCustomNet()')
-    expect(r.findings.find((f) => f.kind === 'model')).toMatchObject({ status: 'approx', data: { model_id: 'gradient_boosting' } })
+    expect(r.findings.find((f) => f.kind === 'model')).toMatchObject({ status: 'ok', data: { model_id: 'xgboost' } })
     expect(r.findings.some((f) => f.kind === 'unsupported')).toBe(true)
   })
 
