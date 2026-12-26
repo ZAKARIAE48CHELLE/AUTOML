@@ -185,7 +185,7 @@ function PrepTab({ versionId, schema }: { versionId: string; schema: { name: str
   return (
     <div className="grid gap-4 lg:grid-cols-5">
       <div className="space-y-4 lg:col-span-3">
-        <Card title="Étapes ordonnées" actions={<div className="flex items-center gap-2"><select className="input w-40" aria-label="Colonne cible" value={target} onChange={(e) => setTarget(e.target.value)}>{schema.map((c) => <option key={c.name}>{c.name}</option>)}</select><Button variant="secondary" size="sm" onClick={() => rec.mutate()} loading={rec.isPending}>Recommander</Button></div>}>
+        <Card title="Étapes ordonnées" actions={<div className="flex items-center gap-2"><select className="input w-40" aria-label="Colonne cible" value={target} onChange={(e) => setTarget(e.target.value)}>{schema.map((c) => <option key={c.name}>{c.name}</option>)}</select><Button variant="secondary" size="sm" className="shrink-0" onClick={() => rec.mutate()} loading={rec.isPending}>Recommander</Button></div>}>
           <ErrorBanner error={rec.error ?? val.error ?? save.error} />
           {rec.data && <div className="mb-3 rounded-md bg-blue-50 p-2 text-xs text-blue-800">Recommandations par règles déterministes : {rec.data.rule_ids.join(', ')}.<EvidenceList items={rec.data.evidence_refs} /></div>}
           <StepsEditor value={steps} onChange={(s) => { setSteps(s); setReport(undefined) }} columns={schema} />
@@ -195,7 +195,7 @@ function PrepTab({ versionId, schema }: { versionId: string; schema: { name: str
         {report && <Card title="Validation (couche données)"><ValidationReportView report={report} /></Card>}
       </div>
       <div className="space-y-4 lg:col-span-2">
-        <Card title="Versions enregistrées">{!specs.data?.length ? <p className="text-sm text-slate-500">Aucune version.</p> : <ul className="space-y-1.5">{specs.data.map((s) => <li key={s.id} className="flex items-center justify-between text-sm"><button className="text-brand-700 hover:underline" onClick={() => { setSteps(s.steps); setPrevSpec(s.id) }}>v{s.version} · {s.steps.length} étape(s)</button><code className="text-xs text-slate-400">{s.content_hash}</code></li>)}</ul>}</Card>
+        <Card title="Versions enregistrées">{!specs.data?.length ? <p className="text-sm text-slate-500">Aucune version.</p> : <ul className="space-y-1.5">{specs.data.map((s) => <li key={s.id} className="flex items-center justify-between gap-2 text-sm"><button className="shrink-0 text-brand-700 hover:underline" onClick={() => { setSteps(s.steps); setPrevSpec(s.id) }}>v{s.version} · {s.steps.length} étape(s)</button><code className="min-w-0 truncate text-xs text-slate-400" title={s.content_hash}>{s.content_hash}</code></li>)}</ul>}</Card>
         <Card title="Effet sur l'échantillon d'apprentissage">
           <select className="input mb-3" aria-label="Split" value={splitId} onChange={(e) => setSplitId(e.target.value)}><option value="">— split optionnel —</option>{splits.data?.map((s) => <option key={s.id} value={s.id}>{shortId(s.id)} ({s.split_spec.strategy})</option>)}</select>
           {!prevSpec ? <p className="text-xs text-slate-500">Enregistrez une version ou cliquez sur une version enregistrée pour voir le résultat du prétraitement.</p> : prev.isLoading ? <Spinner /> : prev.data && (
