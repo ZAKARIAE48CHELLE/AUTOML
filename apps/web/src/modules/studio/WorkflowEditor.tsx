@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ThemeToggle } from '@/lib/theme'
 import { NodePalette } from './palette/NodePalette'
-import { addBlock, changeTask, type Block } from './palette/blocks'
+import { addBlock, changeTask, trainParams, type Block } from './palette/blocks'
 import { toast, celebrate } from '@/components/Feedback'
 import { CodeImportDialog } from './codeImport/CodeImportDialog'
 import { RecommendMenu } from './RecommendMenu'
@@ -238,7 +238,7 @@ export function WorkflowEditor() {
           title={node ? `${nt?.label ?? node.type} · ${node.id}` : 'Propriétés'}
           actions={node && <button aria-label="Supprimer le nœud" title="Supprimer le nœud" onClick={deleteNode} className="rounded p-1 hover:bg-red-50"><Trash2 className="h-4 w-4 text-red-500" /></button>}>
           {node && nt ? <div className="space-y-3"><p className="text-[11px] text-slate-400">{nt.type} v{nt.version} · {nt.owner} · classe {nt.operation_class}</p>
-            <SchemaForm schema={typedSchema(node.type, nt.params_schema)} value={node.params} onChange={(p) => setSpec({ ...spec, nodes: spec.nodes.map((n) => (n.id === node.id ? { ...n, params: p } : n)) })} options={opts} widgets={widgets} hide={[...(node.type === 'data.split' ? roleHide(node.params) : []), ...(node.type === 'data.split' && node.params.cv_folds !== 1 ? ['val_ratio'] : [])]} />
+            <SchemaForm schema={typedSchema(node.type, nt.params_schema)} value={node.params} onChange={(p) => { const params = node.type.startsWith('train.') ? trainParams(node.params, p, models.data) : p; setSpec({ ...spec, nodes: spec.nodes.map((n) => (n.id === node.id ? { ...n, params } : n)) }) }} options={opts} widgets={widgets} hide={[...(node.type === 'data.split' ? roleHide(node.params) : []), ...(node.type === 'data.split' && node.params.cv_folds !== 1 ? ['val_ratio'] : [])]} />
             {nodeIssues.length > 0 && <ul className="space-y-1">{nodeIssues.map((i, k) => <li key={k} className={`rounded border px-2 py-1 text-xs ${i.severity === 'error' ? 'border-red-200 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}><b>{i.code}</b> {i.message}</li>)}</ul>}</div>
             : <p className="text-sm text-slate-500">Sélectionnez un nœud pour éditer ses paramètres.</p>}
           <section className="mt-4 border-t pt-3">

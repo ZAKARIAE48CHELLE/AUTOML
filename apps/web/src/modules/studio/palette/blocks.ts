@@ -58,6 +58,22 @@ function nodeParams(type: string, spec: WorkflowSpec, columns: DatasetColumn[], 
 }
 
 /**
+ * Paramètres d'un nœud d'entraînement après une saisie : changer de modèle repart des valeurs par défaut du nouveau,
+ * et un hyperparamètre que le modèle ne connaît pas (reste d'un ancien modèle) est retiré. Sinon il reste enregistré
+ * sans être affiché, et la validation bloque le lancement (T_PARAM).
+ */
+export function trainParams(prev: Record<string, any>, next: Record<string, any>, models?: ModelSpec[]): Record<string, any> {
+  const m = models?.find((x) => x.id === next.model_id) ?? MODEL_CATALOG.find((x) => x.id === next.model_id)
+  const props = m?.params_schema.properties as Props | undefined
+  const changed = prev.model_id !== next.model_id
+  const known = (values: Record<string, unknown> = {}) => (props ? Object.fromEntries(Object.entries(values).filter(([k]) => k in props || k === 'cv_folds')) : values)
+  const out = { ...next }
+  if ('params' in next) out.params = changed ? defaults(props) : known(next.params)
+  if ('search_space' in next) out.search_space = changed ? {} : known(next.search_space)
+  return out
+}
+
+/**
  * Câble un nœud à ses voisins compatibles (mêmes types de ports) : entrées depuis l'amont le plus récent
  * (toutes les sources pour un port multiple), sorties vers les entrées libres en aval.
  */
