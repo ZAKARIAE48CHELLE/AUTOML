@@ -564,6 +564,13 @@ def _validate_steps(db: Session, v: DatasetVersionModel, steps: List[Dict[str, A
         if not s.get("columns"):
             issues.append(ValidationIssue(code="PP_EMPTY_STEP", severity="warning", path=f"steps[{i}].columns",
                                           message=f"Aucune colonne sélectionnée pour {t['label']}."))
+    dropped = {c for s in steps if s.get("type") == "drop_columns" for c in s.get("columns") or []}
+    for i, s in enumerate(steps):  # packages/prep removes these columns first, whatever the order of the steps
+        lost = [c for c in s.get("columns") or [] if c in dropped and c in cols] if s.get("type") != "drop_columns" else []
+        if lost:
+            issues.append(ValidationIssue(code="PP_DROPPED_COLUMN_USED", severity="warning", path=f"steps[{i}].columns",
+                                          message=f"Colonne supprimée par une autre étape, donc ignorée ici : {', '.join(lost)}.",
+                                          hint="Retirez-la de cette étape, ou de la suppression de colonnes."))
     if target and any(s.get("type") == "drop_columns" and target in (s.get("columns") or []) for s in steps):
         issues.append(ValidationIssue(code="PP_TARGET_DROPPED", severity="error", message=f"La cible {target} est exclue."))
     if target and target not in cols:
