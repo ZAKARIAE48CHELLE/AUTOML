@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { levenshtein, locateRequest, matchText, resolveTargets } from './resolver'
 import { bestPage } from './pages'
+import { screenWins } from './guide'
+import { TARGET_BY_ID } from './targets'
 
 const ids = (text: string) => resolveTargets(text)?.targets.map((t) => t.id) ?? null
 
@@ -68,6 +70,14 @@ describe('résolution des demandes « où est… »', () => {
     expect(locateRequest('explique moi le split')).toBeNull()
     expect(locateRequest('qsdkjh zzzz wxcv')).toBeNull()
     expect(locateRequest('where is the split')?.targets).toEqual(['studio.block.data.split'])
+  })
+  it('un vague texte à l’écran ne passe pas avant le bouton d’une autre page', () => {
+    const r = locateRequest('where do i upload a csv')!
+    expect(r.targets).toEqual(['data.import'])
+    expect(TARGET_BY_ID['data.import'].route).toBe('/data')
+    expect(screenWins(1 / r.words.length, r.strength, true)).toBe(false) // « run2_churn.csv » : un seul mot sur deux
+    expect(screenWins(1, 0.5, true)).toBe(true)                          // le nom exact d'un jeu de données
+    expect(screenWins(0.4, 1, false)).toBe(true)                         // rien ailleurs : la recherche à l'écran reste
   })
   it('page la plus probable', () => {
     expect(bestPage(['experiments'])?.path).toBe('/training/experiments')

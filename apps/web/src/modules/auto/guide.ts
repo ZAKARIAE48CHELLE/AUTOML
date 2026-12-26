@@ -71,9 +71,13 @@ function waitStable(els: Element[], quiet = 100, max = 1500): Promise<void> {
 
 type Plan =
   | { kind: 'registry'; els: Element[]; hits: Target[]; page?: PageDef }
-  | { kind: 'dom'; els: Element[]; labels: string[]; page?: PageDef }
+  | { kind: 'dom'; els: Element[]; labels: string[]; score: number; page?: PageDef }
   | { kind: 'page'; els: Element[]; page: PageDef }
   | { kind: 'say'; els: Element[]; text: string }
+
+/** Un texte trouvé à l'écran ne passe avant un élément connu d'une autre page que s'il correspond nettement mieux :
+ * « where do i upload a csv » mène au bouton d'import, pas à une liste de fichiers .csv de la page affichée. */
+export const screenWins = (domScore: number, strength: number, elsewhere: boolean) => !elsewhere || domScore > strength + 0.05
 
 export function createGuide(host: GuideHost) {
   const rings = createRings()
@@ -91,15 +95,16 @@ export function createGuide(host: GuideHost) {
    * (ex. « telco churn » : le nom exact d'un jeu de données bat une vague ressemblance avec « charger »). */
   function onScreen(targets: Target[], words: string[], strength: number, page?: PageDef): Plan | null {
     const reg = find(targets), dom = discover(words)
-    const domBetter = dom.length > 0 && dom[0].score > strength + 0.05
+    const domBetter = dom.length > 0 && screenWins(dom[0].score, strength, true)
     if (reg.els.length && !domBetter) return { kind: 'registry', ...reg, page }
-    if (dom.length) return { kind: 'dom', els: dom.map((d) => d.el), labels: dom.map((d) => d.label), page }
+    if (dom.length) return { kind: 'dom', els: dom.map((d) => d.el), labels: dom.map((d) => d.label), score: dom[0].score, page }
     return null
   }
 
   async function decide(targets: Target[], words: string[], strength: number, my: number): Promise<Plan | null> {
     const here = onScreen(targets, words, strength)
-    if (here) return here
+    const elsewhere = !editorOpen() && targets.some((t) => t.route && t.route !== host.pathname())
+    if (here && (here.kind !== 'dom' || screenWins(here.score, strength, elsewhere))) return here
 
     // Autre page (pas depuis l'éditeur : on n'y perd jamais un travail non enregistré).
     const routed = targets.find((t) => t.route && t.route !== host.pathname())
