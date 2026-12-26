@@ -43,6 +43,29 @@ function statements(code: string): { text: string; line: number; end: number }[]
   return out
 }
 
+/** Première erreur d'écriture évidente : parenthèse ou guillemet jamais fermé, ou fermé sans être ouvert. */
+export function syntaxError(code: string): { line: number; message: string } | null {
+  const open: { ch: string; line: number }[] = []; const pair: Record<string, string> = { ')': '(', ']': '[', '}': '{' }
+  let line = 1
+  for (let k = 0; k < code.length; k++) {
+    const ch = code[k]
+    if (ch === '\n') line++
+    else if (ch === '#') { while (k + 1 < code.length && code[k + 1] !== '\n') k++ }
+    else if (ch === '"' || ch === "'") {
+      const q = code.startsWith(ch.repeat(3), k) ? ch.repeat(3) : ch; const from = line
+      for (k += q.length; k < code.length && !code.startsWith(q, k) && (q.length === 3 || code[k] !== '\n'); k++) { if (code[k] === '\\') k++; if (code[k] === '\n') line++ }
+      if (!code.startsWith(q, k)) return { line: from, message: 'guillemet jamais fermé' }
+      k += q.length - 1
+    } else if ('([{'.includes(ch)) open.push({ ch, line })
+    else if (pair[ch] && open.pop()?.ch !== pair[ch]) return { line, message: `« ${ch} » en trop` }
+  }
+  const first = open[0]
+  return first ? { line: first.line, message: `« ${first.ch} » jamais fermée` } : null
+}
+
+/** Rien d'exploitable dans le code : aucun pipeline ne doit être proposé à sa place. */
+export const nothingRecognised = (r: ParseResult) => !r.findings.some((f) => f.status !== 'unsupported')
+
 const num = (s?: string) => { if (s === undefined) return undefined; const n = Number(s); return Number.isNaN(n) ? undefined : n }
 const kw = (text: string, name: string) => text.match(new RegExp(`\\b${name}\\s*=\\s*(\\([^)]*\\)|[^,()]+)`))?.[1]?.trim()
 const strLit = (v?: string) => v?.match(/^['"](.*)['"]$/)?.[1]
@@ -97,6 +120,8 @@ export function parseCode(text: string): ParseResult {
     return [...new Set([...lists, ...named])]
   }
 
+  const broken = syntaxError(code)
+  if (broken) push({ line: broken.line, end: broken.line }, 'unsupported', `Erreur de syntaxe Python : ${broken.message}`, {}, 'unsupported')
   for (const st of statements(code)) {
     const t = st.text
     const asg = t.match(/^([a-z_]\w*)\s*=\s*\[([^\]]*)\]\s*$/i); if (asg && /['"]/.test(asg[2])) vars.set(asg[1], strList(asg[2]))

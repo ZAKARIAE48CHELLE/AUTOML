@@ -11,7 +11,7 @@ import { clsx } from '@/lib/format'
 import { WorkflowCanvas } from '../WorkflowCanvas'
 import { autoWire } from '../palette/blocks'
 import { Shape } from '../palette/Shape'
-import { buildFromCode, mergeInto, parseCode, structureErrors, type Finding } from './parse'
+import { buildFromCode, mergeInto, nothingRecognised, parseCode, structureErrors, type Finding } from './parse'
 import { CODE_SAMPLES } from './samples'
 
 interface Props { open: boolean; onClose: () => void; projectId?: string; current: WorkflowSpec; models?: (ModelSpec & { disabled?: boolean })[]; onApply: (spec: WorkflowSpec, how: 'replace' | 'merge') => void }
@@ -42,7 +42,7 @@ export function CodeImportDialog({ open, onClose, projectId, current, models, on
   const detail = useQuery({ queryKey: ['dataset', row?.id], queryFn: () => dataApi.dataset(row!.id), enabled: !!row })
   const columns = detail.data?.versions.find((v) => v.id === dsvId)?.schema ?? []
   const task = (override || parsed?.task) as Task | undefined
-  const built = useMemo(() => (parsed && task ? buildFromCode(parsed, { dsvId, columns, task, models }) : null), [parsed, task, dsvId, columns, models])
+  const built = useMemo(() => (parsed && task && !nothingRecognised(parsed) ? buildFromCode(parsed, { dsvId, columns, task, models }) : null), [parsed, task, dsvId, columns, models])
   const errors = built ? structureErrors(built.spec) : []
   const findings = built?.findings ?? parsed?.findings ?? []
 
@@ -100,8 +100,9 @@ export function CodeImportDialog({ open, onClose, projectId, current, models, on
                 {counts.unsupported > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">{counts.unsupported} non pris en charge</span>}
                 {errors.length > 0 && <span className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">{errors.length} erreur(s) de structure</span>}
               </div>
+              {nothingRecognised(parsed) ? <p role="alert" className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800">Aucune étape reconnue dans ce code : aucun pipeline n'est proposé. Vérifiez qu'il s'agit d'un script Python valide (pandas, scikit-learn…).</p> : <>
               <div className="mt-3 h-64 shrink-0 overflow-hidden rounded-xl border border-slate-200">{built && <WorkflowCanvas key={`${task}-${dsvId}`} spec={built.spec} readOnly height="100%" selected={focusNode} onSelect={(id) => setFocusNode(id)} />}</div>
-              <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400"><Info className="h-3 w-3" />Cliquez un nœud de l'aperçu pour surligner ses lignes de code.</p>
+              <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-400"><Info className="h-3 w-3" />Cliquez un nœud de l'aperçu pour surligner ses lignes de code.</p></>}
               <ul className="mt-3 space-y-1">{findings.map((f, i) => { const T = TONE[f.status]; const I = T.icon
                 return <li key={i}><button type="button" onClick={() => { goTo(f.line); if (f.node) setFocusNode(f.node) }} className={clsx('flex w-full items-start gap-2 rounded-lg px-2 py-1 text-left text-xs transition hover:bg-slate-50', f.node && f.node === focusNode && 'bg-brand-50')}>
                   <I className={clsx('mt-0.5 h-3.5 w-3.5 shrink-0', T.c)} /><span className="min-w-0 flex-1 text-slate-700">{f.label}</span><span className="shrink-0 font-mono text-[10px] text-slate-400">L{f.line}{f.node ? ` → ${f.node}` : ''}</span></button></li> })}</ul>
