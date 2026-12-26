@@ -6,13 +6,17 @@ import { AUTO_NAME } from './constants'
 import type { Anchor } from './engine'
 import type { AutoMenuItem } from './recs'
 
+/** Position d'un panneau de w × h centré au-dessus du point, à 8 px au moins des bords. */
+export const placeAbove = (at: Anchor, w: number, h: number, vw: number, m = 8) =>
+  ({ left: Math.max(m, Math.min(at.x - w / 2, vw - w - m)), top: Math.max(m, at.y - h - 10) })
+
 /** Place un panneau au-dessus d'Auto, sans sortir de la fenêtre. */
 export function useAboveAnchor(ref: RefObject<HTMLElement>, at: Anchor, deps: unknown[] = []) {
   const [pos, setPos] = useState({ left: at.x, top: at.y })
   useLayoutEffect(() => {
     const el = ref.current; if (!el) return
-    const { width: w, height: h } = el.getBoundingClientRect(), m = 8
-    setPos({ left: Math.min(Math.max(m, at.x - w / 2), window.innerWidth - w - m), top: Math.max(m, at.y - h - 10) })
+    // offsetWidth, pas getBoundingClientRect : le panneau est mesuré pendant son animation d'ouverture, donc réduit.
+    setPos(placeAbove(at, el.offsetWidth, el.offsetHeight, window.innerWidth))
   }, [at.x, at.y, ...deps]) // eslint-disable-line react-hooks/exhaustive-deps
   return pos
 }
