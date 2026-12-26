@@ -1,7 +1,17 @@
 // LLM answers often arrive on a single line ("… : * **A** : x * **B** : y"); markdown needs line breaks to build lists.
 const TRAILING_HEADING = /\s*(\*\*[^*]+:\s*\*\*)\s*$/ // "… complètes. **Statistiques clés :**"
 
-export function normalizeMarkdown(text: string): string {
+const BR = /<br\s*\/?>/gi
+
+// A raw <br> from the model: a space inside a table row (a line break would end the row), else a line break.
+// Code blocks and inline code are left as they are.
+export function replaceBr(text: string): string {
+  return text.split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/).map((part, i) => i % 2 ? part
+    : part.split('\n').map((line) => line.replace(BR, /^\s*\|/.test(line) ? ' ' : '\n')).join('\n')).join('')
+}
+
+export function normalizeMarkdown(raw: string): string {
+  const text = replaceBr(raw)
   if (text.includes('\n')) return text
   const [intro, ...items] = text.split(/\s+[*•]\s+(?=\S)/)
   if (!items.length) return text
