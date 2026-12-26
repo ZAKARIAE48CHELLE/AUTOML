@@ -6,7 +6,7 @@ Project scoping: every resource is checked against the caller's project before b
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -154,22 +154,82 @@ def list_models(a: TaskArgs, ctx: ToolContext) -> ToolResult:
                       [ev("rule", f"catalog:{a.task}", f"Catalogue E2 ({a.task}) : {len(data)} modèles")])
 
 
+def _score(metrics: Optional[Dict[str, Any]], metric: Optional[str]) -> Optional[float]:
+    v = (metrics or {}).get(metric)
+    return v if isinstance(v, (int, float)) else None
+
+
+def run_score(r: Dict[str, Any]) -> Tuple[Optional[str], Optional[float]]:
+    """("test", score) when the run was scored on the held-out test set, else ("validation", CV score)."""
+    t = _score(r.get("test_metrics"), r.get("primary_metric"))
+    return ("test", t) if t is not None else ("validation", _score(r.get("metrics"), r.get("primary_metric")))
+
+
+def pick_best(runs: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Best E2 run: test scores outrank validation-only scores; then the primary metric in its direction."""
+    scored = [r for r in runs if run_score(r)[1] is not None]
+    if not scored:
+        return None
+    sign = lambda r: -1 if contracts.metric_direction(r["primary_metric"]) == "minimize" else 1   # noqa: E731
+    return max(scored, key=lambda r: (run_score(r)[0] == "test", sign(r) * run_score(r)[1]))
+
+
+def run_notes(r: Dict[str, Any]) -> List[str]:
+    """Facts the model must not get wrong, computed here rather than left to its reading of the numbers."""
+    cv, test, m = r.get("metrics") or {}, r.get("test_metrics") or {}, r.get("primary_metric")
+    notes = []
+    if not test:
+        notes.append("Pas encore évalué sur le jeu de test (test final non exécuté) : les scores sont ceux de la "
+                     "validation croisée sur l'entraînement. Cela ne veut pas dire qu'il n'y a pas eu de validation croisée.")
+    perfect = [k for k, v in cv.items() if v == 1 and k not in ("brier_score", "log_loss")]
+    if perfect:
+        notes.append(f"Score exactement 1.0 en validation croisée pour : {', '.join(perfect)}. À confirmer sur le test "
+                     "(surapprentissage ou jeu trop petit ou trop facile possible).")
+    not_perfect = [f"{k} {v}" for k, v in cv.items() if isinstance(v, (int, float)) and v < 1 and k not in ("brier_score", "log_loss")]
+    if not_perfect:
+        notes.append(f"Scores de validation croisée inférieurs à 1.0 (donc pas parfaits) : {', '.join(not_perfect)}.")
+    for label, ms in (("validation croisée", cv), ("test", test)):
+        if ms.get("balanced_accuracy") is not None and ms["balanced_accuracy"] <= 0.5:
+            notes.append(f"balanced_accuracy {ms['balanced_accuracy']} en {label} : le modèle prédit surtout la classe "
+                         "majoritaire (pas mieux que le hasard).")
+    if test and m and (v := _score(cv, m)) is not None and (t := _score(test, m)) is not None and v - t > 0.1:
+        notes.append(f"{m} chute de {v} (validation croisée) à {t} (test) : surapprentissage probable.")
+    return notes
+
+
+def run_view(r: Dict[str, Any]) -> Dict[str, Any]:
+    """One E2 run as the model sees it: validation and test scores apart, with the computed notes."""
+    basis, score = run_score(r)
+    return {"run_id": r["id"], "model_id": r.get("model_id"), "primary_metric": r.get("primary_metric"),
+            "validation_metrics": r.get("metrics"), "test_metrics": r.get("test_metrics"),
+            "test_evaluated": bool(r.get("test_metrics")), "score": score, "score_on": basis, "notes": run_notes(r)}
+
+
+def run_summary(r: Dict[str, Any]) -> str:
+    m, (basis, score) = r.get("primary_metric"), run_score(r)
+    where = "sur le jeu de test" if basis == "test" else "en validation croisée"
+    return f"{r.get('model_id')} ({r['id']}) : {m} {score} {where}"
+
+
 def list_experiments(_: NoArgs, ctx: ToolContext) -> ToolResult:
     runs = [r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id]
-    data = [{"run_id": r["id"], "model_id": r.get("model_id"), "primary_metric": r.get("primary_metric"),
-             "metrics": r.get("metrics"), "test_evaluated": r.get("test_evaluated")} for r in runs]
-    return ToolResult({"project_id": ctx.project_id, "n_runs": len(data), "runs": data},
-                      [ev("run", r["run_id"], f"{r['model_id']} : {r['metrics']}") for r in data])
+    best = pick_best(runs)
+    tested = [r["id"] for r in runs if r.get("test_metrics")]
+    data = {"project_id": ctx.project_id, "n_runs": len(runs), "runs": [run_view(r) for r in runs],
+            "best_run_id": best["id"] if best else None, "best_run_rule": "Les runs évalués sur le jeu de test passent "
+            "avant ceux qui n'ont qu'une validation croisée ; ensuite la métrique principale.",
+            "n_test_evaluated": len(tested), "test_evaluated_run_ids": tested}
+    return ToolResult(data, [ev("run", r["id"], run_summary(r)) for r in runs])
 
 
 def get_experiment(a: RunArgs, ctx: ToolContext) -> ToolResult:
     r = ctx.clients.experiment(a.run_id)
     if r.get("project_id") != ctx.project_id:
         raise ToolDenied(f"Le run {a.run_id} n'appartient pas au projet {ctx.project_id}.")
-    keep = ("id", "name", "model_id", "primary_metric", "params", "metrics", "metrics_std", "test_metrics",
-            "test_evaluated", "split_id", "preprocess_spec_id", "execution_id", "workflow_version_id", "duration_s", "seed")
-    data = {k: r.get(k) for k in keep if r.get(k) is not None}
-    return ToolResult(data, [ev("run", r["id"], f"{r.get('model_id')} : {r.get('metrics')}")])
+    keep = ("name", "params", "metrics_std", "split_id", "preprocess_spec_id", "execution_id", "workflow_version_id",
+            "duration_s", "seed")
+    data = {**run_view(r), **{k: r.get(k) for k in keep if r.get(k) is not None}}
+    return ToolResult(data, [ev("run", r["id"], run_summary(r))])
 
 
 # ------------------------------------------------------------------ E4 (read)
@@ -279,12 +339,11 @@ def get_execution(a: ExecutionArgs, ctx: ToolContext) -> ToolResult:
     # the runs this execution trained, with their real scores, and the one eval.compare picked
     best = next((ref["ref"] for nr in e.get("node_runs") or [] for ref in nr.get("result_refs") or []
                  if ref.get("port") == "best"), None)
-    trained = [{"run_id": x["id"], "model_id": x.get("model_id"), "primary_metric": x.get("primary_metric"),
-                "metrics": x.get("metrics"), "best": x["id"] == best}
-               for x in ctx.clients.experiments(ctx.project_id) if x.get("execution_id") == e["id"]]
+    raw = [x for x in ctx.clients.experiments(ctx.project_id) if x.get("execution_id") == e["id"]]
+    trained = [{**run_view(x), "best": x["id"] == best} for x in raw]
     data.update({"best_run_id": best, "runs": trained})
     evidence = [ev("execution", e["id"], f"Exécution {e['id']} : {e['status']}")]
-    evidence += [ev("run", x["run_id"], f"{x['model_id']} : {x['metrics']}") for x in trained]
+    evidence += [ev("run", x["id"], run_summary(x)) for x in raw]
     evidence += [ev("execution", f"{e['id']}#{n['node_id']}", f"{n['label']} ({n['node_id']}) : {n.get('error_code')} — "
                                                               f"{n.get('cause') or n.get('error_message')}") for n in failed]
     return ToolResult(data, evidence, {"workflow_id": wf_id, "execution_id": e["id"]})

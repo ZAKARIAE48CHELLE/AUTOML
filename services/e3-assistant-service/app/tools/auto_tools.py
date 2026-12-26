@@ -20,7 +20,7 @@ from .. import workflow_builder as wb
 from ..clients import ServiceError
 from ..contracts import contracts
 from ..policy import policy
-from .read_tools import ev, resolve_workflow
+from .read_tools import ev, pick_best, resolve_workflow, run_view
 from .registry import Registry, Tool, ToolContext, ToolDenied, ToolResult
 from .workflow_tools import CreateWorkflowArgs, MetricId, TaskName, _saved, create_workflow
 
@@ -50,13 +50,8 @@ def portfolio(task: str, available: List[Dict[str, Any]]) -> List[str]:
 
 
 def best_run(ctx: ToolContext) -> Optional[Dict[str, Any]]:
-    """The project's best run on its own primary metric (direction from the shared catalog)."""
-    scored = [r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id
-              and isinstance((r.get("metrics") or {}).get(r.get("primary_metric")), (int, float))]
-    if not scored:
-        return None
-    sign = lambda r: -1 if contracts.metric_direction(r["primary_metric"]) == "minimize" else 1   # noqa: E731
-    return max(scored, key=lambda r: sign(r) * r["metrics"][r["primary_metric"]])
+    """The project's best run (test scores first, then the primary metric in its direction)."""
+    return pick_best([r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id])
 
 
 def _inherited(ctx: ToolContext, run: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -97,8 +92,7 @@ def propose_auto_plan(a: AutoPlanArgs, ctx: ToolContext) -> ToolResult:
                                              models=models), ctx, with_register=False,
                           confirmed_target=bool(inh.get("target")) and not a.target)
     if run:
-        res.data["best_run"] = {"run_id": run["id"], "model_id": run.get("model_id"), "primary_metric": run.get("primary_metric"),
-                                "score": run["metrics"][run["primary_metric"]]}
+        res.data["best_run"] = run_view(run)
     budget = plan_budget(len(models))
     res.data["auto_plan"] = {
         "portfolio": models, "plan_budget": budget,
