@@ -39,7 +39,7 @@ from .schemas import (
 from .tabular import (PARTS, CsvError, assign_partitions, build_profile, distribution, iter_rows, parse_csv,
                       read_records, split_counts, target_distribution)
 from . import knowledge, stat_tests, stat_tests_pairs
-from .preview import apply_preview_steps
+from .preview import apply_preview_steps, training_sample
 
 logger = logging.getLogger(__name__)
 
@@ -497,8 +497,9 @@ def _id_like(v: DatasetVersionModel, profile_cols: Dict[str, Dict[str, Any]]) ->
     return out
 
 
-def _profile_cols(v: DatasetVersionModel) -> Dict[str, Dict[str, Any]]:
-    return {c["name"]: c for c in build_profile(v.schema_json or [], v.preview_rows or [], v.num_rows or 0)["columns"]}
+def _profile_cols(v: DatasetVersionModel, rows: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Dict[str, Any]]:
+    rows = (v.preview_rows or []) if rows is None else rows
+    return {c["name"]: c for c in build_profile(v.schema_json or [], rows, v.num_rows or 0)["columns"]}
 
 
 @app.post("/preprocessing/recommendations", response_model=RecommendationResponse, tags=["Preprocessing"])
@@ -651,7 +652,14 @@ def preview_spec(spec_id: str, req: Optional[SpecPreviewRequest] = Body(None), d
         if sp is None or sp.dataset_version_id != s.dataset_version_id:
             raise api_error(404, "NOT_FOUND", f"Split introuvable : {split_id}")
     v = get_version_or_404(db, s.dataset_version_id)
-    prof = _profile_cols(v)
+    sample_rows, sample = v.preview_rows or [], f"{len(v.preview_rows or [])} lignes d'échantillon"
+    path = file_of(v)
+    if split_id and path is not None:  # a split is chosen: only its training rows, the ones the steps are fitted on
+        _, labels = _partition(v, path, sp.split_spec or {})
+        with open(path, "rb") as fh:
+            train = [r for r, part in zip(iter_rows(fh, v.schema_json or []), labels) if part == "train"]
+        sample_rows, sample = training_sample(train)
+    prof = _profile_cols(v, sample_rows)
     steps = s.steps or []
 
     def cols_of(prefix: str) -> List[str]:
@@ -665,7 +673,7 @@ def preview_spec(spec_id: str, req: Optional[SpecPreviewRequest] = Body(None), d
     missing_after = [m for m in missing_before if m["column"] not in imputed and m["column"] not in dropped]
     rows: Dict[str, Any] = {}
     if req and req.include_rows:
-        columns, rows_before, rows_after = apply_preview_steps(v.schema_json or [], v.preview_rows or [], steps, limit=10)
+        columns, rows_before, rows_after = apply_preview_steps(v.schema_json or [], sample_rows, steps, limit=10)
         rows = {"preview_columns": columns, "preview_rows_before": rows_before, "preview_rows_after": rows_after}
     return {
         **rows,
@@ -674,7 +682,7 @@ def preview_spec(spec_id: str, req: Optional[SpecPreviewRequest] = Body(None), d
         "columns_after": after,
         "missing_before": missing_before,
         "missing_after": missing_after,
-        "sample": f"{len(v.preview_rows or [])} lignes d'échantillon",
+        "sample": sample,
     }
 
 

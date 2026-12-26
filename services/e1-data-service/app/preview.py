@@ -1,8 +1,11 @@
 """Before/after preview of preprocessing steps on the stored sample rows."""
 import math
+import random
 import statistics
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
+
+from .tabular import PREVIEW_MAX_ROWS
 
 
 def _to_float(val: Any) -> Optional[float]:
@@ -13,6 +16,14 @@ def _to_float(val: Any) -> Optional[float]:
         return None if math.isnan(f) or math.isinf(f) else f
     except (TypeError, ValueError):
         return None
+
+
+def training_sample(rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], str]:
+    """The training rows of a split (at most PREVIEW_MAX_ROWS, drawn at random) and how the page describes them."""
+    if len(rows) <= PREVIEW_MAX_ROWS:
+        return rows, f"{len(rows)} lignes d'entraînement du split"
+    return (random.Random(0).sample(rows, PREVIEW_MAX_ROWS),
+            f"{PREVIEW_MAX_ROWS} lignes tirées des {len(rows)} lignes d'entraînement du split")
 
 
 def apply_preview_steps(
