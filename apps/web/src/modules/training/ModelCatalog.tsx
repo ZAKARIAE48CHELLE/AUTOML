@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Lock, Search, Filter, X, SlidersHorizontal } from 'lucide-react'
 import { trainingApi } from '@/api/training'
 import { Card, ErrorBanner, PageHeader, Spinner, Note, Button } from '@/components/ui'
+import { closedReason } from './closedModel'
 
 export function ModelCatalog() {
   const [modality, setModality] = useState<'tabular' | 'all'>('tabular')
@@ -246,7 +247,7 @@ export function ModelCatalog() {
                 <span className="font-semibold text-slate-700">Prérequis d'installation : </span>
                 {m.dependencies.join(', ')}
               </div>
-              {m.disabled && <p className="mt-1 text-xs text-amber-700">Fermé : porte G-DL non validée.</p>}
+              {m.disabled && <p className="mt-1 text-xs text-amber-700">{closedReason(m).long}</p>}
             </Card>
           ))}
         </div>

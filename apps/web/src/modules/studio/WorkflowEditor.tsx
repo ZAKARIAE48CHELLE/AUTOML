@@ -25,6 +25,7 @@ import { StepsEditor } from '@/components/StepsEditor'
 import { ValidationReportView } from '@/components/ValidationReportView'
 import { WorkflowCanvas, type Sev } from './WorkflowCanvas'
 import { clsx, fmtDate, shortId } from '@/lib/format'
+import { closedReason } from '@/modules/training/closedModel'
 
 const defaultsFor = (s: JsonSchema): Record<string, any> => {
   const out: Record<string, any> = {}
@@ -163,7 +164,7 @@ export function WorkflowEditor() {
     return ['target', 'text_column', 'image_column', 'user_column', 'item_column', 'time_column', 'group_column'].filter((k) =>
       !roles.has(k) && !(k === 'group_column' && p.strategy === 'group') && !(k === 'time_column' && p.strategy === 'time'))
   }
-  const opts = { dataset_versions: (ds.data ?? []).filter((d) => d.latest_version_id).map((d) => ({ value: d.latest_version_id!, label: `${d.name} (${d.latest_version_id})` })), columns: columns.map((c) => ({ value: c.name, label: `${c.name} (${c.dtype})` })), models: (models.data ?? []).map((m) => ({ value: m.id, label: m.label + (m.disabled ? ' — fermé (G-DL)' : '') })) }
+  const opts = { dataset_versions: (ds.data ?? []).filter((d) => d.latest_version_id).map((d) => ({ value: d.latest_version_id!, label: `${d.name} (${d.latest_version_id})` })), columns: columns.map((c) => ({ value: c.name, label: `${c.name} (${c.dtype})` })), models: (models.data ?? []).map((m) => ({ value: m.id, label: m.label + (m.disabled ? ` — ${closedReason(m).short}` : '') })) }
   const widgets: Widgets = {
     steps: ({ value, onChange }) => <StepsEditor value={value} onChange={onChange} columns={columns} allowed={pt.step_types} />,
     model_params: ({ value, onChange }) => { const m = models.data?.find((x) => x.id === node?.params.model_id); return m ? <div className="rounded-md border border-slate-200 p-3"><SchemaForm schema={m.params_schema} value={value ?? {}} onChange={onChange} /></div> : <p className="text-xs text-slate-500">Choisissez d'abord un modèle.</p> },

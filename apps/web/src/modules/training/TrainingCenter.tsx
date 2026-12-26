@@ -16,6 +16,7 @@ import { createApprovals } from '../studio/approvals'
 import { METRICS } from './metrics'
 import { RowActions } from '@/components/RowActions'
 import { fmtDate, shortId } from '@/lib/format'
+import { closedReason } from './closedModel'
 
 const isIdColumn = (name: string) => /^(id|_id|.*_id|.*_uuid|guid|uuid|index|identifiant)$/i.test(name.trim())
 
@@ -80,7 +81,7 @@ export function TrainingCenter() {
                 </div>
               )}
             </div>
-            <div><label className="label" htmlFor="tc-m">Modèle</label><select id="tc-m" className="input" value={modelId} onChange={(e) => { setModelId(e.target.value); setParams({}); setPrepared(undefined) }}>{models.data?.map((m) => <option key={m.id} value={m.id} disabled={m.disabled}>{m.label}{m.disabled ? ' — fermé (G-DL)' : ''}</option>)}</select></div>
+            <div><label className="label" htmlFor="tc-m">Modèle</label><select id="tc-m" className="input" value={modelId} onChange={(e) => { setModelId(e.target.value); setParams({}); setPrepared(undefined) }}>{models.data?.map((m) => <option key={m.id} value={m.id} disabled={m.disabled}>{m.label}{m.disabled ? ` — ${closedReason(m).short}` : ''}</option>)}</select></div>
             {model && <SchemaForm schema={model.params_schema} value={params} onChange={(p) => { setParams(p); setPrepared(undefined) }} />}
             <div><label className="label" htmlFor="tc-me">Métrique principale</label><select id="tc-me" className="input" value={metric} onChange={(e) => { setMetric(e.target.value); setPrepared(undefined) }}>{METRICS[task].map((m) => <option key={m}>{m}</option>)}</select></div>
             <Button className="w-full" disabled={!dsId || !target} loading={prepare.isPending} onClick={() => prepare.mutate()}>Préparer et valider</Button>

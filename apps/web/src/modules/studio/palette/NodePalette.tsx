@@ -7,6 +7,7 @@ import { clsx } from '@/lib/format'
 import { BLOCK_MIME, checklist, type Block } from './blocks'
 import { NODE_SHAPE, Shape } from './Shape'
 import { blockTargetId, sectionTargetId } from '@/modules/auto/targets'
+import { closedReason } from '@/modules/training/closedModel'
 
 /** Couleur d'un bloc = couleur de son port de sortie sur le canevas (on apprend ce qui se branche à quoi). */
 export const NODE_COLOR: Record<string, string> = {
@@ -60,7 +61,7 @@ export function NodePalette({ spec, mode, columns, models, onAdd, onTask, onOpti
       list.push({ key: `step:${s.type}`, block: { kind: 'step', type: s.type }, label: s.label.replace(' (G-DL)', ''), shape: 'hexagon', color: c.color, locked: !!s.deep_learning, hint: `${s.label}\nS'applique à : ${s.applies_to.join(', ')}${s.deep_learning ? '\nFermé tant que la porte G-DL n\'est pas validée.' : ''}` })
       byCat.set(c.label, list)
     }
-    const modelTiles = models.filter((m) => m.task.includes(task)).map<TileDef>((m) => ({ key: `model:${m.id}`, block: { kind: 'model', model_id: m.id }, label: m.label.replace(' (G-DL)', ''), shape: 'chip', color: '#2563eb', locked: m.disabled, badge: m.family === 'Deep learning' ? 'DL' : undefined, hint: `${m.label} — ${m.family}\n${m.dependencies.join(', ')}${m.disabled ? '\nFermé tant que la porte G-DL n\'est pas validée.' : ''}` }))
+    const modelTiles = models.filter((m) => m.task.includes(task)).map<TileDef>((m) => ({ key: `model:${m.id}`, block: { kind: 'model', model_id: m.id }, label: m.label.replace(' (G-DL)', ''), shape: 'chip', color: '#2563eb', locked: m.disabled, badge: m.family === 'Deep learning' ? 'DL' : undefined, hint: `${m.label} — ${m.family}\n${m.dependencies.join(', ')}${m.disabled ? `\n${closedReason(m).long}` : ''}` }))
     return [
       { title: 'Données', tiles: [node('data.dataset')] },
       { title: 'Découpage', tiles: [node('data.split')] },

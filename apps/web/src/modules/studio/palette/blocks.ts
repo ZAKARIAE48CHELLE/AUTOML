@@ -1,5 +1,6 @@
 import type { ColumnRole, DatasetColumn, ModelSpec, PreprocessStep, Task, WorkflowNode, WorkflowSpec } from '@contracts/src'
 import { MODEL_CATALOG, NODE_TYPE_BY_ID, PREPROCESS_STEP_BY_TYPE, guessRoles, idColumns, metricDirection, pipelineType } from '@contracts/src'
+import { closedReason } from '@/modules/training/closedModel'
 
 /* Logique pure de la palette : ajout de blocs, câblage automatique, changement de type de pipeline. */
 
@@ -108,7 +109,7 @@ export function addBlock(spec: WorkflowSpec, block: Block, ctx: { columns: Datas
   if (block.kind === 'node') return create(spec, block.type, nodeParams(block.type, spec, ctx.columns, ctx.models))
   if (block.kind === 'model') {
     const m = (ctx.models ?? MODEL_CATALOG).find((x) => x.id === block.model_id) as (ModelSpec & { disabled?: boolean }) | undefined
-    if (m?.disabled) return { spec, message: `${m.label} : fermé tant que la porte G-DL n'est pas validée.` }
+    if (m?.disabled) return { spec, message: `${m.label}. ${closedReason(m).long}` }
     const p = nodeParams('train.model', spec, ctx.columns, ctx.models)
     return create(spec, 'train.model', { ...p, model_id: block.model_id, params: defaults(m?.params_schema.properties as Props) })
   }
