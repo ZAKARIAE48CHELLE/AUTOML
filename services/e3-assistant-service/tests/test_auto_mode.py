@@ -316,10 +316,11 @@ def test_launch_after_approval_runs_the_approved_version_that_has_not_run(env):
     d = plan(env)["data"]
     approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
     new_turn(ctx)
-    dispatch(reg, "propose_auto_plan", {"task": "classification", "target": "churn"}, ctx)   # a newer draft, not approved
-    new_turn(ctx)
+    other = dispatch(reg, "propose_auto_plan", {"task": "classification", "target": "churn"}, ctx)["data"]["workflow_id"]
+    new_turn(ctx)                                 # ^ a newer draft, not approved
     ctx.user_text = ctx.user_message = "J'ai approuvé le plan, lance l'exécution"
-    for args in ({"workflow_id": d["version_id"]}, {}):   # version id given as workflow id / no id at all
+    # live: the version id given as workflow id; an invented version "v1" with another workflow; no id at all
+    for args in ({"workflow_id": d["version_id"]}, {"workflow_id": other, "version_id": "v1"}, {}):
         ctx.workflow_id = None
         inv = dispatch(reg, "request_execution", args, ctx)
         assert inv["outcome"] == "ok" and inv["data"].get("execution_id"), (args, inv.get("error"), inv.get("data"))

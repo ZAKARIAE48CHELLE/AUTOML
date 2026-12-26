@@ -168,31 +168,31 @@ _RAN = ("queued", "running", "succeeded")
 
 
 def _launch_target(a: RunArgs, ctx: ToolContext, active: List[Dict[str, Any]]):
-    """(workflow, version id) to run: the version named (a wfv_… given as workflow_id included), else the newest
-    approved version of the project that has not run yet. E4 still refuses any version that is not approved."""
+    """(workflow, version id) to run: a real version named (a wfv_… given as workflow_id included), else the newest
+    version the user approved directly that has not run, else the latest version of the workflow named or of an
+    approved workflow. Ids the model invented ("v1") are ignored. E4 still refuses any version that is not approved."""
     wf_hint, v_id = a.workflow_id, a.version_id
     if wf_hint and wf_hint.startswith("wfv_"):   # live: the model put the version id in workflow_id
         wf_hint, v_id = None, v_id or wf_hint
     wfs = {}
-    for w_id in ([wf_hint] if wf_hint else [w["id"] for w in ctx.clients.list_workflows(ctx.project_id)]):
+    for w_id in [w["id"] for w in ctx.clients.list_workflows(ctx.project_id)]:
         cur = resolve_workflow(w_id, ctx)          # project scope check
         ran = {x.get("workflow_version_id") for x in ctx.clients.list_executions(w_id) if x.get("status") in _RAN}
         wfs[w_id] = (cur, {v["id"] for v in cur["versions"]} | {cur["version"]["id"]}, ran)
-    if v_id:
-        hit = next((w for w, (_, vs, _) in wfs.items() if v_id in vs), None)
-        if hit is None:
-            raise ToolDenied(f"Version {v_id} introuvable dans les workflows de ce projet.")
+    if wf_hint not in wfs:
+        wf_hint = None
+    hit = next((w for w, (_, vs, _) in wfs.items() if v_id in vs), None) if v_id else None
+    if hit:
         if v_id in wfs[hit][2]:
             raise ToolDenied(f"La version {v_id} a déjà été exécutée : rien de nouveau à lancer.")
         return wfs[hit][0]["workflow"], v_id
     newest = sorted(active, key=lambda x: x.get("created_at") or "", reverse=True)
-    for appr in newest:   # a version the user approved directly and that has not run
+    for appr in newest:   # the user's own approval beats the model's guess of a workflow
         v = appr.get("workflow_version_id")
-        hit = next((w for w, (_, vs, ran) in wfs.items() if v in vs and v not in ran), None)
-        if hit:
-            return wfs[hit][0]["workflow"], v
-    # else the latest version of the workflow named, or of an approved workflow (a tuning version derived from the
-    # approved plan is covered by its lineage approval: E4 decides)
+        w = next((w for w, (_, vs, ran) in wfs.items() if v in vs and v not in ran), None)
+        if w:
+            return wfs[w][0]["workflow"], v
+    # a tuning version derived from the approved plan is covered by its lineage approval: E4 decides
     order = [wf_hint] if wf_hint else list(dict.fromkeys(
         w for appr in newest for w, (_, vs, _) in wfs.items() if appr.get("workflow_version_id") in vs))
     for w in order:
