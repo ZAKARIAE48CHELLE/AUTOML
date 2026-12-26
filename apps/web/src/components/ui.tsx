@@ -69,7 +69,7 @@ const ST: Record<string, { c: string; l: string; i: any }> = {
   skipped: { c: 'bg-slate-100 text-slate-500', l: 'Ignoré', i: MinusCircle }, importing: { c: 'bg-blue-100 text-blue-800', l: 'Import…', i: Loader2 }, ready: { c: 'bg-green-100 text-green-800', l: 'Prêt', i: CheckCircle2 },
   draft: { c: 'bg-slate-100 text-slate-700', l: 'Brouillon', i: Clock }, validated: { c: 'bg-blue-100 text-blue-800', l: 'Validé', i: CheckCircle2 }, approved: { c: 'bg-green-100 text-green-800', l: 'Approuvé', i: CheckCircle2 },
   active: { c: 'bg-green-100 text-green-800', l: 'Active', i: CheckCircle2 }, revoked: { c: 'bg-red-100 text-red-800', l: 'Révoquée', i: Ban }, expired: { c: 'bg-slate-100 text-slate-600', l: 'Consommée/expirée', i: Clock },
-  ok: { c: 'bg-green-100 text-green-800', l: 'OK', i: CheckCircle2 }, warning: { c: 'bg-amber-100 text-amber-800', l: 'Avertissement', i: AlertTriangle }, error: { c: 'bg-red-100 text-red-800', l: 'Erreur', i: XCircle },
+  ok: { c: 'bg-green-100 text-green-800', l: 'OK', i: CheckCircle2 }, info: { c: 'bg-blue-100 text-blue-800', l: 'Information', i: Info }, warning: { c: 'bg-amber-100 text-amber-800', l: 'Avertissement', i: AlertTriangle }, error: { c: 'bg-red-100 text-red-800', l: 'Erreur', i: XCircle },
 }
 export function StatusBadge({ status, cached }: { status: string; cached?: boolean }) {
   const s = ST[status] ?? { c: 'bg-slate-100 text-slate-700', l: status, i: Clock }; const I = s.i

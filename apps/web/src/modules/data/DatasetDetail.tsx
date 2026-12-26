@@ -89,7 +89,7 @@ function ProfileTab({ datasetId, versionId }: { datasetId: string; versionId: st
   if (r && isProfile(r)) return (
     <div className="space-y-4">
       <p className="text-xs text-slate-500">Calculé par {r.computed_by} · {fmtNum(r.rows)} lignes</p>
-      {r.alerts.length > 0 && <Card title="Alertes">{<ul className="space-y-1">{r.alerts.map((a, i) => <li key={i} className="flex items-center gap-2 text-sm"><StatusBadge status={a.severity === 'info' ? 'queued' : a.severity} />{a.column && <code className="rounded bg-slate-100 px-1 text-xs">{a.column}</code>}{a.message}</li>)}</ul>}</Card>}
+      {r.alerts.length > 0 && <Card title="Alertes">{<ul className="space-y-1">{r.alerts.map((a, i) => <li key={i} className="flex items-center gap-2 text-sm"><StatusBadge status={a.severity} />{a.column && <code className="rounded bg-slate-100 px-1 text-xs">{a.column}</code>}{a.message}</li>)}</ul>}</Card>}
       <div className="grid gap-3 md:grid-cols-2">{r.columns.map((c) => (
         <Card key={c.name} title={<span>{c.name} <span className="font-normal text-slate-400">· {c.dtype}</span></span>}>
           <div className="mb-2 flex gap-4 text-xs text-slate-500"><span>manquants : <b className={c.missing_pct > 0 ? 'text-amber-700' : ''}>{c.missing_pct} %</b></span><span>valeurs uniques : <b>{fmtNum(c.unique)}</b></span>{c.mean !== undefined && <span>moy. {c.mean} · σ {c.std} · [{c.min}, {c.max}]</span>}</div>
