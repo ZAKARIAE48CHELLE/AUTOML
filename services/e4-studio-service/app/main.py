@@ -924,7 +924,8 @@ def _export_base(exp_id: str, ver: Dict[str, Any], e: Dict[str, Any], include_da
     for r in e["node_runs"]:
         for x in r.get("result_refs") or []:
             refs.setdefault(x["port"], []).append(x["ref"])
-    artifacts = [{"ref": ref, "checksum": "", "included": False} for port in ("run", "best", "board", "version") for ref in refs.get(port, [])]
+    artifacts = [{"ref": ref, "checksum": "", "included": False} 
+                 for ref in dict.fromkeys(ref for port in ("run", "best", "board", "version") for ref in refs.get(port, []))]  # the best run is also a "run"
     limitations = ["Les scripts re-jouent les étapes data.* et train.model contre E1/E2 (services joignables requis) : le bundle n'embarque "
                    "ni les données ni les modèles. train.tune, eval.compare, eval.final_test (usage unique) et model.register ne sont pas re-exécutés.",
                    "Dépendances verrouillées provisoires, en attendant le lockfile d'entraînement d'E2."]
