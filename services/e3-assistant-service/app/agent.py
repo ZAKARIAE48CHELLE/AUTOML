@@ -161,9 +161,9 @@ RUN_RULE = {
    budget du plan). Pour exécuter, appelle request_execution : seul E4 exécute et vérifie les approbations. Si le
    résultat est status=approval_required, dis à l'utilisateur d'approuver le plan dans le Studio : rien n'est lancé.
    Après une exécution réussie, derive_tuning_version puis request_execution avec reuse_from_execution_id.
-   « Améliore le meilleur modèle » : identifie le meilleur run (get_execution → best_run_id, ou list_experiments),
-   puis appelle propose_auto_plan (le portefeuille garde ce modèle) ; s'il existe déjà une exécution réussie du
-   plan, derive_tuning_version sur le nœud de ce modèle.
+   « Améliore le meilleur modèle » : appelle directement propose_auto_plan avec task, sans lire les runs ni le
+   dataset avant : il retrouve lui-même le meilleur run, la cible et le dataset du workflow qui l'a entraîné, et
+   garde ce modèle dans le portefeuille. S'il existe déjà une exécution réussie du plan, derive_tuning_version.
    Le test final et la promotion (L3) restent des clics de l'utilisateur.""",
     "guided": """   Tu ne demandes pas d'exécution de workflow (request_execution n'existe qu'en mode Auto) : pour ces demandes,
    utilise l'action "refuse" et explique que l'utilisateur la lance lui-même depuis le Studio (bouton Lancer,
