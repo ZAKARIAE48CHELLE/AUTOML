@@ -428,8 +428,9 @@ def get_templates():
 # -------------------------------------------------------------
 @app.get("/workflows", response_model=List[WorkflowRow], tags=["Workflows"])
 def list_workflows(project_id: Optional[str] = None):
+    """Newest first."""
     res = []
-    for w in WORKFLOWS_DB.values():
+    for w in reversed(WORKFLOWS_DB.values()):
         if project_id and w["project_id"] != project_id:
             continue
         v = VERSIONS_DB.get(w["latest_version_id"])
