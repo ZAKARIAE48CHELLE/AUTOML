@@ -276,3 +276,17 @@ def test_derive_without_ids_tunes_the_users_run_not_the_latest_draft(env, monkey
     inv = dispatch(reg, "derive_tuning_version", {}, ctx)
     assert inv["outcome"] == "ok", inv.get("error")
     assert inv["data"]["reuse_from_execution_id"] == exec_id and inv["data"]["best_run_id"] == best
+
+
+def test_a_tuning_version_made_this_turn_is_always_in_the_reply(env):
+    """Live recheck 2026-12-26: derive_tuning_version made the version, the turn fell back, the reply never said so."""
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    exec_id = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)["data"]["execution_id"]
+    new_turn(ctx)
+    bad = {"action": "answer", "answer": "Version wfv_inventee prête."}
+    r = Agent(FakeLLM([{"action": "call_tool", "tool": "derive_tuning_version", "args": {"execution_id": exec_id}}] + [bad] * 3),
+              reg).run("Améliore mon modèle.", ctx)
+    v = r.invocations[0]["data"]
+    assert r.fallback_used and v["version_id"] in r.answer and v["change"] in r.answer

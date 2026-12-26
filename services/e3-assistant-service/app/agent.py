@@ -562,6 +562,10 @@ class Agent:
             if d.get("workflow_id") and d["workflow_id"] not in res.answer:   # the user must hear that a workflow exists
                 res.answer = (res.answer + "\n\n" if res.answer else "") + (
                     f"Workflow créé : **{d.get('name') or d['workflow_id']}** (`{d['workflow_id']}`), à valider et approuver dans le Studio.")
+        tuned = [i for i in res.invocations if i["name"] == "derive_tuning_version" and i["outcome"] == "ok"]
+        if tuned and (d := tuned[-1].get("data") or {}).get("version_id") and d["version_id"] not in res.answer:
+            res.answer = (res.answer + "\n\n" if res.answer else "") + (
+                f"Nouvelle version créée : **{d.get('change') or 'tuning'}** (`{d['version_id']}`), à approuver dans le Studio.")
         res.answer = plain_answer(res.answer, self.registry.names(), english)
         res.evidence = unique_evidence(res.evidence)[:12]
         return res
