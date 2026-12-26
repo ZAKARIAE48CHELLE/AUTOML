@@ -399,7 +399,8 @@ class Agent:
                     continue
                 planned = any(i["name"] in ("propose_auto_plan", "derive_tuning_version") and i["outcome"] == "ok" for i in res.invocations)
                 if (ctx.mode == "auto" and _IMPROVE.search(user_text) and not planned
-                        and grounding_repairs < self.limits.max_repairs and len(res.invocations) < self.limits.max_steps):
+                        and grounding_repairs < self.limits.max_repairs
+                        and len(res.invocations) < self.limits.max_steps + (not self._mutated(res, any_outcome=True))):
                     grounding_repairs += 1   # live: "je vais créer un plan…" and the turn ended without one
                     msgs.append({"role": "user", "content": "Mode Auto, demande d'amélioration : n'annonce pas le plan, "
                                                             "appelle maintenant propose_auto_plan (ou derive_tuning_version "
