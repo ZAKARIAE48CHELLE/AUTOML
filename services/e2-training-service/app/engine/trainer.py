@@ -308,6 +308,8 @@ def get_estimator(
 
     # Anomaly detection models
     elif model_id == "isolation_forest":
+        if params.get("max_samples") == 1:  # JSON stores the 100 % share as the integer 1, which sklearn reads as one row per tree
+            params["max_samples"] = 1.0
         params.setdefault("random_state", seed)
         return IsolationForest(**params)
 
