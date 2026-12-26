@@ -52,3 +52,17 @@ def plain_answer(answer: str, tool_names: Iterable[str], english: bool = False) 
         out = _AUTO_START.sub("", out).strip()
         out = (out + "\n\n" if out else "") + NO_AUTO_START["en" if english else "fr"]
     return re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
+# "Je veux un bon modèle": no problem type, no column. Same question as the goal form (POST /assistant/goals/parse).
+_WANTS_MODEL = re.compile(r"\b(je veux|je voudrais|j'ai besoin d'|il me faut|i want|i need)\b[^.?!]{0,40}\b(mod[eè]le|model)\b",
+                          re.IGNORECASE)
+_NAMES_GOAL = re.compile(r"pr[ée]di|predict|estim|classer|cible|colonne|target|column", re.IGNORECASE)
+VAGUE_GOAL_QUESTION = {
+    "fr": "Que voulez-vous faire : prédire une colonne (laquelle ?) ou regrouper les lignes en groupes similaires (clustering) ?",
+    "en": "What do you want to do: predict a column (which one?) or group similar rows together (clustering)?"}
+
+
+def is_vague_goal(text: str, task: str | None) -> bool:
+    """A wish for "a good model" that names no problem type and no column to predict."""
+    return bool(_WANTS_MODEL.search(text or "")) and not task and not _NAMES_GOAL.search(text or "")

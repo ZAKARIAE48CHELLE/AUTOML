@@ -13,7 +13,7 @@ from .. import admin_catalog
 from ..clients import ServiceError
 from ..contracts import contracts
 from ..knowledge_rag import KNOWLEDGE_MAX_PER_DOC, KNOWLEDGE_TOP_K, KnowledgeRAG
-from .read_tools import ev
+from .read_tools import ev, resolve_dsv
 from .registry import Registry, Tool, ToolContext, ToolResult
 
 KnowledgeKind = Literal["all", "documents", "algorithms", "test_cases"]
@@ -158,7 +158,26 @@ def _score_model(model: Dict[str, Any], task_type: str, n_rows: Optional[int],
     return score, base_score, rules
 
 
+def _real_size(a: RecommendModelsArgs, ctx: ToolContext) -> RecommendModelsArgs:
+    """Dataset size from the dataset in context, else only the numbers the user wrote: live, the model passed
+    n_rows=10000, n_features=50, n_classes=3 for no dataset, and the answer described that dataset as real."""
+    if ctx.user_text is None:   # called outside a conversation (API, tests): nothing to check against
+        return a
+    said = ctx.user_text.replace(" ", "")
+    size = {k: v for k, v in (("n_rows", a.n_rows), ("n_features", a.n_features), ("n_classes", a.n_classes))
+            if v is not None and str(v) in said}
+    if ctx.dataset_version_id:
+        try:
+            v = resolve_dsv(None, ctx)
+            p = ctx.clients.dataset_profile(v["dataset_id"], v["id"])
+            size.update(n_rows=p.get("rows"), n_features=max(len(p.get("columns") or []) - 1, 1))
+        except Exception:   # noqa: BLE001 - no profile: keep only what the user said
+            pass
+    return a.model_copy(update={k: size.get(k) for k in ("n_rows", "n_features", "n_classes")})
+
+
 def recommend_models(a: RecommendModelsArgs, ctx: ToolContext) -> ToolResult:
+    a = _real_size(a, ctx)
     try:
         catalog = ctx.clients.model_catalog(a.task_type)
     except Exception as e:

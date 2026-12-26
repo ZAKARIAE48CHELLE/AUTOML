@@ -26,7 +26,8 @@ from .model_grounding import (RUNNABLE_STAT_TESTS, format_grounding_fallback, fo
                               grounded_hyperparam_numbers, normalize_model_name, stat_tests_in,
                               ungrounded_hyperparams, ungrounded_models, ungrounded_stat_tests)
 from .metric_check import mislabeled
-from .wording import LANGUAGE_NOTE, is_english, is_french, plain_answer
+from .contracts import contracts
+from .wording import LANGUAGE_NOTE, VAGUE_GOAL_QUESTION, is_english, is_french, is_vague_goal, plain_answer
 from .tools import Registry, ToolContext, dispatch
 from .tools.workflow_tools import _IMPROVE, _LAUNCH
 
@@ -331,6 +332,11 @@ class Agent:
         if english:   # computed, not left to the prompt: an English question gets an English answer
             msgs.insert(1, {"role": "system", "content": LANGUAGE_NOTE})
         res = TurnResult(turn_id=ctx.turn_id, answer="", grounded=True)
+        if is_vague_goal(user_text, contracts.detect_task_from_text(user_text)):
+            # computed, not left to the model: live, it asked nothing and described a dataset that does not exist
+            res.answer = VAGUE_GOAL_QUESTION["en" if english else "fr"]
+            res.usage, res.latency_ms = usage.summary(), round((time.perf_counter() - t0) * 1000, 1)
+            return res
         corpus: List[str] = []
         tool_payloads: List[Dict[str, Any]] = []
         search_queries: List[str] = []
