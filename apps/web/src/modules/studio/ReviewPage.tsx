@@ -3,7 +3,7 @@ import { validationToast } from '@/components/Feedback'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertOctagon, CheckCircle2, Play, ShieldCheck } from 'lucide-react'
-import type { Approval, BudgetSpec } from '@contracts/src'
+import type { Approval, BudgetSpec, WorkflowSpec } from '@contracts/src'
 import { requirements, satisfies, budgetNeeds, NODE_TYPE_BY_ID } from '@contracts/src'
 import { studioApi } from '@/api/studio'
 import { assistantApi } from '@/api/assistant'
@@ -13,6 +13,8 @@ import { ValidationReportView } from '@/components/ValidationReportView'
 import { PlanProposalCard } from '../assistant/PlanProposalCard'
 import { WorkflowCanvas, type Sev } from './WorkflowCanvas'
 import { fmtDate, shortId } from '@/lib/format'
+
+const link = (spec: WorkflowSpec, id: string) => { const e = spec.edges.find((x) => x.id === id); return e ? `${e.from.node} → ${e.to.node}` : id }
 
 export function ReviewPage() {
   const { workflowId, versionId } = useParams(); const [sp] = useSearchParams(); const nav = useNavigate(); const qc = useQueryClient(); const { mode, projectId } = useSession()
@@ -55,8 +57,9 @@ export function ReviewPage() {
           {pq.data && <PlanProposalCard proposal={pq.data} hideActions />}
           {v.parent_version_id && dq.data && <Card title={`Différences avec la version parente (${shortId(dq.data.against)})`}><ul className="space-y-1 text-sm">
             {dq.data.nodes_added.length > 0 && <li className="text-green-700">+ nœuds : {dq.data.nodes_added.join(', ')}</li>}{dq.data.nodes_removed.length > 0 && <li className="text-red-700">− nœuds : {dq.data.nodes_removed.join(', ')}</li>}
+            {dq.data.edges_added.length > 0 && <li className="text-green-700">+ liens : {dq.data.edges_added.map((id) => link(v.spec, id)).join(', ')}</li>}{dq.data.edges_removed.length > 0 && <li className="text-red-700">− liens : {dq.data.edges_removed.join(', ')}</li>}
             {dq.data.nodes_changed.map((n) => <li key={n.id}><b>{n.id}</b> : {n.changes.map((c) => `${c.path}: ${JSON.stringify(c.before)} → ${JSON.stringify(c.after)}`).join(' ; ')}</li>)}
-            {!dq.data.nodes_added.length && !dq.data.nodes_removed.length && !dq.data.nodes_changed.length && <li className="text-slate-500">Aucune différence de contenu.</li>}</ul></Card>}
+            {!dq.data.nodes_added.length && !dq.data.nodes_removed.length && !dq.data.nodes_changed.length && !dq.data.edges_added.length && !dq.data.edges_removed.length && <li className="text-slate-500">Aucune différence de contenu.</li>}</ul></Card>}
         </div>
         <div className="space-y-4">
           <Card title="1. Validation" actions={<Button size="sm" variant="secondary" loading={validate.isPending} onClick={() => validate.mutate()}><ShieldCheck className="h-3.5 w-3.5" />{report ? 'Revalider' : 'Valider'}</Button>}>
