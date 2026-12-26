@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { dataApi, type StatTestRunResponse } from '@/api/data'
 import { Button, Card, ErrorBanner, Spinner, Table } from '@/components/ui'
+import { parseNums } from './parseNums'
 
 /** Exécute un test statistique E1 (/stat-tests) sur deux colonnes du dataset ou sur des valeurs saisies. */
 export function StatTestRunner({ versionId, schema }: { versionId: string; schema: { name: string; dtype: string; nullable: boolean }[] }) {
@@ -21,8 +22,10 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
   const selected = tests.find((t) => t.id === testId) ?? tests[0]
   const activeId = selected?.id ?? ''
 
-  const parseNums = (s: string) =>
-    s.split(/[\s,;]+/).map((v) => v.trim()).filter(Boolean).map(Number).filter((n) => !Number.isNaN(n))
+  const x = parseNums(rawX), y = parseNums(rawY)
+  const invalid = mode === 'manual' && x.invalid.length + y.invalid.length > 0
+  const inputError = (words: string[]) => words.length > 0 && (
+    <p className="mt-1 text-xs text-red-600">Pas un nombre : {words.slice(0, 5).join(', ')}{words.length > 5 && '…'}. Corrigez la saisie pour lancer le test.</p>)
 
   const run = useMutation({
     mutationFn: () => {
@@ -42,8 +45,8 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
       }
       return dataApi.runStatTest({
         test_id: activeId,
-        x: parseNums(rawX),
-        y: parseNums(rawY),
+        x: x.values,
+        y: y.values,
         params: effectiveParams,
         alpha,
       })
@@ -148,16 +151,18 @@ export function StatTestRunner({ versionId, schema }: { versionId: string; schem
                 <div>
                   <label className="label" htmlFor="stat-raw-x">{selected?.input_labels?.[0] ?? 'Variable X'}</label>
                   <input id="stat-raw-x" className="input font-mono text-xs" value={rawX} onChange={(e) => setRawX(e.target.value)} />
+                  {inputError(x.invalid)}
                 </div>
                 <div>
                   <label className="label" htmlFor="stat-raw-y">{selected?.input_labels?.[1] ?? 'Variable Y'}</label>
                   <input id="stat-raw-y" className="input font-mono text-xs" value={rawY} onChange={(e) => setRawY(e.target.value)} />
+                  {inputError(y.invalid)}
                 </div>
               </div>
             )}
 
             <ErrorBanner error={run.error} />
-            <Button onClick={() => run.mutate()} loading={run.isPending} disabled={!activeId || (mode === 'dataset' && numericCols.length === 0)}>
+            <Button onClick={() => run.mutate()} loading={run.isPending} disabled={!activeId || invalid || (mode === 'dataset' && numericCols.length === 0)}>
               Exécuter le test
             </Button>
 
