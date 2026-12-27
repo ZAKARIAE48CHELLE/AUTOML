@@ -506,6 +506,11 @@ class Agent:
                                                             "Appelle recommend_models ou list_models, ou réponds uniquement "
                                                             "avec les modèles et hyperparamètres vérifiés du catalogue."})
                     continue
+                if ctx.read_only and bad_models and not bad_params:   # an explanation: drop the invented suggestion, keep the facts
+                    kept = "\n".join(" ".join(x for x in re.split(r"(?<=[.!?])\s+", line) if not ungrounded_models(x, known_models))
+                                      for line in answer.split("\n")).strip()
+                    if kept:
+                        answer, bad_models = kept, []
                 if bad_models or bad_params:
                     res.hallucinated_models = bad_models
                     res.hallucinated_params = bad_params

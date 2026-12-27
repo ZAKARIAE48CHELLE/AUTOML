@@ -433,3 +433,15 @@ def test_derive_with_an_execution_id_given_as_run_id_tunes_that_execution(env, m
     inv = dispatch(reg, "derive_tuning_version", {"workflow_id": d["workflow_id"], "run_id": exec_id}, ctx)
     assert inv["outcome"] == "ok", inv.get("error")
     assert inv["data"]["reuse_from_execution_id"] == exec_id
+
+
+def test_an_explanation_drops_an_invented_model_suggestion_and_keeps_the_rest(env):
+    """Browser recheck on 996085f, exec_bc4c3172: the model kept suggesting a model absent from the catalog, and the
+    whole explanation became "decision_tree n'est pas entraînable dans E2 actuellement" plus a bare list."""
+    reg, ctx, _, _ = env
+    new_turn(ctx)
+    ctx.read_only = True
+    bad = {"action": "answer", "answer": "Le Random Forest est le meilleur modèle de cette exécution. Essaie Extra Trees pour aller plus loin."}
+    r = Agent(FakeLLM([{"action": "call_tool", "tool": "list_models", "args": {"task": "classification"}}] + [bad] * 3), reg).run(EXPLAIN, ctx)
+    assert not r.fallback_used, (r.hallucinated_models, [(i["name"], i["outcome"]) for i in r.invocations])
+    assert r.answer == "Le Random Forest est le meilleur modèle de cette exécution."
