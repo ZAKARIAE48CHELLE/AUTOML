@@ -500,3 +500,15 @@ def test_an_auto_goal_with_a_tuning_limit_builds_its_draft(env):
     inv = next(i for i in r.invocations if i["name"] == "create_workflow")
     assert inv["outcome"] == "ok", inv.get("error")
     assert not [i for i in r.invocations if i["name"] == "request_execution"] and e4.executions == {}
+
+
+def test_an_auto_goal_never_asks_for_a_launch(env):
+    """Live b5f631d, Auto: the goal built its draft, then called request_execution 5 of 5 (refused only by the budget,
+    which each attempt uses up). Only a message that asks to launch may call it."""
+    reg, ctx, e4, _ = env
+    new_turn(ctx)
+    r = Agent(FakeLLM([{"action": "call_tool", "tool": "create_workflow", "args": {"task": "classification", "target": "churn"}},
+                       {"action": "call_tool", "tool": "request_execution", "args": {}},
+                       {"action": "answer", "answer": "Brouillon créé, à approuver dans le Studio."}]),
+              reg).run("Prédire churn avec churn.csv, tuning limité à 10 min", ctx)
+    assert [i["name"] for i in r.invocations] == ["create_workflow"] and e4.executions == {}

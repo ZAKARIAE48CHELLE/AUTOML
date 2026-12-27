@@ -393,6 +393,12 @@ class Agent:
                         msgs.append({"role": "user", "content": f"Plafond d'appels de lecture atteint : appelle maintenant {todo}."
                                      if todo else "Plafond d'appels d'outils atteint : réponds maintenant (action answer)."})
                         continue
+                    if d.tool == "request_execution" and not _LAUNCH.search(user_text):
+                        # live: an Auto goal built its draft then asked for a run; each attempt uses the launch budget
+                        msgs.append({"role": "user", "content": "Ce message ne demande pas de lancement : ne lance rien. "
+                                                                "Dis que le brouillon est à approuver dans le Studio, puis à lancer "
+                                                                "(bouton Lancer, ou en te le redemandant) ; réponds (action answer)."})
+                        continue
                     if d.tool == "search_knowledge":
                         norm_q = " ".join(str((d.args or {}).get("query") or "").strip().lower().split())
                         if norm_q and norm_q in search_queries:
