@@ -198,3 +198,13 @@ def test_conversations_can_be_renamed_and_searched(api):
     assert search("%") == [b]
     assert search("introuvable") == []
     assert set(search("")) == {a, b}
+
+
+def test_explanation_runs_read_only_in_every_mode(api, monkeypatch):
+    import app.main as main
+    from app.agent import TurnResult
+    c, _, _ = api
+    seen = []
+    monkeypatch.setattr(main.AGENT, "run", lambda q, ctx, **kw: seen.append(ctx) or TurnResult(turn_id="t", answer="ok", grounded=True))
+    c.post("/assistant/explanations", json={"subject_ref": "run:run_rf_01", "project_id": PROJECT})
+    assert seen and seen[0].read_only

@@ -555,7 +555,7 @@ def get_explanation(req: ExplanationRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=422, detail="subject_ref attendu : run:<id> ou execution:<id>.")
     label, tool, focus = EXPLAINABLE[kind]
     ctx = ToolContext(project_id=req.project_id, mode=project_mode(db, req.project_id), clients=CLIENTS,
-                      execution_id=ref if kind == "execution" else None)
+                      execution_id=ref if kind == "execution" else None, read_only=True)
     question = (f"Explique {label} {ref}. Appelle d'abord {tool} pour le lire, puis résume en 3 à 5 phrases {focus}, "
                 "ce qui explique ce résultat et une piste d'amélioration concrète. N'invente aucun chiffre.")
     try:

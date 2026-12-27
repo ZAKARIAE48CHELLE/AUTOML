@@ -334,8 +334,9 @@ class Agent:
         self._schema = decision_schema(registry)
 
     def system_prompt(self, ctx: ToolContext) -> str:
-        tools = "\n".join(f"- {t.name} — {t.op_class} — {t.description}" for t in self.registry.all())
-        return SYSTEM.format(tools=tools, project_id=ctx.project_id, mode=ctx.mode, run_rule=RUN_RULE.get(ctx.mode, RUN_RULE["guided"]),
+        tools = "\n".join(f"- {t.name} — {t.op_class} — {t.description}" for t in self.registry.all()
+                          if not ctx.read_only or t.op_class == "L0")
+        return SYSTEM.format(tools=tools, project_id=ctx.project_id, mode=ctx.mode, run_rule=RUN_RULE["guided"] if ctx.read_only else RUN_RULE.get(ctx.mode, RUN_RULE["guided"]),
                              dsv=ctx.dataset_version_id or "aucun", wf=ctx.workflow_id or "aucun",
                              ex=ctx.execution_id or "aucune")
 
@@ -440,7 +441,7 @@ class Agent:
                                                             "Appelle-le maintenant avec l'action call_tool."})
                     continue
                 planned = any(i["name"] in ("propose_auto_plan", "derive_tuning_version") and i["outcome"] == "ok" for i in res.invocations)
-                if (ctx.mode == "auto" and _IMPROVE.search(user_text) and not planned
+                if (ctx.mode == "auto" and not ctx.read_only and _IMPROVE.search(user_text) and not planned
                         and grounding_repairs < self.limits.max_repairs
                         and len(res.invocations) < self.limits.max_steps + (not self._acted(res))):
                     grounding_repairs += 1   # live: "je vais créer un plan…" and the turn ended without one
@@ -645,7 +646,7 @@ class Agent:
 
     def _auto_todo(self, ctx: ToolContext, user_text: str, res: TurnResult) -> Optional[str]:
         """The action an Auto request needs and has not attempted yet: the plan, or the launch."""
-        if ctx.mode != "auto" or self._acted(res):
+        if ctx.mode != "auto" or ctx.read_only or self._acted(res):
             return None
         if _IMPROVE.search(user_text):
             return "propose_auto_plan (ou derive_tuning_version)"

@@ -59,6 +59,10 @@ def dispatch(registry: Registry, name: str, raw_args: Optional[Dict[str, Any]], 
         inv["authorization"] = {"allowed": False, "reason": "Outil inconnu ou non autorisé.", "mode": ctx.mode}
         return finish("refused", error={"code": "TOOL_NOT_ALLOWED",
                                         "message": f"Outil « {name} » inexistant : seuls les outils du registre sont autorisés."})
+    if ctx.read_only and tool.op_class != "L0":
+        inv["authorization"] = {"allowed": False, "reason": "Explication : lecture seule.", "mode": ctx.mode}
+        return finish("refused", error={"code": "READ_ONLY", "message": "Une explication ne lit que les résultats : "
+                                                               "aucune création ni exécution."})
     try:
         args = tool.args_model.model_validate(raw_args or {})
     except ValidationError as e:

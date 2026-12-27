@@ -384,3 +384,38 @@ def test_an_improve_turn_that_never_calls_the_plan_still_ends_with_one(env):
     r = Agent(FakeLLM([facts] * 4), reg).run("Améliore mon modèle, son score f1_macro est trop faible.", ctx)
     made = [i for i in r.invocations if i["name"] in ("derive_tuning_version", "propose_auto_plan") and i["outcome"] == "ok"]
     assert made and made[-1]["data"]["workflow_id"] in r.answer and not e4.executions   # a draft, named, nothing ran
+
+
+EXPLAIN = "Explique l'exécution exec_x. Appelle d'abord get_execution pour le lire, puis résume en 3 à 5 phrases."
+
+
+def test_explain_in_auto_with_no_approved_version_explains_and_launches_nothing(env):
+    """Browser recheck on 996085f: Expliquer in Auto answered "L'exécution a été refusée…" (tool_refused request_execution)."""
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]                                    # a version, never approved
+    new_turn(ctx)
+    ctx.read_only = True
+    llm = FakeLLM([{"action": "call_tool", "tool": "request_execution", "args": {"workflow_id": d["workflow_id"]}},
+                   {"action": "answer", "answer": "Le workflow n'a pas encore été exécuté."}])
+    r = Agent(llm, reg).run(EXPLAIN, ctx)
+    assert not e4.executions and all(i["name"] != "request_execution" or i["outcome"] == "refused" for i in r.invocations)
+    assert "- request_execution —" not in llm.requests[0].messages[0]["content"]   # not even offered
+    assert not any(i["name"] in ("propose_auto_plan", "derive_tuning_version") for i in r.invocations)
+    assert "refusée" not in r.answer
+
+
+def test_explain_in_auto_with_an_approved_unrun_version_launches_nothing(env):
+    """Browser recheck on 996085f: Expliquer in Auto launched exec_0ff1a213 on the approved, not yet run wfv_e576f6e2."""
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    new_turn(ctx)
+    ctx.read_only = True
+    llm = FakeLLM([{"action": "call_tool", "tool": "request_execution", "args": {}},
+                   {"action": "answer", "answer": "Le workflow n'a pas encore été exécuté."}])
+    Agent(llm, reg).run(EXPLAIN, ctx)
+    assert not e4.executions
+    ctx.read_only = False                                    # the launch request itself still launches the approved version
+    new_turn(ctx)
+    inv = dispatch(reg, "request_execution", {}, ctx)
+    assert inv["outcome"] == "ok" and inv["data"]["version_id"] == d["version_id"]
