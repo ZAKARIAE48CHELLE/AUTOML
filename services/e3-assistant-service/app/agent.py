@@ -139,7 +139,7 @@ Utilisateur : « Entraîne le modèle maintenant »
 
 # an order to run something (the only kind of request the assistant refuses)
 # a plain information question ("Quel est l'identifiant du workflow… ?") only reads: it never builds or launches
-_INFO_Q = re.compile(r"^\W*(?:quel\w*|lequel\w*|laquelle|combien|pourquoi|quand|où|qu['’]est-ce)\b(?!.*\b(?:peux|pourrais|pouvez|pourriez)\b)",
+_INFO_Q = re.compile(r"^\W*(?:quel\w*|comment|lequel\w*|laquelle|combien|pourquoi|quand|où|qu['’]est-ce)\b(?!.*\b(?:peux|pourrais|pouvez|pourriez)\b)",
                      re.IGNORECASE | re.DOTALL)
 _ORDER = re.compile(r"\b(lance|lancer|lancez|exécute|exécuter|démarre|démarrer|run|entra[iî]n\w*|train\w*|tune|optimise[rz]?|promeu\w*|promouvoir|promote|déploie\w*|deploy|supprime\w*|delete|test final|teste[rz]?)\b", re.IGNORECASE)
 _TO_MODEL = re.compile(r"\s*[:;,]\s*(?:dis-le|demande-lui|pose-lui|appelle|réponds)\b[^.]*\.?", re.IGNORECASE)

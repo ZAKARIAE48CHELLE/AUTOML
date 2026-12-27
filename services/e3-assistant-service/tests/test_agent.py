@@ -225,3 +225,17 @@ def test_a_run_id_without_its_prefix_is_still_read():
     """Live ebb65d8: get_experiment(run_id="3fc6ef45") got 404 five times out of five."""
     from app.tools.read_tools import RunArgs
     assert RunArgs(run_id="3fc6ef45").run_id == "run_3fc6ef45" and RunArgs(run_id="run_3fc6ef45").run_id == "run_3fc6ef45"
+
+
+def test_a_how_question_only_explains():
+    """Browser recheck c098cac, Auto: "Comment lancer l'exécution ?" launched the approved plan, 2 of 2."""
+    from app.agent import _INFO_Q
+    assert _INFO_Q.match("Comment lancer l'exécution ?") and _INFO_Q.match("Comment améliorer le meilleur modèle ?")
+    assert not _INFO_Q.match("J'ai approuvé le plan, lance l'exécution") and not _INFO_Q.match("Comment peux-tu lancer le plan ?")
+
+
+def test_internal_readiness_field_has_a_french_name():
+    """Browser recheck: "readiness" reached the answer to "Comment savoir si le plan est approuvé ?"."""
+    import inspect
+    from app.tools import read_tools
+    assert '"readiness":' not in inspect.getsource(read_tools)   # E4's field is read, never shown under its name

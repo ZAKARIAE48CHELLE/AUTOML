@@ -301,7 +301,7 @@ def list_node_types(_: NoArgs, ctx: ToolContext) -> ToolResult:
 def list_workflows(_: NoArgs, ctx: ToolContext) -> ToolResult:
     rows = ctx.clients.list_workflows(ctx.project_id)
     data = [{"workflow_id": w["id"], "name": w.get("name"), "latest_version_id": w.get("latest_version_id"),
-             "versions": w.get("versions_count"), "readiness": (w.get("latest") or {}).get("readiness"),
+             "versions": w.get("versions_count"), "etat_validation": (w.get("latest") or {}).get("readiness"),
              "origin": (w.get("latest") or {}).get("origin")} for w in rows]
     return ToolResult({"project_id": ctx.project_id, "n_workflows": len(data), "workflows": data},
                       [ev("rule", w["workflow_id"], f"Workflow « {w['name']} » ({w['versions']} version(s))") for w in data])
@@ -312,7 +312,7 @@ def get_workflow(a: WorkflowArgs, ctx: ToolContext) -> ToolResult:
     wf, v = r["workflow"], r["version"]
     summary = summarize_spec(v["spec"])
     data = {"workflow_id": wf["id"], "name": wf.get("name"), "version_id": v["id"], "version_label": v.get("label"),
-            "versions": len(r["versions"]), "readiness": v.get("readiness"), **summary}
+            "versions": len(r["versions"]), "etat_validation": v.get("readiness"), **summary}
     return ToolResult(data, [ev("rule", v["id"], f"Version {v.get('label')} de « {wf.get('name')} » : "
                                                  f"{summary['n_nodes']} nœuds, {summary['n_edges']} liens")],
                       {"workflow_id": wf["id"], "version_id": v["id"]})
