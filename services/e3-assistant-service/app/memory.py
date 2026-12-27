@@ -121,8 +121,9 @@ class Memory:
 
     # -------------------------------------------------------------- read
     def retrieve(self, query: str, project_id: str, user_email: Optional[str], exclude_ids: Sequence[str] = (),
-                 k: int = TOP_K, min_score: Optional[float] = None) -> List[Reference]:
-        """Most similar earlier messages of the SAME project and user (any of their conversations). [] on failure."""
+                 k: int = TOP_K, min_score: Optional[float] = None, conversation_id: Optional[str] = None) -> List[Reference]:
+        """Most similar earlier messages of the SAME project and user (any of their conversations, or only
+        `conversation_id` when given). [] on failure."""
         if self.embedder is None or not user_email or not (query or "").strip():
             return []   # no user identity → no cross-conversation memory (nothing may leak between users)
         try:
@@ -132,8 +133,10 @@ class Memory:
             return []
         M = MessageEmbeddingModel
         with SessionLocal() as db:
-            rows = (db.query(M).filter(M.project_id == project_id, M.user_email == user_email, M.model == self.model)
-                    .order_by(M.created_at.desc()).limit(MAX_CANDIDATES).all())
+            q_rows = db.query(M).filter(M.project_id == project_id, M.user_email == user_email, M.model == self.model)
+            if conversation_id:
+                q_rows = q_rows.filter(M.conversation_id == conversation_id)
+            rows = (q_rows.order_by(M.created_at.desc()).limit(MAX_CANDIDATES).all())
         skip = set(exclude_ids)
         scored = [Reference(r.message_id, r.conversation_id, r.role, r.text, cosine(q, r.vector), r.created_at)
                   for r in rows if r.message_id not in skip]

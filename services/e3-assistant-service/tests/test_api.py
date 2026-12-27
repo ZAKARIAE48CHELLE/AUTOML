@@ -38,7 +38,7 @@ def test_chat_runs_the_agent_and_keeps_the_contract_shape(api):
     reply = r.json()["reply"]
     assert reply["role"] == "assistant" and reply["text"] == "Le dataset compte 200 lignes." and reply["simulated"] is False
     assert any(e["source_type"] == "profile" for e in reply["evidence_refs"])
-    assert main.CONVERSATION_STATE[PROJECT]["dataset_version_id"] == DSV
+    assert main.CONVERSATION_STATE[r.json()["conversation_id"]]["dataset_version_id"] == DSV
     history = c.get("/assistant/messages", params={"project_id": PROJECT}).json()
     assert [m["role"] for m in history[-2:]] == ["user", "assistant"]
     actions = [a["action"] for a in c.get("/assistant/audit", params={"project_id": PROJECT}).json()]

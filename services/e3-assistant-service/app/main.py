@@ -2,6 +2,7 @@ import datetime
 import hmac
 import json
 import os
+import re
 import logging
 import unicodedata
 import threading
@@ -122,8 +123,13 @@ KNOWLEDGE_RAG = KnowledgeRAG(_EMBEDDER)
 REGISTRY = build_registry(KNOWLEDGE_RAG)
 AGENT = Agent(LLM, REGISTRY)
 CLIENTS = ServiceClients()
-# Per-project conversation context (current dataset / workflow) — ConversationState, in memory for now.
+# Per-conversation context (current dataset / workflow), in memory for now: a new conversation starts with none.
 CONVERSATION_STATE: Dict[str, Dict[str, Optional[str]]] = {}
+# Words that refer back to earlier talk: only then may messages of OTHER conversations be retrieved, so older answers
+# (e.g. a best run) do not steer a new request. shortcut: a word list, misses rephrasings; an LLM check if it falls short.
+_RECALL = re.compile(r"\b(?:avais|avait|aviez|avions|avaient|précédent|precedent|dernière fois|derniere fois|auparavant|"
+                     r"rappel|souvien|retenu|noté|on a (?:dit|décidé|parlé|vu)|tu m'as|tu m’as|vous m'avez|conversation|"
+                     r"earlier|last time|previous|remember)", re.IGNORECASE)
 
 # -------------------------------------------------------------
 # Health Checks
@@ -331,11 +337,11 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
         ts=now
     )
 
-    state = CONVERSATION_STATE.setdefault(req.project_id, {"dataset_version_id": None, "workflow_id": None})
+    state = CONVERSATION_STATE.get(conv.id, {}) if conv else {}
     refs = req.context_refs or []
     ctx = ToolContext(project_id=req.project_id, mode=project_mode(db, req.project_id), clients=CLIENTS,
-                      dataset_version_id=next((r for r in refs if r.startswith("dsv_")), state["dataset_version_id"]),
-                      workflow_id=next((r for r in refs if r.startswith("wf_")), state["workflow_id"]),
+                      dataset_version_id=next((r for r in refs if r.startswith("dsv_")), state.get("dataset_version_id")),
+                      workflow_id=next((r for r in refs if r.startswith("wf_")), state.get("workflow_id")),
                       # the execution on screen (page context only: never carried over to later turns)
                       execution_id=next((r for r in refs if r.startswith("exec_")), None),
                       knowledge_rag=KNOWLEDGE_RAG)
@@ -343,7 +349,9 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
         .order_by(MessageModel.created_at.desc()).limit(HISTORY_MESSAGES).all() if conv else []
     db.rollback()   # end the read transaction before the (long) agent turn
     history = [_history_entry(m) for m in reversed(recent)]
-    refs = MEMORY.retrieve(req.message, req.project_id, req.user_email, exclude_ids=[m.id for m in recent])
+    recall = bool(_RECALL.search(req.message))
+    refs = MEMORY.retrieve(req.message, req.project_id, req.user_email, exclude_ids=[m.id for m in recent],
+                           conversation_id=None if recall else conv.id) if recall or conv else []
     try:
         turn = AGENT.run(req.message, ctx, history, references=references_block(refs),
                          should_stop=(lambda: req.client_turn_id in CANCELLED_TURNS) if req.client_turn_id else None)
@@ -354,7 +362,6 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=409, detail={"code": e.code, "message": str(e), "details": None})
     finally:
         CANCELLED_TURNS.discard(req.client_turn_id)
-    state.update(dataset_version_id=ctx.dataset_version_id, workflow_id=ctx.workflow_id)
     actions = []
     if turn.refs.get("workflow_id"):
         actions.append({"kind": "open_workflow", "label": "Ouvrir le workflow dans le Studio", "ref": turn.refs["workflow_id"]})
@@ -382,6 +389,7 @@ def send_message(req: ChatMessageRequest, db: Session = Depends(get_db)):
                                         "proposed_actions": [a.model_dump() for a in (a_msg.proposed_actions or [])],
                                         "simulated": a_msg.simulated}))
     db.commit()
+    CONVERSATION_STATE[conv.id] = {"dataset_version_id": ctx.dataset_version_id, "workflow_id": ctx.workflow_id}
     saved = db.query(MessageModel).filter(MessageModel.id.in_((u_msg.id, a_msg.id))).all()
     MEMORY.index([{"message_id": m.id, "conversation_id": conv.id, "project_id": req.project_id,
                    "user_email": req.user_email, "role": m.role, "text": _history_entry(m)["content"]} for m in saved])

@@ -156,3 +156,32 @@ def test_a_deleted_conversation_is_no_longer_retrievable(api):
     c.post("/assistant/messages", json={"project_id": PROJECT, "user_email": user, "new_conversation": True,
                                         "message": "Quel seuil de churn acceptable avais-je fixé ?"})
     assert not any(m["content"].startswith("RÉFÉRENCES") for m in llm.requests[-1].messages)
+
+
+def test_a_new_conversation_is_not_steered_by_earlier_ones(api):
+    """Best-run questions in one conversation must not leak into a new one (no references, no current workflow);
+    inside one conversation the workflow is kept, and a message that refers back still reaches older ones."""
+    c, llm, _ = api
+    user = f"u{uuid.uuid4().hex[:6]}@emsi.ma"
+    from fakes import DSV
+    llm.push({"action": "call_tool", "tool": "create_workflow", "args": {"task": "classification", "target": "churn"}},
+             {"action": "answer", "answer": "Brouillon créé pour prédire churn."})
+    r1 = c.post("/assistant/messages", json={"project_id": PROJECT, "user_email": user, "new_conversation": True,
+                                             "message": "Crée un workflow pour prédire churn", "context_refs": [DSV]}).json()
+    wf = r1["reply"]["proposed_actions"][0]["ref"]
+    llm.push({"action": "answer", "answer": "Le meilleur run du projet pour prédire churn est celui du brouillon."})
+    c.post("/assistant/messages", json={"project_id": PROJECT, "user_email": user, "conversation_id": r1["conversation_id"],
+                                        "message": "Quel est le meilleur run du projet pour prédire churn ?"})
+    assert f"workflow courant={wf}" in llm.requests[-1].messages[0]["content"]          # kept inside the conversation
+
+    llm.push({"action": "answer", "answer": "Je prépare le workflow."})
+    c.post("/assistant/messages", json={"project_id": PROJECT, "user_email": user, "new_conversation": True,
+                                        "message": "Prédire churn avec clients_telecom, tuning limité à 10 min"})
+    msgs = llm.requests[-1].messages
+    assert not any(m["content"].startswith("RÉFÉRENCES") for m in msgs)
+    assert "workflow courant=aucun" in msgs[0]["content"]
+
+    llm.push({"action": "answer", "answer": "Vous aviez demandé le meilleur run pour prédire churn."})
+    c.post("/assistant/messages", json={"project_id": PROJECT, "user_email": user, "new_conversation": True,
+                                        "message": "Qu'est-ce que je t'avais demandé sur le meilleur run pour prédire churn ?"})
+    assert any(m["content"].startswith("RÉFÉRENCES") for m in llm.requests[-1].messages)
