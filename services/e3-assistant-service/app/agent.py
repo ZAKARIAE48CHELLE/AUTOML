@@ -566,10 +566,11 @@ class Agent:
                 wrong_names = mislabeled(answer, tool_payloads)
                 if wrong_names and grounding_repairs < self.limits.max_repairs:
                     grounding_repairs += 1
-                    msgs.append({"role": "user", "content": "Ces scores sont attribués à la mauvaise métrique ou au mauvais jeu (test ou validation croisée) : "
+                    msgs.append({"role": "user", "content": "Ces scores sont attribués à la mauvaise métrique, au mauvais jeu (test ou validation croisée) ou au mauvais run : "
                                                             + " ; ".join(wrong_names) + ". Reprends le libellé français "
                                                             "donné avec chaque score dans les résultats d'outil, et test_metrics "
-                                                            "pour le test, validation_metrics pour la validation croisée."})
+                                                            "pour le test, validation_metrics pour la validation croisée, et pour chaque run "
+                                                            "ses propres scores (lis-les avec get_experiment s'ils manquent)."})
                     continue
                 if wrong_names:   # still mislabeled after the repairs: never shown, replaced by verified facts
                     res.mislabeled_metrics = wrong_names

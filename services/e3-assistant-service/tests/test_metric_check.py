@@ -66,3 +66,21 @@ def test_a_sentence_saying_there_is_no_test_score_is_not_a_test_claim():
     for text in ("Pas de test final, F1 0.8582.", "Aucun test final : F1 0.8582.", "Le test final n'a pas été exécuté, F1 0.8582.",
                  "Random Forest, sans test final, a un F1 de 0.8582.", "No final test was run, F1 0.8582."):
         assert mislabeled(text, [{"runs": [rf]}]) == [], text
+
+
+WEAK = {"id": "run_182c014e", "model_id": "logistic_regression", "primary_metric": "f1_macro",
+        "metrics": {"accuracy": 0.672, "f1_macro": 0.4019, "balanced_accuracy": 0.5}}
+TUNED = {"id": "run_4d35cf61", "model_id": "logistic_regression", "primary_metric": "f1_macro",
+         "metrics": {"accuracy": 0.7891, "f1_macro": 0.7493, "balanced_accuracy": 0.7612}}
+LIVE_COMPARE = ("**Modèle original** (`run_182c014e`) : - **F1 Macro (validation)** : 0.4019 - **Accuracy** : 0.7891\n"
+                "**Modèle optimisé** (`run_4d35cf61`) : - **F1 Macro (validation)** : 0.7493 - **Accuracy** : 0.7891")
+
+
+def test_a_score_of_another_run_is_caught_in_a_comparison():
+    # live 2026-12-27, p_73c728b0: only the tuned run was read, its accuracy was given to the weak one too
+    assert ("0.7891 n'est pas un score de run_182c014e (c'est celui de run_4d35cf61) : lis ses scores avec get_experiment"
+            in mislabeled(LIVE_COMPARE, [run_view(TUNED)]))
+    assert mislabeled(LIVE_COMPARE, [run_view(WEAK), run_view(TUNED)]) == [
+        "0.7891 n'est pas un score de run_182c014e (c'est celui de run_4d35cf61)"]
+    right = LIVE_COMPARE.replace("Accuracy** : 0.7891\n", "Accuracy** : 0.672\n")
+    assert mislabeled(right, [run_view(WEAK), run_view(TUNED)]) == []

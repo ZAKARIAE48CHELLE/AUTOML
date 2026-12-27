@@ -91,6 +91,50 @@ def wrong_split(answer: str, payloads: Iterable[Any]) -> List[str]:
     return problems
 
 
+_RUN_RX = re.compile(r"\brun_[0-9a-f]{6,}\b")
+
+
+def run_values(payloads: Iterable[Any]) -> Dict[str, Set[float]]:
+    """Every score of each run in the tool results: {run_id: values of its validation and test metrics}."""
+    out: Dict[str, Set[float]] = {}
+
+    def walk(x: Any) -> None:
+        if isinstance(x, dict):
+            rid = x.get("run_id") or (x.get("id") if str(x.get("id", "")).startswith("run_") else None)
+            if rid:
+                for k in ("validation_metrics", "test_metrics", "metrics"):
+                    out.setdefault(rid, set()).update(float(v) for v in (x.get(k) or {}).values()
+                                                      if isinstance(v, (int, float)) and not isinstance(v, bool))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    for p in payloads:
+        walk(p)
+    return out
+
+
+def wrong_run(answer: str, payloads: Iterable[Any]) -> List[str]:
+    """A decimal score written after a run id (the last one named before it) that is a score of another run only."""
+    runs = run_values(payloads)
+    near = lambda v, ks: any(abs(v - k) < 5e-4 for k in ks)   # noqa: E731
+    mentions = [(m.start(), m.group(0)) for m in _RUN_RX.finditer(answer)]
+    problems = []
+    for num in _NUM_RX.finditer(answer):
+        if not re.search(r"[.,]", num.group(0)):
+            continue   # counts, budgets, minutes: not scores
+        rid = next((r for pos, r in reversed(mentions) if pos < num.start()), None)
+        v = float(num.group(0).replace(",", "."))
+        if not rid or near(v, runs.get(rid, ())):
+            continue
+        owners = [r for r, ks in runs.items() if r != rid and near(v, ks)]
+        if owners:
+            problems.append(f"{num.group(0)} n'est pas un score de {rid} (c'est celui de {' ou '.join(owners)})"
+                            + ("" if rid in runs else " : lis ses scores avec get_experiment"))
+    return problems
+
+
 def mislabeled(answer: str, payloads: Iterable[Any]) -> List[str]:
     """Each "number named as metric X" where X never takes that value in the tool results, as a short French note
     naming the metric(s) that do have it."""
@@ -114,4 +158,4 @@ def mislabeled(answer: str, payloads: Iterable[Any]) -> List[str]:
             continue   # a metric the tools never scored, a number from elsewhere: left to the ungrounded-number check
         problems.append(f"{num.group(0)} n'est pas {label(metric)} ({metric})"
                         + (f" : c'est {' ou '.join(f'{label(m)} ({m})' for m in real)}" if real else ""))
-    return list(dict.fromkeys(problems + wrong_split(answer, payloads)))
+    return list(dict.fromkeys(problems + wrong_split(answer, payloads) + wrong_run(answer, payloads)))
