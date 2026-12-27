@@ -9,7 +9,7 @@ import json
 import re
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..clients import ServiceError
 from ..contracts import contracts
@@ -36,6 +36,11 @@ class TaskArgs(BaseModel):
 class RunArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     run_id: str = Field(description="Id du run d'expérience (run_…).")
+
+    @field_validator("run_id")
+    @classmethod
+    def _prefixed(cls, v: str) -> str:   # live: the model wrote "3fc6ef45" for run_3fc6ef45
+        return f"run_{v}" if re.fullmatch(r"[0-9a-f]{6,}", v) else v
 
 
 class WorkflowArgs(BaseModel):

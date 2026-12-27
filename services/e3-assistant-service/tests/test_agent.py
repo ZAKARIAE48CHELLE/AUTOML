@@ -219,3 +219,9 @@ def test_a_plain_question_creates_nothing():
     r, _, e4 = run([call("create_workflow", task="classification", target="churn"), answer("Brouillon créé.")],
                    text="Peux-tu créer un workflow pour prédire churn ?", dataset_version_id=DSV)
     assert e4.workflows    # a polite request still builds
+
+
+def test_a_run_id_without_its_prefix_is_still_read():
+    """Live ebb65d8: get_experiment(run_id="3fc6ef45") got 404 five times out of five."""
+    from app.tools.read_tools import RunArgs
+    assert RunArgs(run_id="3fc6ef45").run_id == "run_3fc6ef45" and RunArgs(run_id="run_3fc6ef45").run_id == "run_3fc6ef45"
