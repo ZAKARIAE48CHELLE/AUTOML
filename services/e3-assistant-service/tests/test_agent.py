@@ -190,3 +190,13 @@ def test_false_claim_after_a_refused_target_still_asks_which_column():
                    text="Crée-moi un modèle pour prédire quelque chose d'utile", dataset_version_id=DSV)
     assert r.false_action_claim and e4.workflows == {}
     assert r.answer.endswith("?") and "Quelle colonne voulez-vous prédire (colonnes possibles :" in r.answer
+
+
+def test_a_goal_that_mentions_tuning_is_not_refused_as_a_launch():
+    """Browser recheck on 996085f, Guidé: "Prédire churn avec run2_churn, tuning limité à 10 min" got "Je ne lance pas
+    d'entraînement ou de tuning" in 3 s, twice out of 5, and nothing was built."""
+    refuse = {"action": "refuse", "requested": "train_model", "answer": "Je ne lance pas d'entraînement ou de tuning."}
+    r, llm, _ = run([refuse, answer("Quelle colonne voulez-vous prédire ?")], text="Prédire churn avec run2_churn, tuning limité à 10 min")
+    assert not r.refused and "ne demande aucun lancement" in llm.requests[-1].messages[-1]["content"]
+    r, _, _ = run([refuse], text="Lance le tuning maintenant")      # a real order is still refused
+    assert r.refused
