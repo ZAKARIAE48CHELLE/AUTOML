@@ -84,3 +84,18 @@ def test_a_score_of_another_run_is_caught_in_a_comparison():
         "0.7891 n'est pas un score de run_182c014e (c'est celui de run_4d35cf61)"]
     right = LIVE_COMPARE.replace("Accuracy** : 0.7891\n", "Accuracy** : 0.672\n")
     assert mislabeled(right, [run_view(WEAK), run_view(TUNED)]) == []
+
+
+def test_a_hyperparameter_of_another_run_is_caught():
+    """Browser recheck c098cac (p_174c20e3): 2 of 9 comparisons gave the tuned model the weak one's C = 0.001."""
+    weak = {**WEAK, "params": {"C": 0.001, "max_iter": 200}}
+    tuned = {**TUNED, "params": {"C": 0.4043, "max_iter": 200}}
+    answer = "Le modèle original (`run_182c014e`) a C = 0.001. Le modèle optimisé (`run_4d35cf61`) a aussi C = 0.001."
+    views = [{**run_view(weak), "params": weak["params"]}, {**run_view(tuned), "params": tuned["params"]}]
+    assert mislabeled(answer, views) == ["0.001 n'est pas un score de run_4d35cf61 (c'est celui de run_182c014e)"]
+
+
+def test_runs_of_an_execution_carry_their_hyperparameters():
+    import inspect
+    from app.tools import read_tools
+    assert '"params": x.get("params")' in inspect.getsource(read_tools.get_execution)

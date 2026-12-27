@@ -395,7 +395,7 @@ def get_execution(a: ExecutionArgs, ctx: ToolContext) -> ToolResult:
     best = next((ref["ref"] for nr in e.get("node_runs") or [] for ref in nr.get("result_refs") or []
                  if ref.get("port") == "best"), None)
     raw = [x for x in ctx.clients.experiments(ctx.project_id) if x.get("execution_id") == e["id"]]
-    trained = [{**run_view(x), "best": x["id"] == best} for x in raw]
+    trained = [{**run_view(x), "params": x.get("params"), "best": x["id"] == best} for x in raw]
     data.update({"best_run_id": best, "runs": trained})
     if best:
         data["final_test_note"] = (f"Le test final ne s'applique qu'au run retenu par la comparaison ({best}) ; ne conseille "

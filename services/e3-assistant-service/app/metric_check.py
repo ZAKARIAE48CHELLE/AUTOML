@@ -95,14 +95,14 @@ _RUN_RX = re.compile(r"\brun_[0-9a-f]{6,}\b")
 
 
 def run_values(payloads: Iterable[Any]) -> Dict[str, Set[float]]:
-    """Every score of each run in the tool results: {run_id: values of its validation and test metrics}."""
+    """Every value of each run in the tool results: {run_id: its validation and test scores and hyperparameters}."""
     out: Dict[str, Set[float]] = {}
 
     def walk(x: Any) -> None:
         if isinstance(x, dict):
             rid = x.get("run_id") or (x.get("id") if str(x.get("id", "")).startswith("run_") else None)
             if rid:
-                for k in ("validation_metrics", "test_metrics", "metrics"):
+                for k in ("validation_metrics", "test_metrics", "metrics", "params"):
                     out.setdefault(rid, set()).update(float(v) for v in (x.get(k) or {}).values()
                                                       if isinstance(v, (int, float)) and not isinstance(v, bool))
             for v in x.values():
@@ -116,7 +116,7 @@ def run_values(payloads: Iterable[Any]) -> Dict[str, Set[float]]:
 
 
 def wrong_run(answer: str, payloads: Iterable[Any]) -> List[str]:
-    """A decimal score written after a run id (the last one named before it) that is a score of another run only."""
+    """A decimal value (score or hyperparameter) written after a run id (the last one named before it) that is a score of another run only."""
     runs = run_values(payloads)
     near = lambda v, ks: any(abs(v - k) < 5e-4 for k in ks)   # noqa: E731
     mentions = [(m.start(), m.group(0)) for m in _RUN_RX.finditer(answer)]
