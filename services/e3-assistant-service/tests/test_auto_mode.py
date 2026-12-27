@@ -452,3 +452,21 @@ def test_an_explanation_drops_an_invented_model_suggestion_and_keeps_the_rest(en
     r = Agent(FakeLLM([{"action": "call_tool", "tool": "list_models", "args": {"task": "classification"}}] + [bad] * 3), reg).run(EXPLAIN, ctx)
     assert not r.fallback_used, (r.hallucinated_models, [(i["name"], i["outcome"]) for i in r.invocations])
     assert r.answer == "Le Random Forest est le meilleur modèle de cette exécution."
+
+
+def test_derive_ignores_a_run_the_user_never_named(env, monkeypatch):
+    """Browser recheck c098cac (p_c350d775): the model passed the weak run's id from the history, the new plan said
+    "meilleur run" for it. Only a run the user names overrides the best one."""
+    import fakes
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    exec_id = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)["data"]["execution_id"]
+    best = next(ref["ref"] for nr in e4.executions[exec_id]["node_runs"] for ref in nr.get("result_refs") or [] if ref.get("port") == "best")
+    base = {**fakes.RUNS[0], "execution_id": exec_id, "split_id": "s1", "created_at": "2026-12-26T12:00:00"}
+    monkeypatch.setattr(fakes, "RUNS", [{**base, "id": best, "metrics": {"f1": 0.7}}, {**base, "id": "run_weak01", "metrics": {"f1": 0.3}}])
+    new_turn(ctx)
+    ctx.execution_id, ctx.user_text = None, "Améliore le meilleur modèle"
+    inv = dispatch(reg, "derive_tuning_version", {"workflow_id": d["workflow_id"], "run_id": "run_weak01"}, ctx)
+    assert inv["outcome"] == "ok", inv.get("error")
+    assert inv["data"]["best_run_id"] == best
