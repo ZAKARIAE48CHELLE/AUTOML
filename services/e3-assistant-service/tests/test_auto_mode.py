@@ -470,3 +470,20 @@ def test_derive_ignores_a_run_the_user_never_named(env, monkeypatch):
     inv = dispatch(reg, "derive_tuning_version", {"workflow_id": d["workflow_id"], "run_id": "run_weak01"}, ctx)
     assert inv["outcome"] == "ok", inv.get("error")
     assert inv["data"]["best_run_id"] == best
+
+
+def test_a_fallback_reads_as_sentences_and_leads_with_what_was_built(env):
+    """Browser recheck c098cac: 3 of 4 plan answers were a bare list (the turn hit the 40 000-token cap)."""
+    from app.config import AgentLimits
+    assert AgentLimits().max_tokens_turn >= 80000
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    exec_id = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)["data"]["execution_id"]
+    new_turn(ctx)
+    bad = {"action": "answer", "answer": "Version wfv_inventee prête."}
+    r = Agent(FakeLLM([{"action": "call_tool", "tool": "derive_tuning_version", "args": {"execution_id": exec_id}}] + [bad] * 3),
+              reg).run("Améliore mon modèle.", ctx)
+    v = r.invocations[0]["data"]
+    assert r.fallback_used and f"J'ai préparé une nouvelle version (`{v['version_id']}`)" in r.answer
+    assert "\n- " not in r.answer and "Voici les informations vérifiées" not in r.answer

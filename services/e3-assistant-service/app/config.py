@@ -47,7 +47,7 @@ class LLMSettings:
 class AgentLimits:
     max_steps: int = field(default_factory=lambda: _int("AGENT_MAX_STEPS", 5))          # tool calls per user turn
     max_llm_calls: int = field(default_factory=lambda: _int("AGENT_MAX_LLM_CALLS", 10))  # LLM calls per user turn
-    max_tokens_turn: int = field(default_factory=lambda: _int("AGENT_MAX_TOKENS_TURN", 40000))
+    max_tokens_turn: int = field(default_factory=lambda: _int("AGENT_MAX_TOKENS_TURN", 80000))   # 40000 cut Auto plans and comparisons off before the answer
     max_repairs: int = 2                                                                  # spec: at most two repairs
 
 

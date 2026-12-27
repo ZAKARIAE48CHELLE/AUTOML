@@ -706,8 +706,12 @@ class Agent:
         """Fact-only reply built from verified tool evidence (no free text from the model)."""
         res.fallback_used = True
         res.grounded = True
-        facts = [e["summary"] for e in unique_evidence(res.evidence)[:6]]
-        res.answer = ("Voici les informations vérifiées :\n- " + "\n- ".join(facts)) if facts else \
+        facts = [e["summary"].rstrip(". ") for e in unique_evidence(res.evidence)[:6]]
+        built = next((i["data"] for i in reversed(res.invocations) if i["outcome"] == "ok" and i["name"] in
+                      ("derive_tuning_version", "create_workflow", "propose_auto_plan") and (i.get("data") or {}).get("version_id")), None)
+        lead = (f"J'ai préparé une nouvelle version (`{built['version_id']}`) : {built.get('change') or 'workflow'}, "
+                "à approuver dans le Studio ; rien n'est lancé avant." if built else "")
+        res.answer = " ".join(x for x in (lead, ("D'après les données vérifiées : " + " ; ".join(facts) + ".") if facts else "") if x) or \
             "Je n'ai pas pu produire de réponse fiable : aucune donnée vérifiée n'est disponible pour cette demande."
         plan = next((i["data"]["auto_plan"] for i in reversed(res.invocations)
                      if i["outcome"] == "ok" and (i.get("data") or {}).get("auto_plan")), None)

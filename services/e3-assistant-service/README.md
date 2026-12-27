@@ -41,7 +41,7 @@ Workflow specs are built by deterministic code (`app/workflow_builder.py`) from 
 | `LLM_NUM_CTX` / `LLM_MAX_TOKENS` / `LLM_TIMEOUT_S` | `8192` / `1024` / `120` | Context, output cap, timeout |
 | `LLM_KEEP_ALIVE` | `30m` | Keeps the model loaded (a cold load takes about 80 s) |
 | `LLM_THINK` | `false` | Qwen "thinking" mode (slow on a laptop GPU) |
-| `AGENT_MAX_STEPS` / `AGENT_MAX_LLM_CALLS` / `AGENT_MAX_TOKENS_TURN` | `5` / `10` / `40000` | Per-turn caps |
+| `AGENT_MAX_STEPS` / `AGENT_MAX_LLM_CALLS` / `AGENT_MAX_TOKENS_TURN` | `5` / `10` / `80000` | Per-turn caps |
 
 When the model is unreachable, the chat returns **503 `LLM_UNAVAILABLE`**, and `/health/ready` reports the provider state. Readiness doesn't fail in that case, because the read-only routes keep working.
 
