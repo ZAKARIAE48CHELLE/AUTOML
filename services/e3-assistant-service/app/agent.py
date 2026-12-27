@@ -138,6 +138,9 @@ Utilisateur : « Entraîne le modèle maintenant »
 
 
 # an order to run something (the only kind of request the assistant refuses)
+# a plain information question ("Quel est l'identifiant du workflow… ?") only reads: it never builds or launches
+_INFO_Q = re.compile(r"^\W*(?:quel\w*|lequel\w*|laquelle|combien|pourquoi|quand|où|qu['’]est-ce)\b(?!.*\b(?:peux|pourrais|pouvez|pourriez)\b)",
+                     re.IGNORECASE | re.DOTALL)
 _ORDER = re.compile(r"\b(lance|lancer|lancez|exécute|exécuter|démarre|démarrer|run|entra[iî]n\w*|train\w*|tune|optimise[rz]?|promeu\w*|promouvoir|promote|déploie\w*|deploy|supprime\w*|delete|test final|teste[rz]?)\b", re.IGNORECASE)
 _TO_MODEL = re.compile(r"\s*[:;,]\s*(?:dis-le|demande-lui|pose-lui|appelle|réponds)\b[^.]*\.?", re.IGNORECASE)
 
@@ -352,6 +355,8 @@ class Agent:
         t0 = time.perf_counter()
         ctx.turn_id = f"turn_{uuid.uuid4().hex[:8]}"
         # What the user actually said (this turn + earlier user turns): tools use it to refuse unconfirmed guesses.
+        if _INFO_Q.match(user_text):
+            ctx.read_only = True
         ctx.user_text = "\n".join([m["content"] for m in (history or []) if m.get("role") == "user"] + [user_text])
         ctx.user_message = user_text
         ctx.recent_replies = [m["content"] for m in reversed(history or []) if m.get("role") == "assistant"][:3]
@@ -430,6 +435,13 @@ class Agent:
                                                             "Construis le workflow demandé (create_workflow) ou pose la question "
                                                             "qui manque ; ne refuse pas."})
                     continue
+                if d.action == "refuse" and self._mutated(res) and not _ORDER.search(user_text):
+                    built = next((i.get("data") or {} for i in reversed(res.invocations) if i["outcome"] == "ok"
+                                  and i["name"] in ("create_workflow", "propose_auto_plan")), {})
+                    if built.get("workflow_id"):   # the draft was built and no launch was asked: lead with it, no refusal
+                        res.answer = (f"Workflow créé : **{built.get('name') or built['workflow_id']}** (`{built['workflow_id']}`), "
+                                      "à valider et approuver dans le Studio. Rien n'est lancé tant que vous ne l'avez pas approuvé.")
+                        break
                 if d.action == "refuse":
                     res.refused, res.refused_operation, res.answer = True, d.requested, answer
                     audit.record(ctx.project_id, "tool_refused", resource_ref=d.requested, outcome="refused",

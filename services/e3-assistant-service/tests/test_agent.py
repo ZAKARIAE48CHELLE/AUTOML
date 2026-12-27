@@ -200,3 +200,22 @@ def test_a_goal_that_mentions_tuning_is_not_refused_as_a_launch():
     assert not r.refused and "ne demande aucun lancement" in llm.requests[-1].messages[-1]["content"]
     r, _, _ = run([refuse], text="Lance le tuning maintenant")      # a real order is still refused
     assert r.refused
+
+
+def test_a_refusal_after_building_the_draft_does_not_hide_it():
+    """Live a9653ff: "Prédire churn…" built wf_… then answered "Je ne lance pas d'exécution…", and the next turn said none existed."""
+    refuse = {"action": "refuse", "requested": "request_execution", "answer": "Je ne lance pas d'exécution de workflow."}
+    r, _, e4 = run([call("create_workflow", task="classification", target="churn"), refuse],
+                   text="Prédire churn avec run2_churn, tuning limité à 10 min", dataset_version_id=DSV)
+    wf = next(iter(e4.workflows))
+    assert not r.refused and r.answer.startswith("Workflow créé") and wf in r.answer and "Je ne lance pas" not in r.answer
+
+
+def test_a_plain_question_creates_nothing():
+    """Live a9653ff: "Quel est l'identifiant du workflow que tu viens de créer ?" created a second workflow."""
+    r, llm, e4 = run([call("create_workflow", task="classification", target="churn"), answer("Je ne peux pas le créer ici."), answer("Je ne peux pas le créer ici.")],
+                     text="Quel est l'identifiant du workflow que tu viens de créer ?", dataset_version_id=DSV)
+    assert e4.workflows == {} and "- create_workflow —" not in llm.requests[0].messages[0]["content"]
+    r, _, e4 = run([call("create_workflow", task="classification", target="churn"), answer("Brouillon créé.")],
+                   text="Peux-tu créer un workflow pour prédire churn ?", dataset_version_id=DSV)
+    assert e4.workflows    # a polite request still builds
