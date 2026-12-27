@@ -58,3 +58,11 @@ def test_a_validation_score_called_a_test_score_is_caught():
     ok = ("AdaBoost obtient un F1 de 0.9343 sur le test. Random Forest : F1 de 0.8582 en validation croisée.\n"
           "En validation croisée F1 0.8649 contre 0.9343 sur le test.")
     assert mislabeled(ok, payload) == []
+
+
+def test_a_sentence_saying_there_is_no_test_score_is_not_a_test_claim():
+    """Review finding 1: "Pas de test final, F1 0.8582" is correct and must not be flagged."""
+    rf = {"validation_metrics": labeled({"f1": 0.8582}), "test_metrics": None}
+    for text in ("Pas de test final, F1 0.8582.", "Aucun test final : F1 0.8582.", "Le test final n'a pas été exécuté, F1 0.8582.",
+                 "Random Forest, sans test final, a un F1 de 0.8582.", "No final test was run, F1 0.8582."):
+        assert mislabeled(text, [{"runs": [rf]}]) == [], text

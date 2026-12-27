@@ -52,7 +52,8 @@ def metric_values(payloads: Iterable[Any]) -> Dict[str, Set[float]]:
 
 _SENTENCE_RX = re.compile(r"\n|(?<!\d)[.!?;]|[.!?;](?!\d)")
 _TEST_RX = re.compile(r"\btest", re.IGNORECASE)
-_VALIDATION_RX = re.compile(r"validation|crois|\bcv\b", re.IGNORECASE)
+# a sentence about validation, or one saying there is no test score, makes no test claim
+_VALIDATION_RX = re.compile(r"validation|crois|\bcv\b|\bpas\b|\baucun|\bsans\b|non exécuté|\bno\b|\bnot\b|without", re.IGNORECASE)
 
 
 def split_values(payloads: Iterable[Any]) -> Dict[str, Set[float]]:
