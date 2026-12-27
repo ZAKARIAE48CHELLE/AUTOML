@@ -243,6 +243,8 @@ def _ref(node_run: Dict[str, Any], port: str) -> Optional[str]:
 
 
 def derive_tuning_version(a: TuneArgs, ctx: ToolContext) -> ToolResult:
+    if (a.run_id or "").startswith("exec_"):   # live: the model passed the execution's id as the run id
+        a.execution_id, a.run_id = a.execution_id or a.run_id, None
     target_run = ctx.clients.experiment(a.run_id) if a.run_id else None
     exec_id = a.execution_id or ctx.execution_id or (target_run or {}).get("execution_id")
     if not exec_id and not a.workflow_id:   # the run "my model" means, not the latest workflow (often a fresh draft)

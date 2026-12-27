@@ -419,3 +419,17 @@ def test_explain_in_auto_with_an_approved_unrun_version_launches_nothing(env):
     new_turn(ctx)
     inv = dispatch(reg, "request_execution", {}, ctx)
     assert inv["outcome"] == "ok" and inv["data"]["version_id"] == d["version_id"]
+
+
+def test_derive_with_an_execution_id_given_as_run_id_tunes_that_execution(env, monkeypatch):
+    """Browser recheck on 996085f: "Améliore le meilleur modèle" failed with "Run introuvable : exec_a5da635b"."""
+    import fakes
+    reg, ctx, e4, _ = env
+    d = plan(env)["data"]
+    approve_plan(e4, d["version_id"], d["auto_plan"]["plan_budget"])
+    exec_id = dispatch(reg, "request_execution", {"workflow_id": d["workflow_id"]}, ctx)["data"]["execution_id"]
+    new_turn(ctx)
+    ctx.execution_id = None
+    inv = dispatch(reg, "derive_tuning_version", {"workflow_id": d["workflow_id"], "run_id": exec_id}, ctx)
+    assert inv["outcome"] == "ok", inv.get("error")
+    assert inv["data"]["reuse_from_execution_id"] == exec_id
