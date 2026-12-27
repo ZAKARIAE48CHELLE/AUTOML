@@ -487,3 +487,16 @@ def test_a_fallback_reads_as_sentences_and_leads_with_what_was_built(env):
     v = r.invocations[0]["data"]
     assert r.fallback_used and f"J'ai préparé une nouvelle version (`{v['version_id']}`)" in r.answer
     assert "\n- " not in r.answer and "Voici les informations vérifiées" not in r.answer
+
+
+def test_an_auto_goal_with_a_tuning_limit_builds_its_draft(env):
+    """Live 6589a7c, Auto: "Prédire churn avec churn_retest, tuning limité à 10 min" was refused as "improve the best
+    model" (create_workflow BUILD_REFUSED), 5 of 5, and nothing was built. A draft only: nothing runs before approval."""
+    reg, ctx, e4, _ = env
+    new_turn(ctx)
+    r = Agent(FakeLLM([{"action": "call_tool", "tool": "create_workflow", "args": {"task": "classification", "target": "churn"}},
+                       {"action": "answer", "answer": "Brouillon créé avec un tuning limité à 10 minutes."}]),
+              reg).run("Prédire churn avec churn.csv, tuning limité à 10 min", ctx)
+    inv = next(i for i in r.invocations if i["name"] == "create_workflow")
+    assert inv["outcome"] == "ok", inv.get("error")
+    assert not [i for i in r.invocations if i["name"] == "request_execution"] and e4.executions == {}

@@ -166,7 +166,8 @@ def _user_metric(task: str, ctx: ToolContext) -> Optional[str]:
     return None
 
 
-_IMPROVE = re.compile(r"am[ée]liore|optimise|meilleur mod[eè]le|automl|tuning", re.IGNORECASE)
+# not "tuning": a new goal may ask for one ("tuning limité à 10 min"), create_workflow builds it (user_tuning)
+_IMPROVE = re.compile(r"am[ée]liore|optimise|meilleur mod[eè]le|automl", re.IGNORECASE)
 
 
 _LAUNCH = re.compile(r"\b(lance|lancer|lancez|exécute|exécuter|démarre|démarrer|run)\b", re.IGNORECASE)
