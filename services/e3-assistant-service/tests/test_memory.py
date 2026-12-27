@@ -185,3 +185,12 @@ def test_a_new_conversation_is_not_steered_by_earlier_ones(api):
     c.post("/assistant/messages", json={"project_id": PROJECT, "user_email": user, "new_conversation": True,
                                         "message": "Qu'est-ce que je t'avais demandé sur le meilleur run pour prédire churn ?"})
     assert any(m["content"].startswith("RÉFÉRENCES") for m in llm.requests[-1].messages)
+
+
+def test_words_that_point_back_at_earlier_work_recall_it():
+    """Browser recheck c098cac: "Reprends le workflow que tu as créé tout à l'heure…" in a new conversation, right 1 of 3."""
+    from app.main import _RECALL
+    for text in ("Reprends le workflow que tu as créé tout à l'heure : quels modèles contient-il ?",
+                 "Le modèle que tu as entraîné hier est-il meilleur ?", "Et le plan que vous avez proposé ce matin ?"):
+        assert _RECALL.search(text), text
+    assert not _RECALL.search("Prédire churn avec clients_telecom, tuning limité à 10 min")

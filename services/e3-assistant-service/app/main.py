@@ -128,7 +128,7 @@ CONVERSATION_STATE: Dict[str, Dict[str, Optional[str]]] = {}
 # Words that refer back to earlier talk: only then may messages of OTHER conversations be retrieved, so older answers
 # (e.g. a best run) do not steer a new request. shortcut: a word list, misses rephrasings; an LLM check if it falls short.
 _RECALL = re.compile(r"\b(?:avais|avait|aviez|avions|avaient|précédent|precedent|dernière fois|derniere fois|auparavant|"
-                     r"rappel|souvien|retenu|noté|on a (?:dit|décidé|parlé|vu)|tu m'as|tu m’as|vous m'avez|conversation|"
+                     r"rappel|souvien|retenu|noté|tout à l['’]heure|hier|ce matin|tu as \w+|vous avez \w+|on a (?:dit|décidé|parlé|vu)|tu m'as|tu m’as|vous m'avez|conversation|"
                      r"earlier|last time|previous|remember)", re.IGNORECASE)
 
 # -------------------------------------------------------------
