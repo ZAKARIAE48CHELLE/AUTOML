@@ -227,28 +227,37 @@ def run_summary(r: Dict[str, Any]) -> str:
     return f"{r.get('model_id')} ({r['id']}) : {m} {score} {where}"
 
 
-def _run_targets(ctx: ToolContext) -> Dict[str, str]:
-    """execution_id -> target of the workflow that ran it (E2 runs do not carry the target)."""
-    out: Dict[str, str] = {}
-    for w in ctx.clients.list_workflows(ctx.project_id):
+# shortcut: per-process cache that only grows (one entry per execution), fine for one service process; move to the DB if it grows large
+_EXEC_TARGET: Dict[str, Optional[str]] = {}
+
+
+def _run_targets(ctx: ToolContext, runs: List[Dict[str, Any]]) -> Dict[str, str]:
+    """execution_id -> target of the version it ran (E2 runs do not carry the target). An execution never changes, so
+    each one is read once: before, every question re-read every workflow of the project (~18 s on e2e-run2)."""
+    for x in {r.get("execution_id") for r in runs} - set(_EXEC_TARGET) - {None}:
         try:
-            t = ((resolve_workflow(w["id"], ctx)["version"].get("spec") or {}).get("metadata") or {}).get("target")
-            if t:
-                out.update({x["id"]: t for x in ctx.clients.list_executions(w["id"])})
-        except Exception:   # noqa: BLE001 - a workflow we cannot read only loses its scoping
+            e = ctx.clients.execution(x)
+            spec = ctx.clients.workflow_version(e["workflow_id"], e["workflow_version_id"]).get("spec") or {}
+            _EXEC_TARGET[x] = (spec.get("metadata") or {}).get("target")
+        except ServiceError as err:   # gone for good (404) is remembered; anything else is retried next time
+            if err.status == 404:
+                _EXEC_TARGET[x] = None
+        except Exception:   # noqa: BLE001 - an execution we cannot read only loses its scoping
             continue
-    return out
+    return {r["execution_id"]: _EXEC_TARGET[r["execution_id"]] for r in runs if _EXEC_TARGET.get(r.get("execution_id"))}
 
 
 def list_experiments(_: NoArgs, ctx: ToolContext) -> ToolResult:
     runs = [r for r in ctx.clients.experiments(ctx.project_id) if r.get("project_id") == ctx.project_id]
     text = (ctx.user_text or "").lower()
-    targets = _run_targets(ctx) if text and runs else {}
+    targets = _run_targets(ctx, runs) if text and runs else {}
     named = {t for t in targets.values() if re.search(rf"(?<!\w){re.escape(t.lower())}(?!\w)", text)}
     pool = [r for r in runs if targets.get(r.get("execution_id")) in named] or runs
     # scores of different metrics (tasks, datasets) are never ranked together: the latest run's metric decides
     metric = max(pool, key=lambda r: r.get("created_at") or "").get("primary_metric") if pool else None
-    best = pick_best([r for r in pool if r.get("primary_metric") == metric])
+    compared = [r for r in pool if r.get("primary_metric") == metric]
+    best = pick_best(compared)
+    shown = compared if named else runs   # a question about one target never lists the runs of another
     tested = [r for r in runs if r.get("test_metrics")]
     # the agent cuts a tool result at 6000 characters: the computed answer comes first, then one short line per run
     data = {"project_id": ctx.project_id, "target": ", ".join(sorted(named)) or None, "best_run_id": best["id"] if best else None,
@@ -258,8 +267,9 @@ def list_experiments(_: NoArgs, ctx: ToolContext) -> ToolResult:
                              "principale sont comparés.",
             "n_runs": len(runs), "n_test_evaluated": len(tested),
             "test_evaluated_runs": [run_summary(r) for r in tested],
-            "runs": [run_summary(r) for r in runs]}
-    return ToolResult(data, [ev("run", r["id"], run_summary(r)) for r in runs])
+            "runs": [run_summary(r) for r in shown]}
+    lead = [ev("run", best["id"], "Meilleur run" + (f" pour {data['target']}" if named else "") + f" : {run_summary(best)}")] if best else []
+    return ToolResult(data, lead + [ev("run", r["id"], run_summary(r)) for r in shown if r is not best])
 
 
 def get_experiment(a: RunArgs, ctx: ToolContext) -> ToolResult:

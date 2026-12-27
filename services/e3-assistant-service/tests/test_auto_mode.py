@@ -274,8 +274,15 @@ def test_best_run_of_the_project_for_a_named_target_skips_runs_of_other_targets(
     monkeypatch.setattr(fakes, "RUNS", [churn, other])
     new_turn(ctx)
     ctx.user_text = "Quel est le meilleur run du projet pour prédire churn ?"
-    out = dispatch(reg, "list_experiments", {}, ctx)["data"]
+    inv = dispatch(reg, "list_experiments", {}, ctx)
+    out = inv["data"]
     assert out["best_run_id"] == "run_churn" and out["target"] == "churn"
+    # recheck on 996085f: the fallback list put the anomaly run first and never named the best one
+    assert [e["source_id"] for e in inv["evidence"]] == ["run_churn"] and "Meilleur run" in inv["evidence"][0]["summary"]
+    # ...and ~18 s per turn went to E4 calls: a second call reads no workflow or execution again
+    n = len(e4.calls)
+    dispatch(reg, "list_experiments", {}, ctx)
+    assert not [c for c in e4.calls[n:] if "/workflows" in c or "/executions" in c]
 
 
 def test_derive_without_ids_tunes_the_users_run_not_the_latest_draft(env, monkeypatch):
